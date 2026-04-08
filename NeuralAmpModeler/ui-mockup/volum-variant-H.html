@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VoLum – Variant H</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Audiowide&family=Orbitron:wght@400;500;600;700;800;900&family=Share+Tech+Mono&family=VT323&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  :root {
+    --bg-deep: #06060e;
+    --bg-panel: #0a0a14;
+    --bg-surface: #0d0d1a;
+    --cyan: #00fff2;
+    --cyan-dim: #007a76;
+    --magenta: #ff00aa;
+    --amber: #ffaa00;
+    --amber-dim: #8a5e00;
+    --scanline: rgba(0,255,242,0.03);
+    --glow-cyan: 0 0 8px rgba(0,255,242,0.5), 0 0 20px rgba(0,255,242,0.15);
+    --glow-magenta: 0 0 8px rgba(255,0,170,0.5), 0 0 20px rgba(255,0,170,0.15);
+    --glow-amber: 0 0 8px rgba(255,170,0,0.5), 0 0 20px rgba(255,170,0,0.15);
+    --text-dim: #334;
+    --text-mid: #6a7a8a;
+    --text-bright: #c0dde8;
+    --border: rgba(0,255,242,0.08);
+    --border-active: rgba(0,255,242,0.25);
+  }
+
+  body {
+    background: var(--bg-deep);
+    font-family: 'Share Tech Mono', monospace;
+    color: var(--text-mid);
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    min-height: 100vh;
+  }
+
+  .tag {
+    color: #334; font-size: 11px; margin-bottom: 8px;
+    font-family: 'VT323', monospace; letter-spacing: 2px;
+  }
+
+  /* ===== MAIN WRAPPER ===== */
+  .w {
+    width: 900px; height: 600px;
+    border-radius: 6px; overflow: hidden;
+    position: relative; display: flex;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    box-shadow:
+      0 0 60px rgba(0,255,242,0.04),
+      0 0 120px rgba(0,255,242,0.02),
+      inset 0 0 80px rgba(0,0,0,0.4);
+  }
+
+  /* CRT scanline overlay */
+  .w::before {
+    content: ''; position: absolute; inset: 0; z-index: 100; pointer-events: none;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.12) 2px,
+      rgba(0,0,0,0.12) 4px
+    );
+  }
+
+  /* CRT vignette */
+  .w::after {
+    content: ''; position: absolute; inset: 0; z-index: 99; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.55) 100%);
+  }
+
+  /* ===== LEFT: AMP BROWSER ===== */
+  .browser {
+    width: 196px; flex-shrink: 0;
+    display: flex; flex-direction: column;
+    background: rgba(0,255,242,0.01);
+    border-right: 1px solid var(--border);
+    z-index: 2;
+  }
+
+  .browser-header {
+    padding: 14px 12px 10px;
+    flex-shrink: 0; text-align: center;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .browser-logo {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 18px; font-weight: 900;
+    letter-spacing: 5px;
+    color: var(--cyan);
+    text-shadow: var(--glow-cyan);
+  }
+
+  .browser-sub {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 8px; color: var(--cyan-dim);
+    letter-spacing: 4px; text-transform: uppercase;
+    margin-top: 2px;
+  }
+
+  .amp-list {
+    flex: 1; padding: 6px 5px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 1px;
+  }
+
+  .amp-list::-webkit-scrollbar { width: 3px; }
+  .amp-list::-webkit-scrollbar-track { background: transparent; }
+  .amp-list::-webkit-scrollbar-thumb { background: var(--cyan-dim); border-radius: 2px; }
+
+  .amp-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 8px; border-radius: 3px;
+    cursor: pointer; transition: all 0.15s;
+    border: 1px solid transparent;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px; color: var(--text-mid);
+    position: relative;
+  }
+
+  .amp-item:hover {
+    background: rgba(0,255,242,0.04);
+    border-color: rgba(0,255,242,0.1);
+    color: var(--text-bright);
+  }
+
+  .amp-item.active {
+    background: rgba(0,255,242,0.06);
+    border-color: var(--border-active);
+    color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0,255,242,0.3);
+  }
+
+  .amp-item.active::before {
+    content: ''; position: absolute;
+    left: 0; top: 20%; bottom: 20%;
+    width: 2px; background: var(--cyan);
+    box-shadow: var(--glow-cyan);
+    border-radius: 0 1px 1px 0;
+  }
+
+  .amp-thumb {
+    width: 16px; height: 16px; border-radius: 2px; flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+
+  .amp-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ===== RIGHT: MAIN AREA ===== */
+  .main {
+    flex: 1; display: flex; flex-direction: column;
+    position: relative; z-index: 2;
+  }
+
+  /* Top bar: cab selector + toggles */
+  .top-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .cab-section {
+    display: flex; align-items: center; gap: 12px;
+  }
+
+  .cab-group {
+    display: flex; align-items: center; gap: 2px;
+  }
+
+  .cab-group-label {
+    font-family: 'VT323', monospace;
+    font-size: 11px; color: #334; letter-spacing: 2px;
+    margin-right: 6px; text-transform: uppercase;
+  }
+
+  .cab-btn {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px; padding: 4px 10px;
+    border: 1px solid rgba(0,255,242,0.1);
+    background: transparent; color: var(--text-mid);
+    cursor: pointer; border-radius: 2px;
+    transition: all 0.15s; letter-spacing: 1px;
+  }
+
+  .cab-btn:hover {
+    border-color: rgba(0,255,242,0.25);
+    color: var(--text-bright);
+  }
+
+  .cab-btn.active {
+    background: rgba(0,255,242,0.08);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0,255,242,0.4);
+    box-shadow: var(--glow-cyan);
+  }
+
+  .cab-divider {
+    width: 1px; height: 18px;
+    background: var(--border);
+    margin: 0 4px;
+  }
+
+  .toggles {
+    display: flex; gap: 12px;
+  }
+
+  .toggle {
+    display: flex; align-items: center; gap: 6px;
+    cursor: pointer; user-select: none;
+  }
+
+  .toggle-label {
+    font-family: 'VT323', monospace;
+    font-size: 13px; letter-spacing: 1px;
+    color: var(--text-mid);
+  }
+
+  .toggle-track {
+    width: 30px; height: 14px;
+    border-radius: 7px;
+    border: 1px solid rgba(0,255,242,0.15);
+    background: rgba(0,0,0,0.3);
+    position: relative; transition: all 0.2s;
+  }
+
+  .toggle-track::after {
+    content: ''; position: absolute;
+    width: 10px; height: 10px; border-radius: 50%;
+    top: 1px; left: 1px;
+    background: var(--text-mid);
+    transition: all 0.2s;
+  }
+
+  .toggle.on .toggle-track {
+    border-color: var(--cyan);
+    background: rgba(0,255,242,0.1);
+    box-shadow: 0 0 8px rgba(0,255,242,0.2);
+  }
+
+  .toggle.on .toggle-track::after {
+    left: 17px;
+    background: var(--cyan);
+    box-shadow: 0 0 6px rgba(0,255,242,0.6);
+  }
+
+  .toggle.on .toggle-label {
+    color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0,255,242,0.3);
+  }
+
+  /* ===== HERO AREA ===== */
+  .hero-section {
+    display: flex; flex-direction: column;
+    align-items: center;
+    padding: 12px 20px 6px;
+    flex-shrink: 0;
+  }
+
+  .hero-screen {
+    width: 340px; height: 160px;
+    border-radius: 8px;
+    background: #050510;
+    border: 1px solid rgba(0,255,242,0.08);
+    display: flex; align-items: center; justify-content: center;
+    position: relative; overflow: hidden;
+    box-shadow:
+      inset 0 0 40px rgba(0,0,0,0.5),
+      0 0 20px rgba(0,255,242,0.03);
+  }
+
+  .hero-screen::before {
+    content: ''; position: absolute; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 1px,
+      rgba(0,255,242,0.015) 1px, rgba(0,255,242,0.015) 2px
+    );
+    pointer-events: none;
+  }
+
+  .hero-screen::after {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center, rgba(0,255,242,0.03) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .hero-abbr {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 42px; font-weight: 900;
+    color: var(--cyan);
+    text-shadow:
+      0 0 10px rgba(0,255,242,0.4),
+      0 0 30px rgba(0,255,242,0.15),
+      0 0 60px rgba(0,255,242,0.05);
+    letter-spacing: 6px;
+    z-index: 1;
+  }
+
+  .hero-name {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 13px; font-weight: 600;
+    color: var(--text-bright);
+    letter-spacing: 3px;
+    margin-top: 8px;
+    text-shadow: 0 0 8px rgba(0,255,242,0.15);
+  }
+
+  /* ===== KNOBS AREA ===== */
+  .controls-area {
+    flex: 1; display: flex; align-items: center;
+    padding: 0 12px;
+    gap: 0;
+  }
+
+  .meter {
+    width: 6px; height: 120px;
+    border-radius: 3px;
+    background: #080812;
+    border: 1px solid rgba(0,255,242,0.08);
+    position: relative; overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .meter-fill {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    border-radius: 0 0 2px 2px;
+    transition: height 0.5s;
+  }
+
+  .meter-in .meter-fill {
+    height: 65%;
+    background: linear-gradient(to top, var(--cyan-dim), var(--cyan));
+    box-shadow: 0 0 6px rgba(0,255,242,0.4);
+  }
+
+  .meter-out .meter-fill {
+    height: 55%;
+    background: linear-gradient(to top, var(--amber-dim), var(--amber));
+    box-shadow: 0 0 6px rgba(255,170,0,0.4);
+  }
+
+  .meter-label {
+    font-family: 'VT323', monospace;
+    font-size: 10px; color: var(--text-dim);
+    text-align: center; margin-top: 4px;
+    letter-spacing: 1px;
+  }
+
+  .meter-wrapper {
+    display: flex; flex-direction: column; align-items: center;
+    flex-shrink: 0;
+  }
+
+  .knobs-section {
+    flex: 1; display: flex; align-items: center;
+    justify-content: center; gap: 0;
+    padding: 0 8px;
+  }
+
+  .knob-divider {
+    width: 1px; height: 80px;
+    background: linear-gradient(to bottom, transparent, rgba(255,0,170,0.2), transparent);
+    margin: 0 10px;
+    box-shadow: 0 0 4px rgba(255,0,170,0.15);
+    flex-shrink: 0;
+  }
+
+  .knob-group {
+    display: flex; gap: 6px;
+  }
+
+  .knob-wrap {
+    display: flex; flex-direction: column;
+    align-items: center; gap: 4px;
+    width: 72px;
+  }
+
+  .knob-label {
+    font-family: 'VT323', monospace;
+    font-size: 12px; color: var(--text-dim);
+    letter-spacing: 2px; text-transform: uppercase;
+  }
+
+  .knob-ring {
+    width: 52px; height: 52px;
+    border-radius: 50%;
+    background: conic-gradient(
+      from 220deg,
+      var(--cyan-dim) 0deg,
+      var(--cyan) 180deg,
+      var(--cyan-dim) 280deg,
+      transparent 280deg
+    );
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+    box-shadow: 0 0 12px rgba(0,255,242,0.08);
+  }
+
+  .knob-ring::before {
+    content: ''; position: absolute; inset: 3px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #1a1a2e, #0a0a16);
+    border: 1px solid rgba(0,255,242,0.06);
+  }
+
+  .knob-dot {
+    position: absolute; top: 6px; left: 50%;
+    width: 3px; height: 8px;
+    margin-left: -1.5px;
+    background: var(--cyan);
+    border-radius: 1px;
+    box-shadow: 0 0 4px rgba(0,255,242,0.6);
+    z-index: 1;
+  }
+
+  .knob-value {
+    font-family: 'VT323', monospace;
+    font-size: 15px; color: var(--cyan);
+    letter-spacing: 1px;
+    text-shadow: 0 0 6px rgba(0,255,242,0.3);
+  }
+
+  .knob-wrap.channel .knob-ring {
+    background: conic-gradient(
+      from 220deg,
+      rgba(255,0,170,0.3) 0deg,
+      var(--magenta) 180deg,
+      rgba(255,0,170,0.3) 280deg,
+      transparent 280deg
+    );
+    box-shadow: 0 0 12px rgba(255,0,170,0.08);
+  }
+
+  .knob-wrap.channel .knob-dot {
+    background: var(--magenta);
+    box-shadow: 0 0 4px rgba(255,0,170,0.6);
+  }
+
+  .knob-wrap.channel .knob-value {
+    color: var(--magenta);
+    text-shadow: 0 0 6px rgba(255,0,170,0.3);
+  }
+
+  /* ===== FOOTER ===== */
+  .footer {
+    padding: 6px 16px;
+    border-top: 1px solid var(--border);
+    display: flex; justify-content: center; align-items: center;
+    flex-shrink: 0;
+  }
+
+  .footer-text {
+    font-family: 'VT323', monospace;
+    font-size: 13px; color: #334;
+    letter-spacing: 3px;
+  }
+
+  .footer-text .highlight {
+    color: var(--cyan-dim);
+  }
+
+  /* Phosphor flicker animation */
+  @keyframes phosphor {
+    0%, 100% { opacity: 1; }
+    92% { opacity: 1; }
+    93% { opacity: 0.8; }
+    94% { opacity: 1; }
+  }
+
+  .hero-screen { animation: phosphor 8s infinite; }
+
+  /* Glitch line sweep */
+  @keyframes glitch-sweep {
+    0% { top: -2px; }
+    100% { top: 100%; }
+  }
+
+  .hero-screen .glitch-line {
+    position: absolute; left: 0; right: 0;
+    height: 2px; top: -2px;
+    background: linear-gradient(90deg, transparent, rgba(0,255,242,0.15), transparent);
+    animation: glitch-sweep 4s linear infinite;
+    z-index: 2; pointer-events: none;
+  }
+
+  /* VHS tracking noise at top/bottom */
+  @keyframes tracking {
+    0%,100% { transform: translateX(0); }
+    25% { transform: translateX(-1px); }
+    50% { transform: translateX(1px); }
+    75% { transform: translateX(-0.5px); }
+  }
+
+  .w > .tracking-top,
+  .w > .tracking-bottom {
+    position: absolute; left: 0; right: 0; height: 3px;
+    z-index: 98; pointer-events: none;
+    background: repeating-linear-gradient(
+      90deg, transparent, transparent 3px,
+      rgba(0,255,242,0.06) 3px, rgba(0,255,242,0.06) 6px
+    );
+    animation: tracking 0.3s steps(4) infinite;
+  }
+
+  .w > .tracking-top { top: 0; }
+  .w > .tracking-bottom { bottom: 0; }
+</style>
+</head>
+<body>
+<div class="tag">Variant H — Retro-Futuristic / Synth</div>
+<div class="w">
+  <div class="tracking-top"></div>
+  <div class="tracking-bottom"></div>
+
+  <!-- LEFT: AMP BROWSER -->
+  <div class="browser">
+    <div class="browser-header">
+      <div class="browser-logo">VOLUM</div>
+      <div class="browser-sub">NAM Player</div>
+    </div>
+    <div class="amp-list" id="ampList"></div>
+  </div>
+
+  <!-- RIGHT: MAIN -->
+  <div class="main">
+    <!-- Top bar -->
+    <div class="top-bar">
+      <div class="cab-section">
+        <div class="cab-group">
+          <span class="cab-group-label">Direct</span>
+          <button class="cab-btn" data-cab="AMP">AMP</button>
+        </div>
+        <div class="cab-divider"></div>
+        <div class="cab-group">
+          <span class="cab-group-label">Cabinet</span>
+          <button class="cab-btn" data-cab="G12">G12</button>
+          <button class="cab-btn" data-cab="G65">G65</button>
+          <button class="cab-btn active" data-cab="V30">V30</button>
+        </div>
+      </div>
+      <div class="toggles">
+        <div class="toggle on" data-toggle="gate">
+          <span class="toggle-label">NOISE GATE</span>
+          <div class="toggle-track"></div>
+        </div>
+        <div class="toggle on" data-toggle="eq">
+          <span class="toggle-label">EQ</span>
+          <div class="toggle-track"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hero -->
+    <div class="hero-section">
+      <div class="hero-screen">
+        <div class="glitch-line"></div>
+        <div class="hero-abbr" id="heroAbbr">AMPT</div>
+      </div>
+      <div class="hero-name" id="heroName">AMPETE ONE</div>
+    </div>
+
+    <!-- Controls -->
+    <div class="controls-area">
+      <div class="meter-wrapper">
+        <div class="meter meter-in"><div class="meter-fill"></div></div>
+        <div class="meter-label">IN</div>
+      </div>
+
+      <div class="knobs-section">
+        <div class="knob-group">
+          <div class="knob-wrap channel">
+            <div class="knob-label">CHANNEL</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(-30deg)"></div></div>
+            <div class="knob-value">AMP 3</div>
+          </div>
+        </div>
+
+        <div class="knob-divider"></div>
+
+        <div class="knob-group">
+          <div class="knob-wrap">
+            <div class="knob-label">INPUT</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(20deg)"></div></div>
+            <div class="knob-value">6.2</div>
+          </div>
+          <div class="knob-wrap">
+            <div class="knob-label">GATE</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(-60deg)"></div></div>
+            <div class="knob-value">3.1</div>
+          </div>
+          <div class="knob-wrap">
+            <div class="knob-label">BASS</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(40deg)"></div></div>
+            <div class="knob-value">7.0</div>
+          </div>
+          <div class="knob-wrap">
+            <div class="knob-label">MID</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(10deg)"></div></div>
+            <div class="knob-value">5.5</div>
+          </div>
+          <div class="knob-wrap">
+            <div class="knob-label">TREBLE</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(50deg)"></div></div>
+            <div class="knob-value">6.8</div>
+          </div>
+          <div class="knob-wrap">
+            <div class="knob-label">OUTPUT</div>
+            <div class="knob-ring"><div class="knob-dot" style="transform:rotate(-10deg)"></div></div>
+            <div class="knob-value">5.0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="meter-wrapper">
+        <div class="meter meter-out"><div class="meter-fill"></div></div>
+        <div class="meter-label">OUT</div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <div class="footer-text">
+        <span class="highlight" id="footerFile">V30-Ampt-1.nam</span> · 48kHz
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const AMPS = [
+  { name: 'Ampete One',        abbr: 'AMPT',  color: '#ff3355' },
+  { name: 'Bad Cat mini Cat',  abbr: 'BCAT',  color: '#aa44ff' },
+  { name: 'Brunetti XL 2',     abbr: 'BRNX',  color: '#ff7722' },
+  { name: 'Fryette Deliv. 120',abbr: 'FRY1',  color: '#33ccff' },
+  { name: 'H&K TriAmp Mk2',   abbr: 'HKTM',  color: '#22dd66' },
+  { name: 'Lichtlaerm Prom.',  abbr: 'LCTP',  color: '#ffdd00' },
+  { name: 'Marshall 2204',     abbr: 'M220',  color: '#ff8844' },
+  { name: 'Marshall JMP 2203', abbr: 'MJMP',  color: '#ff6633' },
+  { name: 'Marshall JVM',      abbr: 'MJVM',  color: '#ee5522' },
+  { name: 'Orange OD120',      abbr: 'OD12',  color: '#ff6600' },
+  { name: 'Orange ORS100',     abbr: 'ORS1',  color: '#ff8800' },
+  { name: 'Sebago Texas Fl.',  abbr: 'SBTX',  color: '#44aaff' },
+  { name: 'Soldano SLO100',    abbr: 'SLO1',  color: '#cc33ff' },
+  { name: 'THC Sunset',        abbr: 'THCS',  color: '#ff4488' },
+];
+
+const ampList = document.getElementById('ampList');
+const heroAbbr = document.getElementById('heroAbbr');
+const heroName = document.getElementById('heroName');
+const footerFile = document.getElementById('footerFile');
+
+let selectedCab = 'V30';
+
+function selectAmp(idx) {
+  document.querySelectorAll('.amp-item').forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+  });
+  const amp = AMPS[idx];
+  heroAbbr.textContent = amp.abbr;
+  heroName.textContent = amp.name.toUpperCase();
+  const cabPrefix = selectedCab;
+  const fileAbbr = amp.abbr.charAt(0).toUpperCase() + amp.abbr.slice(1).toLowerCase();
+  footerFile.textContent = cabPrefix + '-' + fileAbbr + '-1.nam';
+}
+
+AMPS.forEach((amp, i) => {
+  const el = document.createElement('div');
+  el.className = 'amp-item' + (i === 0 ? ' active' : '');
+  el.innerHTML = `<div class="amp-thumb" style="background:${amp.color}"></div><span class="amp-label">${amp.name}</span>`;
+  el.addEventListener('click', () => selectAmp(i));
+  ampList.appendChild(el);
+});
+
+document.querySelectorAll('.cab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.cab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedCab = btn.dataset.cab;
+    const activeAmp = document.querySelector('.amp-item.active');
+    if (activeAmp) {
+      const idx = [...document.querySelectorAll('.amp-item')].indexOf(activeAmp);
+      selectAmp(idx);
+    }
+  });
+});
+
+document.querySelectorAll('.toggle').forEach(t => {
+  t.addEventListener('click', () => t.classList.toggle('on'));
+});
+</script>
+</body>
+</html>

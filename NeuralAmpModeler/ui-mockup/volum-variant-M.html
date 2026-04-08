@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VoLum – Variant M</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Poiret+One&family=Josefin+Sans:wght@300;400;500;600;700&family=Cormorant:ital,wght@0,400;1,400;1,500;1,600&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  :root {
+    --bg: #0a0e1a;
+    --gold: #d4a84a;
+    --gold-bright: #e8c06a;
+    --gold-dim: #9a7a32;
+    --champagne: #f0e6c8;
+    --emerald: #1a6a4a;
+    --emerald-glow: #2a8a5a;
+    --ivory: #faf3e0;
+    --navy: #0d1228;
+    --navy-light: #141a38;
+    --navy-mid: #1a2248;
+    --burgundy: #5a1a2a;
+    --border-gold: rgba(212,168,74,0.25);
+    --border-gold-strong: rgba(212,168,74,0.5);
+    --text-dim: rgba(212,168,74,0.4);
+    --text-mid: rgba(240,230,200,0.6);
+  }
+
+  body {
+    background:#050810; color:var(--champagne); display:flex; flex-direction:column;
+    align-items:center; justify-content:center; min-height:100vh;
+    font-family:'Josefin Sans',sans-serif;
+  }
+  .tag {
+    color:rgba(212,168,74,0.35); font-size:11px; margin-bottom:8px;
+    font-family:'Josefin Sans',sans-serif; letter-spacing:3px; font-weight:300;
+    text-transform:uppercase;
+  }
+
+  /* ===== MAIN WRAPPER ===== */
+  .w {
+    width:900px; height:600px; overflow:hidden; position:relative; display:flex;
+    border:2px solid var(--border-gold-strong);
+    box-shadow:
+      0 30px 80px rgba(0,0,0,0.8),
+      0 0 1px var(--gold),
+      inset 0 0 60px rgba(10,14,26,0.8);
+    background:var(--bg);
+  }
+
+  /* Grain overlay */
+  .w::before {
+    content:''; position:absolute; inset:0; opacity:0.04; pointer-events:none; z-index:100;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size:128px 128px;
+  }
+
+  /* Geometric zigzag top border */
+  .w::after {
+    content:''; position:absolute; top:0; left:0; right:0; height:6px; z-index:90;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--gold) 0px, transparent 1px, transparent 5px, var(--gold) 6px
+    );
+    opacity:0.5;
+  }
+
+  /* ===== ART DECO CORNER ORNAMENTS ===== */
+  .deco-corner {
+    position:absolute; width:28px; height:28px; z-index:80; pointer-events:none;
+  }
+  .deco-corner::before, .deco-corner::after {
+    content:''; position:absolute; background:var(--gold);
+  }
+  .deco-corner--tl { top:8px; left:198px; }
+  .deco-corner--tl::before { top:0; left:0; width:28px; height:1px; }
+  .deco-corner--tl::after { top:0; left:0; width:1px; height:28px; }
+  .deco-corner--tr { top:8px; right:8px; }
+  .deco-corner--tr::before { top:0; right:0; width:28px; height:1px; }
+  .deco-corner--tr::after { top:0; right:0; width:1px; height:28px; }
+  .deco-corner--bl { bottom:8px; left:198px; }
+  .deco-corner--bl::before { bottom:0; left:0; width:28px; height:1px; }
+  .deco-corner--bl::after { bottom:0; left:0; width:1px; height:28px; }
+  .deco-corner--br { bottom:8px; right:8px; }
+  .deco-corner--br::before { bottom:0; right:0; width:28px; height:1px; }
+  .deco-corner--br::after { bottom:0; right:0; width:1px; height:28px; }
+
+  /* Inner diamond on corners */
+  .deco-corner .diamond {
+    position:absolute; width:6px; height:6px; border:1px solid var(--gold);
+    transform:rotate(45deg);
+  }
+  .deco-corner--tl .diamond { top:-2px; left:-2px; }
+  .deco-corner--tr .diamond { top:-2px; right:-2px; }
+  .deco-corner--bl .diamond { bottom:-2px; left:-2px; }
+  .deco-corner--br .diamond { bottom:-2px; right:-2px; }
+
+  /* ===== LEFT: AMP BROWSER ===== */
+  .browser {
+    width:188px; flex-shrink:0; display:flex; flex-direction:column;
+    background: linear-gradient(180deg, #0d1228, var(--bg) 40%, #0b1020);
+    border-right:1px solid var(--border-gold);
+    z-index:2; position:relative;
+  }
+
+  .browser-header {
+    padding:14px 12px 10px; flex-shrink:0; text-align:center;
+    position:relative;
+    border-bottom:1px solid var(--border-gold);
+  }
+
+  /* Chevron border under header */
+  .browser-header::after {
+    content:''; position:absolute; bottom:-4px; left:10px; right:10px; height:7px;
+    background: repeating-linear-gradient(
+      90deg,
+      transparent 0px, transparent 3px,
+      var(--gold) 3px, var(--gold) 4px,
+      transparent 4px, transparent 7px
+    );
+    opacity:0.2;
+    mask-image: linear-gradient(90deg, transparent, black 20%, black 80%, transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent, black 20%, black 80%, transparent);
+  }
+
+  .browser-logo {
+    font-family:'Poiret One',cursive; font-size:26px; letter-spacing:8px;
+    color:var(--gold);
+    text-shadow:0 0 20px rgba(212,168,74,0.3), 0 2px 0 rgba(0,0,0,0.5);
+  }
+  .browser-sub {
+    font-family:'Josefin Sans',sans-serif; font-size:7px; color:var(--text-dim);
+    letter-spacing:5px; text-transform:uppercase; margin-top:2px; font-weight:300;
+  }
+
+  .section-label {
+    font-family:'Josefin Sans',sans-serif; font-size:7px; color:var(--gold-dim);
+    letter-spacing:3px; text-transform:uppercase; font-weight:600;
+    padding:10px 12px 4px; display:flex; align-items:center; gap:6px;
+  }
+  .section-label::before, .section-label::after {
+    content:''; flex:1; height:1px;
+    background:linear-gradient(90deg, transparent, var(--border-gold), transparent);
+  }
+
+  .amp-list {
+    flex:1; padding:0 6px 6px; display:flex; flex-direction:column; gap:1px;
+    overflow:hidden;
+  }
+
+  .amp-item {
+    display:flex; align-items:center; gap:8px;
+    padding:5px 8px; cursor:pointer; transition:all .2s;
+    border:1px solid transparent; flex-shrink:0;
+    position:relative; clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);
+  }
+  .amp-item:hover {
+    background:rgba(212,168,74,0.04);
+    border-color:rgba(212,168,74,0.1);
+    clip-path:polygon(0 0,100% 0,100% 100%,0 100%);
+  }
+  .amp-item.sel {
+    background:linear-gradient(90deg, rgba(212,168,74,0.08), rgba(212,168,74,0.03));
+    border-color:rgba(212,168,74,0.3);
+    clip-path:polygon(0 0,100% 0,100% 100%,0 100%);
+  }
+
+  .amp-item-diamond {
+    width:6px; height:6px; flex-shrink:0;
+    background:rgba(212,168,74,0.1); border:1px solid rgba(212,168,74,0.15);
+    transform:rotate(45deg); transition:all .2s;
+  }
+  .amp-item.sel .amp-item-diamond {
+    background:var(--gold); border-color:var(--gold-bright);
+    box-shadow:0 0 8px rgba(212,168,74,0.5);
+  }
+
+  .amp-item-name {
+    font-family:'Josefin Sans',sans-serif;
+    font-size:10px; font-weight:400; color:rgba(240,230,200,0.35);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2;
+    letter-spacing:0.8px;
+  }
+  .amp-item.sel .amp-item-name { color:var(--gold); font-weight:500; }
+  .amp-item:hover .amp-item-name { color:rgba(240,230,200,0.6); }
+
+  .amp-item-idx {
+    font-family:'Josefin Sans',sans-serif; font-size:7px; color:rgba(212,168,74,0.15);
+    flex-shrink:0; width:14px; text-align:right; font-weight:300;
+  }
+  .amp-item.sel .amp-item-idx { color:var(--gold-dim); }
+
+  /* ===== RIGHT: MAIN PANEL ===== */
+  .main {
+    flex:1; display:flex; flex-direction:column; position:relative; z-index:1;
+    background: linear-gradient(180deg, #0d1228, var(--bg) 20%, #0b1020 90%);
+  }
+
+  /* Sunburst pattern behind hero */
+  .sunburst {
+    position:absolute; top:-60px; left:50%; transform:translateX(-50%);
+    width:700px; height:400px; pointer-events:none; z-index:0; opacity:0.04;
+    background: conic-gradient(
+      from 0deg at 50% 100%,
+      var(--gold) 0deg, transparent 5deg,
+      transparent 10deg, var(--gold) 15deg,
+      transparent 20deg, transparent 25deg,
+      var(--gold) 30deg, transparent 35deg,
+      transparent 40deg, var(--gold) 45deg,
+      transparent 50deg, transparent 55deg,
+      var(--gold) 60deg, transparent 65deg,
+      transparent 70deg, var(--gold) 75deg,
+      transparent 80deg, transparent 85deg,
+      var(--gold) 90deg, transparent 95deg,
+      transparent 100deg, var(--gold) 105deg,
+      transparent 110deg, transparent 115deg,
+      var(--gold) 120deg, transparent 125deg,
+      transparent 130deg, var(--gold) 135deg,
+      transparent 140deg, transparent 145deg,
+      var(--gold) 150deg, transparent 155deg,
+      transparent 160deg, var(--gold) 165deg,
+      transparent 170deg, transparent 175deg,
+      var(--gold) 180deg
+    );
+    mask-image: radial-gradient(ellipse 60% 80% at 50% 100%, black, transparent);
+    -webkit-mask-image: radial-gradient(ellipse 60% 80% at 50% 100%, black, transparent);
+  }
+
+  /* ===== SPEAKER ROW ===== */
+  .speaker-row {
+    display:flex; align-items:center; gap:5px; justify-content:center;
+    flex-shrink:0; padding:16px 0 8px; position:relative; z-index:2;
+  }
+
+  .spk-section-lbl {
+    font-family:'Josefin Sans',sans-serif; font-size:7px; color:var(--text-dim);
+    text-transform:uppercase; letter-spacing:3px; font-weight:600; margin-right:4px;
+  }
+
+  .spk-btn {
+    padding:5px 16px; border:1px solid var(--border-gold);
+    background:linear-gradient(180deg, rgba(212,168,74,0.06), rgba(212,168,74,0.02));
+    color:rgba(240,230,200,0.35); font-size:10px; font-weight:500; cursor:pointer;
+    transition:all .25s; font-family:'Josefin Sans',sans-serif;
+    letter-spacing:2px; position:relative; text-transform:uppercase;
+    clip-path:polygon(6px 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 6px 100%, 0 50%);
+  }
+  .spk-btn:hover { border-color:var(--gold-dim); color:var(--champagne); }
+
+  .spk-btn.on {
+    border-color:var(--gold); color:var(--gold);
+    background:linear-gradient(180deg, rgba(212,168,74,0.12), rgba(212,168,74,0.04));
+    box-shadow:0 0 16px rgba(212,168,74,0.1);
+    text-shadow:0 0 8px rgba(212,168,74,0.4);
+  }
+  .spk-btn.amp-btn.on {
+    border-color:var(--emerald); color:var(--emerald-glow);
+    background:linear-gradient(180deg, rgba(26,106,74,0.12), rgba(26,106,74,0.04));
+    box-shadow:0 0 16px rgba(26,106,74,0.15);
+    text-shadow:0 0 8px rgba(42,138,90,0.4);
+  }
+
+  .spk-divider {
+    width:24px; height:1px; margin:0 4px;
+    background:linear-gradient(90deg, transparent, var(--gold-dim), transparent);
+    position:relative;
+  }
+  .spk-divider::before {
+    content:''; position:absolute; top:-3px; left:50%; transform:translateX(-50%);
+    width:6px; height:6px; border:1px solid var(--gold-dim);
+    transform:translateX(-50%) rotate(45deg); background:var(--bg);
+  }
+
+  /* ===== AMP HERO ===== */
+  .amp-hero {
+    display:flex; flex-direction:column; align-items:center;
+    flex-shrink:0; position:relative; padding:0 28px; margin-bottom:6px; z-index:2;
+  }
+
+  .hero-viewport {
+    width:340px; height:160px; position:relative;
+    border:1px solid var(--border-gold-strong);
+    background:linear-gradient(135deg, #080c18, #0d1228, #080c18);
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:inset 0 2px 20px rgba(0,0,0,0.6), 0 4px 20px rgba(0,0,0,0.4);
+    overflow:hidden;
+  }
+
+  /* Art Deco stepped corners on viewport */
+  .hero-viewport::before {
+    content:''; position:absolute; inset:6px; border:1px solid rgba(212,168,74,0.15);
+    pointer-events:none; z-index:3;
+  }
+  .hero-viewport::after {
+    content:''; position:absolute; inset:12px; border:1px solid rgba(212,168,74,0.08);
+    pointer-events:none; z-index:3;
+  }
+
+  /* Fan pattern inside hero */
+  .hero-fan {
+    position:absolute; bottom:0; left:50%; transform:translateX(-50%);
+    width:400px; height:200px; pointer-events:none; opacity:0.035;
+    background: conic-gradient(
+      from -90deg at 50% 100%,
+      var(--gold) 0deg, transparent 3deg,
+      transparent 9deg, var(--gold) 12deg,
+      transparent 15deg, transparent 21deg,
+      var(--gold) 24deg, transparent 27deg,
+      transparent 33deg, var(--gold) 36deg,
+      transparent 39deg, transparent 45deg,
+      var(--gold) 48deg, transparent 51deg,
+      transparent 57deg, var(--gold) 60deg,
+      transparent 63deg, transparent 69deg,
+      var(--gold) 72deg, transparent 75deg,
+      transparent 81deg, var(--gold) 84deg,
+      transparent 87deg, transparent 93deg,
+      var(--gold) 96deg, transparent 99deg,
+      transparent 105deg, var(--gold) 108deg,
+      transparent 111deg, transparent 117deg,
+      var(--gold) 120deg, transparent 123deg,
+      transparent 129deg, var(--gold) 132deg,
+      transparent 135deg, transparent 141deg,
+      var(--gold) 144deg, transparent 147deg,
+      transparent 153deg, var(--gold) 156deg,
+      transparent 159deg, transparent 165deg,
+      var(--gold) 168deg, transparent 171deg,
+      transparent 177deg, var(--gold) 180deg
+    );
+    mask-image:radial-gradient(ellipse 70% 100% at 50% 100%, black, transparent 70%);
+    -webkit-mask-image:radial-gradient(ellipse 70% 100% at 50% 100%, black, transparent 70%);
+  }
+
+  .hero-viewport .ph {
+    font-family:'Poiret One',cursive; font-size:56px;
+    color:rgba(212,168,74,0.08); z-index:4; letter-spacing:12px;
+    text-shadow:0 0 40px rgba(212,168,74,0.05);
+  }
+
+  .amp-hero-title {
+    margin-top:8px; text-align:center; position:relative;
+  }
+  .amp-hero-title h2 {
+    font-family:'Poiret One',cursive; font-size:17px;
+    color:var(--gold); letter-spacing:5px; text-transform:uppercase;
+    text-shadow:0 0 16px rgba(212,168,74,0.2);
+  }
+  .amp-hero-title .sub {
+    font-family:'Cormorant',serif; font-style:italic; font-size:11px;
+    color:var(--text-mid); letter-spacing:2px; font-weight:400;
+  }
+
+  /* Ornamental divider under hero title */
+  .hero-ornament {
+    display:flex; align-items:center; justify-content:center; gap:6px;
+    margin:4px 0 0; opacity:0.4;
+  }
+  .hero-ornament .line {
+    width:40px; height:1px;
+    background:linear-gradient(90deg, transparent, var(--gold));
+  }
+  .hero-ornament .line:last-child {
+    background:linear-gradient(90deg, var(--gold), transparent);
+  }
+  .hero-ornament .diamond {
+    width:5px; height:5px; border:1px solid var(--gold);
+    transform:rotate(45deg); flex-shrink:0;
+  }
+
+  /* ===== CHEVRON DIVIDER ===== */
+  .chevron-divider {
+    display:flex; justify-content:center; padding:4px 0 2px; position:relative; z-index:2;
+  }
+  .chevron-divider-inner {
+    width:500px; height:8px;
+    background: repeating-linear-gradient(
+      135deg,
+      transparent 0px, transparent 4px,
+      rgba(212,168,74,0.12) 4px, rgba(212,168,74,0.12) 5px,
+      transparent 5px, transparent 9px
+    ),
+    repeating-linear-gradient(
+      45deg,
+      transparent 0px, transparent 4px,
+      rgba(212,168,74,0.12) 4px, rgba(212,168,74,0.12) 5px,
+      transparent 5px, transparent 9px
+    );
+    mask-image:linear-gradient(90deg, transparent, black 15%, black 85%, transparent);
+    -webkit-mask-image:linear-gradient(90deg, transparent, black 15%, black 85%, transparent);
+  }
+
+  /* ===== CONTROLS AREA ===== */
+  .controls-area {
+    display:flex; align-items:stretch; gap:0; justify-content:center;
+    flex-shrink:0; padding:0 20px; position:relative; z-index:2;
+  }
+
+  /* Meter columns */
+  .meter-col {
+    display:flex; flex-direction:column; align-items:center; gap:3px;
+    flex-shrink:0; padding-top:4px;
+  }
+  .meter-label {
+    font-family:'Josefin Sans',sans-serif; font-size:6px; color:var(--text-dim);
+    text-transform:uppercase; letter-spacing:3px; font-weight:600;
+  }
+  .meter-ladder {
+    display:flex; flex-direction:column-reverse; gap:2px; width:8px;
+  }
+  .meter-seg {
+    width:8px; height:5px; border:1px solid rgba(212,168,74,0.08);
+    background:rgba(212,168,74,0.03); transition:all .3s;
+  }
+  .meter-seg.lit.green {
+    background:var(--emerald); border-color:var(--emerald);
+    box-shadow:0 0 4px rgba(26,106,74,0.5);
+  }
+  .meter-seg.lit.yellow {
+    background:var(--gold); border-color:var(--gold);
+    box-shadow:0 0 4px rgba(212,168,74,0.5);
+  }
+  .meter-seg.lit.red {
+    background:#8a2a2a; border-color:#8a2a2a;
+    box-shadow:0 0 4px rgba(138,42,42,0.5);
+  }
+
+  /* Knobs row */
+  .knobs-row {
+    display:flex; align-items:flex-start; gap:3px; justify-content:center;
+    margin:0 12px;
+  }
+  .knob-col {
+    display:flex; flex-direction:column; align-items:center; gap:4px;
+    flex:1; max-width:72px; min-width:0;
+  }
+  .knob-lbl {
+    font-family:'Josefin Sans',sans-serif; font-size:7px; color:var(--text-dim);
+    text-transform:uppercase; letter-spacing:2px; font-weight:600;
+  }
+
+  .knob {
+    width:50px; height:50px; position:relative; cursor:pointer;
+    transition:all .3s;
+  }
+
+  /* Octagonal/faceted knob body */
+  .knob-body {
+    position:absolute; inset:0;
+    background:linear-gradient(135deg, #1a2248 0%, #0d1228 50%, #141a38 100%);
+    border:2px solid var(--border-gold);
+    clip-path:polygon(30% 0%,70% 0%,100% 30%,100% 70%,70% 100%,30% 100%,0% 70%,0% 30%);
+    transition:all .3s;
+    box-shadow:0 4px 12px rgba(0,0,0,0.5);
+  }
+  .knob:hover .knob-body {
+    border-color:var(--gold);
+    box-shadow:0 5px 20px rgba(0,0,0,0.5), 0 0 20px rgba(212,168,74,0.08);
+  }
+
+  /* Inner octagon */
+  .knob-inner {
+    position:absolute; inset:6px;
+    background:linear-gradient(180deg, rgba(212,168,74,0.06), rgba(212,168,74,0.02));
+    clip-path:polygon(30% 0%,70% 0%,100% 30%,100% 70%,70% 100%,30% 100%,0% 70%,0% 30%);
+  }
+
+  /* Knob pointer */
+  .knob-pointer {
+    position:absolute; top:4px; left:50%; width:2px; height:14px;
+    transform:translateX(-50%) rotate(var(--rot,0deg));
+    transform-origin:50% 21px;
+    background:var(--gold); border-radius:1px;
+    box-shadow:0 0 6px rgba(212,168,74,0.5);
+    z-index:2;
+  }
+
+  .knob.ch-knob .knob-body { border-color:rgba(26,106,74,0.5); }
+  .knob.ch-knob:hover .knob-body {
+    border-color:var(--emerald-glow);
+    box-shadow:0 5px 20px rgba(0,0,0,0.5), 0 0 20px rgba(26,106,74,0.1);
+  }
+  .knob.ch-knob .knob-pointer {
+    background:var(--emerald-glow);
+    box-shadow:0 0 6px rgba(42,138,90,0.5);
+  }
+
+  /* Tick marks around knob */
+  .knob-ticks {
+    position:absolute; inset:-4px; pointer-events:none;
+  }
+  .knob-tick {
+    position:absolute; width:1px; height:4px;
+    background:rgba(212,168,74,0.15);
+    top:0; left:50%;
+    transform-origin:50% 29px;
+  }
+
+  .knob-val {
+    font-family:'Josefin Sans',sans-serif; font-size:9px; font-weight:300;
+    color:var(--gold); background:rgba(212,168,74,0.04);
+    border:1px solid var(--border-gold);
+    padding:2px 8px; letter-spacing:1px; min-width:50px; text-align:center;
+    clip-path:polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%);
+  }
+  .knob-val.ch-val { color:var(--emerald-glow); border-color:rgba(26,106,74,0.3); }
+
+  /* Decorative divider between channel and tone knobs */
+  .knob-divider {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    width:16px; margin:10px 2px 0; flex-shrink:0; gap:3px;
+  }
+  .knob-divider .dline {
+    width:1px; height:14px;
+    background:linear-gradient(180deg, transparent, var(--gold-dim), transparent);
+  }
+  .knob-divider .ddiamond {
+    width:5px; height:5px; border:1px solid var(--gold-dim);
+    transform:rotate(45deg);
+  }
+
+  /* ===== TOGGLES ROW ===== */
+  .toggles-row {
+    display:flex; align-items:center; justify-content:center;
+    gap:32px; padding:8px 0 0; flex-shrink:0; position:relative; z-index:2;
+  }
+  .tgl-group { display:flex; align-items:center; gap:8px; }
+
+  .tgl {
+    width:36px; height:16px; border:1px solid var(--border-gold);
+    background:linear-gradient(180deg, rgba(212,168,74,0.04), rgba(212,168,74,0.01));
+    position:relative; cursor:pointer; transition:all .25s;
+    clip-path:polygon(4px 0, calc(100% - 4px) 0, 100% 50%, calc(100% - 4px) 100%, 4px 100%, 0 50%);
+  }
+  .tgl::after {
+    content:''; width:12px; height:10px;
+    background:linear-gradient(180deg, rgba(212,168,74,0.2), rgba(212,168,74,0.1));
+    position:absolute; top:2px; left:3px; transition:all .25s;
+    clip-path:polygon(3px 0, calc(100% - 3px) 0, 100% 50%, calc(100% - 3px) 100%, 3px 100%, 0 50%);
+  }
+  .tgl.on { border-color:var(--emerald); }
+  .tgl.on::after {
+    left:19px;
+    background:linear-gradient(180deg, rgba(42,138,90,0.5), rgba(26,106,74,0.3));
+  }
+
+  .tgl-led {
+    width:5px; height:5px; transform:rotate(45deg);
+    background:rgba(212,168,74,0.1); border:1px solid var(--border-gold);
+    transition:all .25s;
+  }
+  .tgl.on ~ .tgl-led {
+    background:var(--emerald-glow); border-color:var(--emerald-glow);
+    box-shadow:0 0 8px rgba(42,138,90,0.5);
+  }
+
+  .tgl-lbl {
+    font-family:'Josefin Sans',sans-serif; font-size:8px; color:rgba(240,230,200,0.25);
+    text-transform:uppercase; letter-spacing:2px; font-weight:500;
+  }
+  .tgl.on ~ .tgl-lbl { color:var(--text-mid); }
+
+  /* ===== FOOTER ===== */
+  .footer {
+    display:flex; justify-content:center; align-items:center; gap:6px;
+    padding:6px 0 0; flex-shrink:0; position:relative; z-index:2;
+  }
+  .footer-readout {
+    font-family:'Josefin Sans',sans-serif; font-size:8px; font-weight:300;
+    color:var(--gold-dim); background:rgba(212,168,74,0.03);
+    border:1px solid rgba(212,168,74,0.12);
+    padding:3px 16px; letter-spacing:2px;
+    clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%);
+  }
+
+  /* Bottom Art Deco geometric border */
+  .bottom-deco {
+    height:8px; flex-shrink:0; margin-top:auto;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--gold) 0px, var(--gold) 2px,
+      transparent 2px, transparent 8px
+    );
+    opacity:0.15;
+    mask-image:linear-gradient(90deg, transparent 5%, black 20%, black 80%, transparent 95%);
+    -webkit-mask-image:linear-gradient(90deg, transparent 5%, black 20%, black 80%, transparent 95%);
+  }
+
+  /* Stepped tiered shape at footer accent */
+  .footer-accent {
+    font-family:'Cormorant',serif; font-style:italic; font-size:9px;
+    color:rgba(212,168,74,0.2); text-align:center; padding:2px 0;
+    letter-spacing:4px; position:relative; z-index:2;
+  }
+
+  /* ===== LOAD ANIMATIONS ===== */
+  @keyframes fadeSlideUp {
+    from { opacity:0; transform:translateY(12px); }
+    to { opacity:1; transform:translateY(0); }
+  }
+  @keyframes fadeSlideLeft {
+    from { opacity:0; transform:translateX(-16px); }
+    to { opacity:1; transform:translateX(0); }
+  }
+  @keyframes shimmerGold {
+    0% { background-position:200% 0; }
+    100% { background-position:-200% 0; }
+  }
+  @keyframes fanReveal {
+    from { opacity:0; transform:translateX(-50%) scaleY(0); }
+    to { opacity:0.04; transform:translateX(-50%) scaleY(1); }
+  }
+
+  .browser { animation: fadeSlideLeft 0.6s ease-out both; }
+  .browser-header { animation: fadeSlideUp 0.5s ease-out 0.1s both; }
+  .amp-list { animation: fadeSlideUp 0.5s ease-out 0.2s both; }
+  .speaker-row { animation: fadeSlideUp 0.4s ease-out 0.25s both; }
+  .amp-hero { animation: fadeSlideUp 0.5s ease-out 0.35s both; }
+  .sunburst { animation: fanReveal 1.2s ease-out 0.4s both; }
+  .chevron-divider { animation: fadeSlideUp 0.3s ease-out 0.5s both; }
+  .controls-area { animation: fadeSlideUp 0.5s ease-out 0.55s both; }
+  .toggles-row { animation: fadeSlideUp 0.4s ease-out 0.65s both; }
+  .footer { animation: fadeSlideUp 0.4s ease-out 0.7s both; }
+
+  /* Gold shimmer on logo hover */
+  .browser-logo {
+    background:linear-gradient(
+      90deg,
+      var(--gold) 0%, var(--gold-bright) 40%,
+      var(--champagne) 50%,
+      var(--gold-bright) 60%, var(--gold) 100%
+    );
+    background-size:200% 100%;
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+    background-clip:text;
+    transition:all .3s;
+  }
+  .browser-logo:hover {
+    animation:shimmerGold 2s ease-in-out;
+  }
+
+  /* Amp item stagger animation */
+  .amp-item {
+    animation: fadeSlideLeft 0.3s ease-out both;
+  }
+</style>
+</head>
+<body>
+
+<div class="tag">Variant M — Art Deco / Geometric</div>
+
+<div class="w">
+  <!-- Art Deco corner ornaments (main panel corners) -->
+  <div class="deco-corner deco-corner--tl"><div class="diamond"></div></div>
+  <div class="deco-corner deco-corner--tr"><div class="diamond"></div></div>
+  <div class="deco-corner deco-corner--bl"><div class="diamond"></div></div>
+  <div class="deco-corner deco-corner--br"><div class="diamond"></div></div>
+
+  <!-- Left: Amp Browser -->
+  <div class="browser">
+    <div class="browser-header">
+      <div class="browser-logo">VOLUM</div>
+      <div class="browser-sub">NAM PLAYER</div>
+    </div>
+    <div class="section-label">AMPLIFIERS</div>
+    <div class="amp-list" id="ampList"></div>
+  </div>
+
+  <!-- Right: Main Panel -->
+  <div class="main">
+    <div class="sunburst"></div>
+
+    <!-- Speaker/Cabinet selector -->
+    <div class="speaker-row">
+      <span class="spk-section-lbl">DIRECT</span>
+      <div class="spk-btn amp-btn" id="ampBtn">AMP</div>
+      <div class="spk-divider"></div>
+      <span class="spk-section-lbl">CABINET</span>
+      <div class="spk-btn cab-btn">G12</div>
+      <div class="spk-btn cab-btn">G65</div>
+      <div class="spk-btn cab-btn on">V30</div>
+    </div>
+
+    <!-- Amp Hero -->
+    <div class="amp-hero">
+      <div class="hero-viewport" id="heroImg">
+        <div class="hero-fan"></div>
+        <span class="ph" id="heroPh">A1</span>
+      </div>
+      <div class="amp-hero-title">
+        <h2 id="heroName">AMPETE ONE</h2>
+        <div class="sub" id="heroSub">No. 01 — Selected</div>
+      </div>
+      <div class="hero-ornament">
+        <div class="line"></div>
+        <div class="diamond"></div>
+        <div class="line"></div>
+      </div>
+    </div>
+
+    <!-- Chevron divider -->
+    <div class="chevron-divider"><div class="chevron-divider-inner"></div></div>
+
+    <!-- Controls -->
+    <div class="controls-area">
+      <!-- Input meter -->
+      <div class="meter-col">
+        <div class="meter-label">IN</div>
+        <div class="meter-ladder" id="meterIn"></div>
+      </div>
+
+      <!-- Knobs -->
+      <div class="knobs-row">
+        <div class="knob-col">
+          <div class="knob-lbl">Channel</div>
+          <div class="knob ch-knob" style="--rot:-120deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks" id="ticksCh"></div>
+          </div>
+          <div class="knob-val ch-val">AMP 3</div>
+        </div>
+
+        <div class="knob-divider">
+          <div class="dline"></div>
+          <div class="ddiamond"></div>
+          <div class="dline"></div>
+        </div>
+
+        <div class="knob-col">
+          <div class="knob-lbl">Input</div>
+          <div class="knob" style="--rot:0deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">0.0 dB</div>
+        </div>
+        <div class="knob-col">
+          <div class="knob-lbl">Gate</div>
+          <div class="knob" style="--rot:-100deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">-80 dB</div>
+        </div>
+        <div class="knob-col">
+          <div class="knob-lbl">Bass</div>
+          <div class="knob" style="--rot:0deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">5.0</div>
+        </div>
+        <div class="knob-col">
+          <div class="knob-lbl">Mid</div>
+          <div class="knob" style="--rot:0deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">5.0</div>
+        </div>
+        <div class="knob-col">
+          <div class="knob-lbl">Treble</div>
+          <div class="knob" style="--rot:0deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">5.0</div>
+        </div>
+        <div class="knob-col">
+          <div class="knob-lbl">Output</div>
+          <div class="knob" style="--rot:0deg">
+            <div class="knob-body"></div>
+            <div class="knob-inner"></div>
+            <div class="knob-pointer"></div>
+            <div class="knob-ticks"></div>
+          </div>
+          <div class="knob-val">0.0 dB</div>
+        </div>
+      </div>
+
+      <!-- Output meter -->
+      <div class="meter-col">
+        <div class="meter-label">OUT</div>
+        <div class="meter-ladder" id="meterOut"></div>
+      </div>
+    </div>
+
+    <!-- Toggles -->
+    <div class="toggles-row">
+      <div class="tgl-group">
+        <div class="tgl on" id="tglGate"></div>
+        <div class="tgl-led"></div>
+        <span class="tgl-lbl">Noise Gate</span>
+      </div>
+      <div class="tgl-group">
+        <div class="tgl on" id="tglEq"></div>
+        <div class="tgl-led"></div>
+        <span class="tgl-lbl">EQ</span>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <div class="footer">
+      <div class="footer-readout">V30-Ampt-1.nam &middot; 48kHz</div>
+    </div>
+
+    <div class="footer-accent">&#9670; VOLUM &#9670;</div>
+    <div class="bottom-deco"></div>
+  </div>
+</div>
+
+<script>
+var amps = [
+  { name:"Ampete One",          code:"A1" },
+  { name:"Bad Cat mini Cat",    code:"BC" },
+  { name:"Brunetti XL 2",       code:"BX" },
+  { name:"Fryette Deliv. 120",  code:"FD" },
+  { name:"H&K TriAmp Mk2",     code:"HK" },
+  { name:"Lichtlaerm Prom.",    code:"LP" },
+  { name:"Marshall 2204",       code:"M4" },
+  { name:"Marshall JMP 2203",   code:"MJ" },
+  { name:"Marshall JVM",        code:"MV" },
+  { name:"Orange OD120",        code:"O1" },
+  { name:"Orange ORS100",       code:"O2" },
+  { name:"Sebago Texas Fl.",    code:"ST" },
+  { name:"Soldano SLO100",      code:"SL" },
+  { name:"THC Sunset",          code:"TC" }
+];
+
+var list = document.getElementById('ampList');
+amps.forEach(function(amp, i) {
+  var item = document.createElement('div');
+  item.className = 'amp-item' + (i === 0 ? ' sel' : '');
+  item.style.animationDelay = (0.2 + i * 0.04) + 's';
+  var idx = String(i + 1).padStart(2, '0');
+  item.innerHTML =
+    '<span class="amp-item-idx">' + idx + '</span>' +
+    '<div class="amp-item-diamond"></div>' +
+    '<div class="amp-item-name">' + amp.name + '</div>';
+  item.onclick = function() {
+    document.querySelectorAll('.amp-item').forEach(function(el){ el.classList.remove('sel'); });
+    item.classList.add('sel');
+    document.getElementById('heroPh').textContent = amp.code;
+    document.getElementById('heroName').textContent = amp.name.toUpperCase();
+    document.getElementById('heroSub').textContent = 'No. ' + idx + ' \u2014 Selected';
+  };
+  list.appendChild(item);
+});
+
+function buildMeter(id, litCount) {
+  var el = document.getElementById(id);
+  var total = 12;
+  for (var i = 0; i < total; i++) {
+    var seg = document.createElement('div');
+    seg.className = 'meter-seg';
+    var zone = i < 6 ? 'green' : (i < 9 ? 'yellow' : 'red');
+    if (i < litCount) seg.className += ' lit ' + zone;
+    el.appendChild(seg);
+  }
+}
+buildMeter('meterIn', 4);
+buildMeter('meterOut', 6);
+
+document.querySelectorAll('.tgl').forEach(function(tgl) {
+  tgl.onclick = function() { tgl.classList.toggle('on'); };
+});
+
+document.getElementById('ampBtn').onclick = function() {
+  this.classList.toggle('on');
+};
+document.querySelectorAll('.cab-btn').forEach(function(btn) {
+  btn.onclick = function() {
+    document.querySelectorAll('.cab-btn').forEach(function(b){ b.classList.remove('on'); });
+    btn.classList.add('on');
+  };
+});
+
+document.querySelectorAll('.knob-ticks').forEach(function(container) {
+  for (var i = 0; i < 11; i++) {
+    var tick = document.createElement('div');
+    tick.className = 'knob-tick';
+    tick.style.transform = 'rotate(' + (-150 + i * 30) + 'deg)';
+    container.appendChild(tick);
+  }
+});
+</script>
+
+</body>
+</html>

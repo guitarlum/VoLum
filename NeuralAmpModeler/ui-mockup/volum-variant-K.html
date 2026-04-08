@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VoLum – Variant K</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital@0;1&family=Space+Grotesk:wght@300;400;500;600;700&family=Syne:wght@400;500;600;700;800&display=swap');
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background:#0a0a0a;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-height:100vh;
+    font-family:'Space Grotesk',sans-serif;
+  }
+
+  .tag { color:#555; font-size:11px; margin-bottom:8px; font-family:monospace; }
+
+  .w {
+    width:900px; height:600px; overflow:hidden;
+    display:flex; position:relative;
+    box-shadow:0 24px 64px rgba(0,0,0,0.6);
+  }
+
+  .w::before {
+    content:''; position:absolute;
+    top:0; left:0; right:0; height:2px;
+    background:#0055ff; z-index:20;
+  }
+
+  /* ===== SIDEBAR ===== */
+  .sidebar {
+    width:188px; flex-shrink:0;
+    background:#141414;
+    display:flex; flex-direction:column;
+    color:#888;
+  }
+
+  .sidebar-head {
+    padding:22px 20px 14px;
+  }
+
+  .logo {
+    font-family:'Syne',sans-serif;
+    font-weight:800; font-size:21px;
+    letter-spacing:7px; color:#fff;
+    text-transform:uppercase;
+  }
+
+  .logo-sub {
+    font-family:'Libre Baskerville',serif;
+    font-style:italic; font-size:10px;
+    color:#444; margin-top:3px;
+  }
+
+  .sec-lbl {
+    font-size:7px; color:#333;
+    text-transform:uppercase; letter-spacing:3px;
+    font-weight:600;
+    padding:14px 20px 6px;
+  }
+
+  .amp-list {
+    flex:1; display:flex; flex-direction:column;
+    gap:0; overflow:hidden;
+  }
+
+  .amp-item {
+    display:flex; align-items:center; gap:10px;
+    padding:5px 18px 5px 16px;
+    cursor:pointer;
+    border-left:2px solid transparent;
+    transition:background 0.12s, border-color 0.12s;
+  }
+
+  .amp-item:hover { background:rgba(255,255,255,0.025); }
+  .amp-item:hover .amp-name { color:#bbb; }
+
+  .amp-item.sel {
+    border-left-color:#0055ff;
+    background:rgba(0,85,255,0.05);
+  }
+
+  .amp-idx {
+    font-size:8px; color:#2a2a2a;
+    font-weight:400; min-width:16px;
+    font-variant-numeric:tabular-nums;
+    text-align:right;
+  }
+
+  .amp-item.sel .amp-idx { color:#0055ff; }
+
+  .amp-name {
+    font-size:10.5px; color:#555;
+    font-weight:400;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    transition:color 0.12s;
+  }
+
+  .amp-item.sel .amp-name { color:#eee; font-weight:500; }
+
+  .sidebar-foot {
+    padding:10px 20px;
+    border-top:1px solid #1e1e1e;
+    font-size:7px; color:#2a2a2a;
+    text-transform:uppercase; letter-spacing:2px;
+    font-weight:500;
+  }
+
+  /* ===== MAIN ===== */
+  .main {
+    flex:1; display:flex; flex-direction:column;
+    background:#ffffff; color:#1a1a1a;
+  }
+
+  /* Speaker row */
+  .spk-row {
+    display:flex; align-items:center;
+    padding:12px 28px;
+    border-bottom:1px solid #eaeaea;
+    flex-shrink:0;
+  }
+
+  .spk-sec { display:flex; align-items:center; gap:5px; }
+
+  .spk-lbl {
+    font-size:7px; color:#bbb;
+    text-transform:uppercase; letter-spacing:3px;
+    font-weight:600; margin-right:3px;
+  }
+
+  .spk-btn {
+    padding:4px 12px; background:transparent;
+    border:1px solid #ddd; color:#aaa;
+    font-family:'Space Grotesk',sans-serif;
+    font-size:9px; font-weight:600; cursor:pointer;
+    letter-spacing:1px; transition:all 0.15s;
+  }
+
+  .spk-btn:hover { border-color:#999; color:#666; }
+  .spk-btn.on { border-color:#0055ff; color:#0055ff; }
+
+  .spk-div {
+    width:1px; height:14px;
+    background:#e0e0e0; margin:0 14px;
+  }
+
+  /* ===== HERO ===== */
+  .hero {
+    flex:1; display:flex; flex-direction:column;
+    justify-content:center;
+    padding:0 32px;
+    overflow:hidden; position:relative;
+  }
+
+  .hero-idx {
+    font-family:'Syne',sans-serif;
+    font-weight:800; font-size:200px;
+    color:rgba(0,0,0,0.028);
+    position:absolute; right:20px;
+    top:50%; transform:translateY(-55%);
+    line-height:1; letter-spacing:-10px;
+    pointer-events:none; user-select:none;
+  }
+
+  .hero-name {
+    font-family:'Syne',sans-serif;
+    font-weight:800; font-size:72px;
+    color:#1a1a1a; line-height:0.88;
+    letter-spacing:-2px;
+    text-transform:uppercase;
+    position:relative; z-index:1;
+    transition:opacity 0.15s;
+    max-height:140px; overflow:hidden;
+  }
+
+  .hero-rule {
+    width:44px; height:2px;
+    background:#0055ff;
+    margin:14px 0 10px;
+    position:relative; z-index:1;
+  }
+
+  .hero-accent {
+    font-family:'Libre Baskerville',serif;
+    font-style:italic; font-size:12px;
+    color:#b0b0b0;
+    position:relative; z-index:1;
+  }
+
+  /* ===== CONTROLS ===== */
+  .ctrl {
+    padding:14px 28px 12px;
+    border-top:1px solid #eaeaea;
+    flex-shrink:0;
+  }
+
+  .ctrl-inner {
+    display:flex; align-items:center;
+  }
+
+  .mtr-col {
+    display:flex; flex-direction:column;
+    align-items:center; gap:4px; flex-shrink:0;
+  }
+
+  .mtr {
+    width:3px; height:68px;
+    background:#f0f0f0;
+    position:relative; overflow:hidden;
+  }
+
+  .mtr-fill {
+    position:absolute; bottom:0; left:0; right:0;
+    background:#0055ff; transition:height 0.5s;
+  }
+  .mtr-fill.in  { height:35%; }
+  .mtr-fill.out { height:50%; }
+
+  .mtr-lbl {
+    font-size:6px; color:#ccc;
+    text-transform:uppercase; letter-spacing:2px;
+    font-weight:600;
+  }
+
+  .knobs {
+    display:flex; align-items:flex-start;
+    flex:1; justify-content:center;
+    margin:0 14px; gap:0;
+  }
+
+  .k-col {
+    display:flex; flex-direction:column;
+    align-items:center; gap:4px;
+    flex:1; max-width:74px; min-width:0;
+  }
+
+  .k-lbl {
+    font-size:6.5px; color:#bbb;
+    text-transform:uppercase; letter-spacing:2px;
+    font-weight:600;
+  }
+
+  .k {
+    width:40px; height:40px; border-radius:50%;
+    border:1.5px solid #ddd; background:transparent;
+    position:relative; cursor:pointer;
+    transition:border-color 0.15s;
+  }
+
+  .k:hover { border-color:#0055ff; }
+
+  .k::after {
+    content:''; position:absolute;
+    top:4px; left:50%;
+    transform:translateX(-50%) rotate(var(--r,0deg));
+    transform-origin:50% 16px;
+    width:1.5px; height:9px;
+    background:#1a1a1a; border-radius:1px;
+  }
+
+  .k.ch {
+    width:46px; height:46px;
+    border-color:#0055ff;
+  }
+
+  .k.ch::after {
+    top:5px; transform-origin:50% 18px;
+    background:#0055ff; height:10px;
+  }
+
+  .k-val {
+    font-size:8px; color:#b0b0b0;
+    font-variant-numeric:tabular-nums;
+  }
+
+  .k-val.ch-v { color:#0055ff; font-weight:600; }
+
+  .k-div {
+    width:1px; height:40px;
+    background:#eaeaea;
+    margin:16px 6px 0; flex-shrink:0;
+  }
+
+  /* ===== BOTTOM ===== */
+  .bot {
+    display:flex; align-items:center;
+    justify-content:space-between;
+    padding:10px 0 0;
+  }
+
+  .tgls { display:flex; gap:18px; }
+
+  .tg-grp { display:flex; align-items:center; gap:6px; }
+
+  .tg {
+    width:26px; height:13px;
+    border:1px solid #ddd; border-radius:7px;
+    position:relative; cursor:pointer;
+    transition:all 0.2s; background:transparent;
+  }
+
+  .tg::after {
+    content:''; width:9px; height:9px;
+    border-radius:50%; background:#ccc;
+    position:absolute; top:1px; left:2px;
+    transition:all 0.2s;
+  }
+
+  .tg.on { border-color:#0055ff; background:rgba(0,85,255,0.06); }
+  .tg.on::after { left:13px; background:#0055ff; }
+
+  .tg-lbl {
+    font-size:6.5px; color:#ccc;
+    text-transform:uppercase; letter-spacing:2px;
+    font-weight:600;
+  }
+
+  .tg.on + .tg-lbl { color:#999; }
+
+  .ftr {
+    font-size:7.5px; color:#ccc;
+    font-family:'Space Grotesk',monospace;
+    letter-spacing:1px;
+  }
+</style>
+</head>
+<body>
+
+<div class="tag">Variant K — Editorial / Magazine</div>
+
+<div class="w">
+  <!-- Sidebar: dark index panel -->
+  <div class="sidebar">
+    <div class="sidebar-head">
+      <div class="logo">VoLum</div>
+      <div class="logo-sub">NAM Player</div>
+    </div>
+    <div class="sec-lbl">Models</div>
+    <div class="amp-list" id="ampList"></div>
+    <div class="sidebar-foot">14 Models</div>
+  </div>
+
+  <!-- Main: white editorial page -->
+  <div class="main">
+    <div class="spk-row">
+      <div class="spk-sec">
+        <span class="spk-lbl">Direct</span>
+        <div class="spk-btn" id="ampBtn">AMP</div>
+      </div>
+      <div class="spk-div"></div>
+      <div class="spk-sec">
+        <span class="spk-lbl">Cabinet</span>
+        <div class="spk-btn cab">G12</div>
+        <div class="spk-btn cab">G65</div>
+        <div class="spk-btn cab on">V30</div>
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="hero-idx" id="heroIdx">01</div>
+      <div class="hero-name" id="heroName">AMPETE ONE</div>
+      <div class="hero-rule"></div>
+      <div class="hero-accent" id="heroAccent">Neural Amp Model</div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-inner">
+        <div class="mtr-col">
+          <div class="mtr"><div class="mtr-fill in"></div></div>
+          <div class="mtr-lbl">In</div>
+        </div>
+
+        <div class="knobs">
+          <div class="k-col">
+            <div class="k-lbl">Channel</div>
+            <div class="k ch" style="--r:-120deg"></div>
+            <div class="k-val ch-v">Ch 1</div>
+          </div>
+          <div class="k-div"></div>
+          <div class="k-col"><div class="k-lbl">Input</div><div class="k" style="--r:0deg"></div><div class="k-val">0.0 dB</div></div>
+          <div class="k-col"><div class="k-lbl">Gate</div><div class="k" style="--r:-100deg"></div><div class="k-val">-80 dB</div></div>
+          <div class="k-col"><div class="k-lbl">Bass</div><div class="k" style="--r:0deg"></div><div class="k-val">5.0</div></div>
+          <div class="k-col"><div class="k-lbl">Mid</div><div class="k" style="--r:0deg"></div><div class="k-val">5.0</div></div>
+          <div class="k-col"><div class="k-lbl">Treble</div><div class="k" style="--r:0deg"></div><div class="k-val">5.0</div></div>
+          <div class="k-col"><div class="k-lbl">Output</div><div class="k" style="--r:0deg"></div><div class="k-val">0.0 dB</div></div>
+        </div>
+
+        <div class="mtr-col">
+          <div class="mtr"><div class="mtr-fill out"></div></div>
+          <div class="mtr-lbl">Out</div>
+        </div>
+      </div>
+
+      <div class="bot">
+        <div class="tgls">
+          <div class="tg-grp"><div class="tg on"></div><span class="tg-lbl">Noise Gate</span></div>
+          <div class="tg-grp"><div class="tg on"></div><span class="tg-lbl">EQ</span></div>
+        </div>
+        <div class="ftr">V30-Ampt-1.nam · 48kHz</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const amps = [
+  "Ampete One","Bad Cat mini Cat","Brunetti XL 2","Fryette Deliv. 120",
+  "H&K TriAmp Mk2","Lichtlaerm Prom.","Marshall 2204","Marshall JMP 2203",
+  "Marshall JVM","Orange OD120","Orange ORS100","Sebago Texas Fl.",
+  "Soldano SLO100","THC Sunset"
+];
+
+const list = document.getElementById('ampList');
+const heroName = document.getElementById('heroName');
+const heroIdx = document.getElementById('heroIdx');
+
+amps.forEach((name, i) => {
+  const el = document.createElement('div');
+  el.className = 'amp-item' + (i === 0 ? ' sel' : '');
+  el.innerHTML = `<span class="amp-idx">${String(i+1).padStart(2,'0')}</span><span class="amp-name">${name}</span>`;
+  el.onclick = () => {
+    document.querySelectorAll('.amp-item').forEach(e => e.classList.remove('sel'));
+    el.classList.add('sel');
+    heroName.style.opacity = 0;
+    setTimeout(() => {
+      heroName.textContent = name.toUpperCase();
+      heroIdx.textContent = String(i+1).padStart(2,'0');
+      heroName.style.opacity = 1;
+    }, 120);
+  };
+  list.appendChild(el);
+});
+
+document.querySelectorAll('.spk-btn.cab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.spk-btn.cab').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+  };
+});
+
+document.getElementById('ampBtn').onclick = function(){ this.classList.toggle('on'); };
+
+document.querySelectorAll('.tg').forEach(t => {
+  t.onclick = () => t.classList.toggle('on');
+});
+</script>
+
+</body>
+</html>

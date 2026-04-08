@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VoLum – Variant I</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700;800;900&family=Cormorant+Garamond:wght@300;400;500;600;700&family=Lora:wght@400;500;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:#0d0906; font-family:'DM Sans',sans-serif; color:#ccc;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh;
+  }
+  .tag { color:#5a4a35; font-size:11px; margin-bottom:8px; font-family:'Cormorant Garamond',serif; letter-spacing:2px; }
+
+  .w {
+    width:900px; height:600px; border-radius:6px; overflow:hidden;
+    position:relative; display:flex;
+    box-shadow:0 30px 80px rgba(0,0,0,0.8), 0 0 0 1px rgba(200,162,78,0.15), inset 0 0 0 1px rgba(200,162,78,0.06);
+    background:#1e140e;
+  }
+  .w::before {
+    content:''; position:absolute; inset:0; opacity:0.08; pointer-events:none; z-index:50;
+    background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.8' numOctaves='6' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .w::after {
+    content:''; position:absolute; inset:0; pointer-events:none; z-index:51;
+    background:
+      repeating-linear-gradient(90deg, transparent, transparent 3px, rgba(200,162,78,0.008) 3px, rgba(200,162,78,0.008) 4px),
+      repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(200,162,78,0.005) 3px, rgba(200,162,78,0.005) 4px);
+  }
+
+  /* ===== LEFT: AMP BROWSER ===== */
+  .browser {
+    width:198px; flex-shrink:0;
+    display:flex; flex-direction:column;
+    background:
+      linear-gradient(180deg, rgba(42,24,16,0.95) 0%, rgba(30,16,8,0.98) 100%);
+    border-right:1px solid rgba(200,162,78,0.12);
+    z-index:2;
+    position:relative;
+  }
+  .browser::after {
+    content:''; position:absolute; top:0; right:0; width:1px; height:100%;
+    background:linear-gradient(180deg, rgba(200,162,78,0.3), rgba(200,162,78,0.05), rgba(200,162,78,0.2));
+  }
+
+  .browser-header {
+    padding:16px 14px 10px;
+    flex-shrink:0;
+    text-align:center;
+    border-bottom:1px solid rgba(200,162,78,0.08);
+    position:relative;
+  }
+  .browser-header::after {
+    content:''; position:absolute; bottom:-1px; left:20%; right:20%; height:1px;
+    background:linear-gradient(90deg, transparent, rgba(200,162,78,0.25), transparent);
+  }
+  .browser-logo {
+    font-family:'Playfair Display',serif; font-size:22px; font-weight:800; letter-spacing:5px;
+    color:#c8a24e;
+    text-shadow:0 1px 2px rgba(0,0,0,0.5), 0 0 20px rgba(200,162,78,0.1);
+  }
+  .browser-sub {
+    font-family:'Cormorant Garamond',serif; font-size:9px; color:rgba(200,162,78,0.35);
+    letter-spacing:4px; text-transform:uppercase; margin-top:2px; font-weight:500;
+  }
+
+  .amp-list {
+    flex:1; padding:6px 6px 8px;
+    display:flex; flex-direction:column;
+    gap:1px;
+    overflow-y:auto;
+  }
+  .amp-list::-webkit-scrollbar { width:3px; }
+  .amp-list::-webkit-scrollbar-track { background:transparent; }
+  .amp-list::-webkit-scrollbar-thumb { background:rgba(200,162,78,0.15); border-radius:2px; }
+
+  .amp-item {
+    display:flex; align-items:center; gap:8px;
+    padding:5px 8px; border-radius:3px; cursor:pointer;
+    transition:all .25s;
+    border:1px solid transparent;
+    flex-shrink:0;
+  }
+  .amp-item:hover {
+    background:rgba(200,162,78,0.04);
+    border-color:rgba(200,162,78,0.08);
+  }
+  .amp-item.sel {
+    background:linear-gradient(135deg, rgba(200,162,78,0.08), rgba(200,162,78,0.03));
+    border-color:rgba(200,162,78,0.2);
+    box-shadow:inset 0 0 12px rgba(200,162,78,0.03);
+  }
+
+  .amp-item-thumb {
+    width:26px; height:26px; border-radius:3px; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center;
+    font-family:'Cormorant Garamond',serif; font-size:9px; font-weight:700;
+    color:rgba(245,235,215,0.12);
+    border:1px solid rgba(200,162,78,0.06);
+  }
+  .amp-item.sel .amp-item-thumb {
+    color:rgba(200,162,78,0.4);
+    border-color:rgba(200,162,78,0.15);
+  }
+
+  .amp-item-name {
+    font-family:'Cormorant Garamond',serif;
+    font-size:11px; font-weight:500; color:rgba(245,235,215,0.3);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    line-height:1.2;
+  }
+  .amp-item.sel .amp-item-name { color:rgba(245,235,215,0.75); }
+  .amp-item:hover .amp-item-name { color:rgba(245,235,215,0.5); }
+
+  /* ===== RIGHT: MAIN ===== */
+  .main {
+    flex:1; display:flex; flex-direction:column;
+    position:relative; z-index:1;
+    justify-content:center;
+    padding:0 28px;
+    background:
+      radial-gradient(ellipse at 50% 20%, rgba(200,162,78,0.03) 0%, transparent 60%),
+      linear-gradient(180deg, #221810 0%, #1a1008 40%, #1e140e 100%);
+  }
+
+  /* Speaker row */
+  .speaker-row {
+    display:flex; align-items:center; gap:5px; justify-content:center;
+    flex-shrink:0; margin-bottom:10px;
+  }
+  .spk-label {
+    font-family:'Cormorant Garamond',serif;
+    font-size:8px; color:rgba(200,162,78,0.3); text-transform:uppercase; letter-spacing:3px;
+    font-weight:600; margin-right:3px;
+  }
+  .spk-btn {
+    padding:5px 14px; border-radius:3px;
+    border:1px solid rgba(200,162,78,0.1); background:rgba(200,162,78,0.03);
+    color:rgba(245,235,215,0.3); font-size:10px; font-weight:600; cursor:pointer;
+    transition:all .25s; font-family:'DM Sans',sans-serif; letter-spacing:0.8px;
+  }
+  .spk-btn:hover { border-color:rgba(200,162,78,0.25); color:rgba(245,235,215,0.55); }
+  .spk-btn.cab.on {
+    border-color:rgba(200,162,78,0.5); background:rgba(200,162,78,0.1);
+    color:#c8a24e; box-shadow:0 0 16px rgba(200,162,78,0.06), inset 0 0 8px rgba(200,162,78,0.04);
+  }
+  .spk-btn.amp.on {
+    border-color:rgba(200,162,78,0.5); background:rgba(200,162,78,0.1);
+    color:#c8a24e; box-shadow:0 0 12px rgba(200,162,78,0.06);
+  }
+  .spk-divider {
+    width:1px; height:18px;
+    background:linear-gradient(180deg,transparent,rgba(200,162,78,0.15),transparent);
+    margin:0 6px;
+  }
+
+  /* Amp hero */
+  .amp-hero {
+    display:flex; flex-direction:column; align-items:center;
+    flex-shrink:0; position:relative; margin-bottom:10px;
+  }
+  .amp-hero-glow {
+    position:absolute; width:380px; height:200px; border-radius:50%;
+    background:radial-gradient(ellipse,rgba(200,162,78,0.04) 0%,transparent 65%);
+    pointer-events:none; top:50%; left:50%; transform:translate(-50%,-50%);
+  }
+  .amp-hero-img {
+    width:340px; height:160px; border-radius:4px; position:relative; z-index:1;
+    background:
+      linear-gradient(145deg, rgba(200,162,78,0.04), rgba(42,24,16,0.6)),
+      repeating-linear-gradient(
+        90deg,
+        rgba(200,162,78,0.01) 0px,
+        rgba(200,162,78,0.02) 1px,
+        transparent 1px,
+        transparent 8px
+      ),
+      linear-gradient(180deg, #2a1810, #1a1008);
+    border:1px solid rgba(200,162,78,0.12);
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:
+      0 10px 32px rgba(0,0,0,0.5),
+      inset 0 1px 0 rgba(200,162,78,0.06),
+      inset 0 -1px 0 rgba(0,0,0,0.3);
+    overflow:hidden;
+  }
+  .amp-hero-img::before {
+    content:''; position:absolute; inset:3px; border:1px solid rgba(200,162,78,0.06);
+    border-radius:2px; pointer-events:none;
+  }
+  .amp-hero-img .ph {
+    font-family:'Playfair Display',serif; font-size:60px; font-weight:900;
+    color:rgba(200,162,78,0.08);
+    text-shadow:0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  .amp-hero-title {
+    margin-top:8px; text-align:center; z-index:1;
+  }
+  .amp-hero-title h2 {
+    font-family:'Playfair Display',serif; font-size:17px; font-weight:600;
+    color:rgba(245,235,215,0.85); letter-spacing:2px;
+  }
+  .amp-hero-title .sub {
+    font-family:'Cormorant Garamond',serif;
+    font-size:9px; color:rgba(200,162,78,0.25); letter-spacing:2px; text-transform:uppercase;
+    margin-top:2px;
+  }
+
+  /* Knobs with meters */
+  .controls-area {
+    display:flex; align-items:center; gap:0; justify-content:center;
+    flex-shrink:0;
+  }
+
+  .meter {
+    width:5px; height:100px; border-radius:2px; flex-shrink:0;
+    background:rgba(200,162,78,0.03);
+    border:1px solid rgba(200,162,78,0.08);
+    position:relative; overflow:hidden;
+  }
+  .meter-fill {
+    position:absolute; bottom:0; left:0; right:0; border-radius:1px;
+    transition:height 0.5s;
+  }
+  .meter-fill.in {
+    height:35%;
+    background:linear-gradient(to top, #4a3518, #8a6a2a 60%, #c8a24e);
+    box-shadow:0 0 6px rgba(200,162,78,0.2);
+  }
+  .meter-fill.out {
+    height:50%;
+    background:linear-gradient(to top, #4a3518, #8a6a2a 60%, #c8a24e);
+    box-shadow:0 0 6px rgba(200,162,78,0.2);
+  }
+  .meter-label {
+    font-family:'Cormorant Garamond',serif;
+    font-size:7px; color:rgba(200,162,78,0.2); text-transform:uppercase; letter-spacing:1.5px;
+    font-weight:600; writing-mode:vertical-rl; text-orientation:mixed;
+    margin:0 3px;
+  }
+
+  .knobs-row {
+    display:flex; align-items:flex-start; gap:2px; justify-content:center;
+    margin:0 8px;
+  }
+  .knob-col {
+    display:flex; flex-direction:column; align-items:center; gap:4px;
+    flex:1; max-width:76px; min-width:0;
+  }
+  .knob-lbl {
+    font-family:'Cormorant Garamond',serif;
+    font-size:8px; color:rgba(200,162,78,0.3); text-transform:uppercase; letter-spacing:2px; font-weight:600;
+  }
+
+  .knob {
+    width:50px; height:50px; border-radius:50%;
+    background:
+      radial-gradient(circle at 38% 30%, #3a2a1e, #1a1008 70%),
+      radial-gradient(circle at 62% 70%, rgba(200,162,78,0.03), transparent);
+    border:2px solid rgba(200,162,78,0.1);
+    position:relative; cursor:pointer;
+    transition:all .3s;
+    box-shadow:
+      0 4px 12px rgba(0,0,0,0.6),
+      0 1px 3px rgba(0,0,0,0.4),
+      inset 0 1px 0 rgba(245,235,215,0.04),
+      inset 0 -1px 0 rgba(0,0,0,0.3);
+  }
+  .knob::before {
+    content:''; position:absolute; inset:3px; border-radius:50%;
+    border:1px solid rgba(200,162,78,0.04);
+    background:radial-gradient(circle at 40% 35%, rgba(200,162,78,0.03), transparent 60%);
+  }
+  .knob:hover {
+    border-color:rgba(200,162,78,0.3);
+    box-shadow:
+      0 5px 16px rgba(0,0,0,0.6),
+      0 0 18px rgba(200,162,78,0.06),
+      inset 0 1px 0 rgba(245,235,215,0.04);
+  }
+  .knob::after {
+    content:''; position:absolute; top:6px; left:50%;
+    transform:translateX(-50%) rotate(var(--rot,0deg));
+    transform-origin:50% 19px;
+    width:2px; height:10px; border-radius:1px;
+    background:linear-gradient(180deg, #c8a24e, #a0822e);
+    box-shadow:0 0 6px rgba(200,162,78,0.4);
+  }
+  .knob.disabled { opacity:0.22; pointer-events:none; }
+
+  .knob.ch-knob {
+    border-color:rgba(200,162,78,0.2);
+    box-shadow:
+      0 4px 12px rgba(0,0,0,0.6),
+      0 0 12px rgba(200,162,78,0.04),
+      inset 0 1px 0 rgba(245,235,215,0.04);
+  }
+  .knob.ch-knob:hover { border-color:rgba(200,162,78,0.4); }
+
+  .knob-val {
+    font-family:'DM Sans',sans-serif;
+    font-size:9px; color:rgba(245,235,215,0.2); font-variant-numeric:tabular-nums;
+  }
+  .knob-val.ch-val { color:rgba(200,162,78,0.7); font-weight:600; }
+
+  .knob-divider {
+    width:1px; height:50px;
+    background:linear-gradient(180deg, transparent, rgba(200,162,78,0.12), transparent);
+    margin:14px 6px 0; flex-shrink:0;
+  }
+
+  /* Toggles */
+  .toggles-row {
+    display:flex; align-items:center; justify-content:center;
+    gap:28px; padding:8px 0 0; flex-shrink:0;
+  }
+  .tgl-group { display:flex; align-items:center; gap:6px; }
+  .tgl {
+    width:34px; height:17px; border-radius:9px;
+    background:rgba(200,162,78,0.04); border:1px solid rgba(200,162,78,0.1);
+    position:relative; cursor:pointer; transition:all .3s;
+  }
+  .tgl::after {
+    content:''; width:12px; height:12px; border-radius:50%;
+    background:linear-gradient(145deg, #3a2a1e, #2a1a10);
+    position:absolute; top:1.5px; left:2px; transition:all .3s cubic-bezier(0.4,0,0.2,1);
+    box-shadow:0 2px 4px rgba(0,0,0,0.4), inset 0 1px 0 rgba(245,235,215,0.05);
+    border:1px solid rgba(200,162,78,0.08);
+  }
+  .tgl.on {
+    background:rgba(200,162,78,0.1); border-color:rgba(200,162,78,0.3);
+  }
+  .tgl.on::after {
+    left:18px;
+    background:linear-gradient(145deg, #c8a24e, #a0822e);
+    box-shadow:0 0 8px rgba(200,162,78,0.3), 0 2px 4px rgba(0,0,0,0.3);
+    border-color:rgba(200,162,78,0.4);
+  }
+  .tgl-lbl {
+    font-family:'Cormorant Garamond',serif;
+    font-size:8px; color:rgba(200,162,78,0.2); text-transform:uppercase; letter-spacing:2px; font-weight:600;
+  }
+  .tgl.on + .tgl-lbl { color:rgba(200,162,78,0.5); }
+
+  .footer {
+    display:flex; justify-content:center; align-items:center; gap:8px; padding:6px 0 0; flex-shrink:0;
+  }
+  .footer span {
+    font-family:'DM Sans',sans-serif;
+    font-size:8px; color:rgba(200,162,78,0.15); letter-spacing:1px;
+  }
+
+  /* Gold trim lines — top and bottom of plugin */
+  .w .gold-trim-top, .w .gold-trim-bottom {
+    position:absolute; left:0; right:0; height:1px; z-index:60; pointer-events:none;
+  }
+  .w .gold-trim-top {
+    top:0;
+    background:linear-gradient(90deg, transparent 5%, rgba(200,162,78,0.3) 30%, rgba(200,162,78,0.5) 50%, rgba(200,162,78,0.3) 70%, transparent 95%);
+  }
+  .w .gold-trim-bottom {
+    bottom:0;
+    background:linear-gradient(90deg, transparent 5%, rgba(200,162,78,0.2) 30%, rgba(200,162,78,0.35) 50%, rgba(200,162,78,0.2) 70%, transparent 95%);
+  }
+
+  /* Amp hero decorative corners */
+  .amp-hero-img .corner {
+    position:absolute; width:12px; height:12px; z-index:2;
+  }
+  .amp-hero-img .corner::before, .amp-hero-img .corner::after {
+    content:''; position:absolute; background:rgba(200,162,78,0.15);
+  }
+  .amp-hero-img .corner::before { width:12px; height:1px; }
+  .amp-hero-img .corner::after { width:1px; height:12px; }
+  .amp-hero-img .corner.tl { top:6px; left:6px; }
+  .amp-hero-img .corner.tl::before { top:0; left:0; }
+  .amp-hero-img .corner.tl::after { top:0; left:0; }
+  .amp-hero-img .corner.tr { top:6px; right:6px; }
+  .amp-hero-img .corner.tr::before { top:0; right:0; }
+  .amp-hero-img .corner.tr::after { top:0; right:0; }
+  .amp-hero-img .corner.bl { bottom:6px; left:6px; }
+  .amp-hero-img .corner.bl::before { bottom:0; left:0; }
+  .amp-hero-img .corner.bl::after { bottom:0; left:0; }
+  .amp-hero-img .corner.br { bottom:6px; right:6px; }
+  .amp-hero-img .corner.br::before { bottom:0; right:0; }
+  .amp-hero-img .corner.br::after { bottom:0; right:0; }
+
+  /* Settings gear */
+  .main-header {
+    position:absolute; top:0; right:0; padding:12px 18px; z-index:10;
+  }
+  .gear {
+    width:26px; height:26px; border-radius:50%;
+    border:1px solid rgba(200,162,78,0.1);
+    background:rgba(200,162,78,0.03); color:rgba(200,162,78,0.3);
+    cursor:pointer; font-size:12px;
+    display:flex; align-items:center; justify-content:center; transition:all .25s;
+  }
+  .gear:hover { border-color:rgba(200,162,78,0.3); color:rgba(200,162,78,0.6); }
+
+  /* Tolex-style texture for sidebar */
+  .browser::before {
+    content:''; position:absolute; inset:0; pointer-events:none; z-index:0; opacity:0.15;
+    background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 128 128' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='t'%3E%3CfeTurbulence type='turbulence' baseFrequency='0.08 0.15' numOctaves='5' seed='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23t)'/%3E%3C/svg%3E");
+  }
+</style>
+</head>
+<body>
+
+<div class="tag">Variant I — Luxury / Boutique</div>
+
+<div class="w">
+  <div class="gold-trim-top"></div>
+  <div class="gold-trim-bottom"></div>
+
+  <!-- Left: Amp browser sidebar -->
+  <div class="browser">
+    <div class="browser-header">
+      <div class="browser-logo">VoLum</div>
+      <div class="browser-sub">NAM Player</div>
+    </div>
+    <div class="amp-list" id="ampList"></div>
+  </div>
+
+  <!-- Right: Main controls -->
+  <div class="main">
+    <div class="main-header"><div class="gear">&#9881;</div></div>
+
+    <!-- Speaker mode -->
+    <div class="speaker-row">
+      <span class="spk-label">Direct</span>
+      <div class="spk-btn amp on">AMP</div>
+      <div class="spk-divider"></div>
+      <span class="spk-label">Cabinet</span>
+      <div class="spk-btn cab">G12</div>
+      <div class="spk-btn cab">G65</div>
+      <div class="spk-btn cab on">V30</div>
+    </div>
+
+    <!-- Amp hero -->
+    <div class="amp-hero">
+      <div class="amp-hero-glow"></div>
+      <div class="amp-hero-img" id="heroImg">
+        <div class="corner tl"></div><div class="corner tr"></div>
+        <div class="corner bl"></div><div class="corner br"></div>
+        <span class="ph" id="heroPh">A1</span>
+      </div>
+      <div class="amp-hero-title">
+        <h2 id="heroName">Ampete One</h2>
+        <div class="sub" id="heroSub">Neural Amp Model</div>
+      </div>
+    </div>
+
+    <!-- Knobs with I/O meters flanking -->
+    <div class="controls-area">
+      <div class="meter"><div class="meter-fill in"></div></div>
+      <div class="meter-label">In</div>
+
+      <div class="knobs-row">
+        <div class="knob-col">
+          <div class="knob-lbl">Channel</div>
+          <div class="knob ch-knob" style="--rot:-120deg"></div>
+          <div class="knob-val ch-val">AMP 3</div>
+        </div>
+        <div class="knob-divider"></div>
+        <div class="knob-col"><div class="knob-lbl">Input</div><div class="knob" style="--rot:0deg"></div><div class="knob-val">0.0 dB</div></div>
+        <div class="knob-col"><div class="knob-lbl">Gate</div><div class="knob" style="--rot:-100deg"></div><div class="knob-val">-80 dB</div></div>
+        <div class="knob-col"><div class="knob-lbl">Bass</div><div class="knob" style="--rot:0deg"></div><div class="knob-val">5.0</div></div>
+        <div class="knob-col"><div class="knob-lbl">Mid</div><div class="knob" style="--rot:0deg"></div><div class="knob-val">5.0</div></div>
+        <div class="knob-col"><div class="knob-lbl">Treble</div><div class="knob" style="--rot:0deg"></div><div class="knob-val">5.0</div></div>
+        <div class="knob-col"><div class="knob-lbl">Output</div><div class="knob" style="--rot:0deg"></div><div class="knob-val">0.0 dB</div></div>
+      </div>
+
+      <div class="meter-label">Out</div>
+      <div class="meter"><div class="meter-fill out"></div></div>
+    </div>
+
+    <!-- Toggles -->
+    <div class="toggles-row">
+      <div class="tgl-group"><div class="tgl on" onclick="this.classList.toggle('on')"></div><span class="tgl-lbl">Noise Gate</span></div>
+      <div class="tgl-group"><div class="tgl on" onclick="this.classList.toggle('on')"></div><span class="tgl-lbl">EQ</span></div>
+    </div>
+
+    <div class="footer">
+      <span>V30-Ampt-1.nam</span>
+      <span>&middot;</span>
+      <span>48kHz</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const amps = [
+  { name:"Ampete One",        icon:"A1", color:"#2a1810" },
+  { name:"Bad Cat mini Cat",  icon:"BC", color:"#3a1a14" },
+  { name:"Brunetti XL 2",     icon:"BX", color:"#28200e" },
+  { name:"Fryette Deliv. 120",icon:"FD", color:"#2e2212" },
+  { name:"H&K TriAmp Mk2",   icon:"HK", color:"#1e1a2a" },
+  { name:"Lichtlaerm Prom.",  icon:"LP", color:"#2a1a22" },
+  { name:"Marshall 2204",     icon:"M4", color:"#2e2a12" },
+  { name:"Marshall JMP 2203", icon:"MJ", color:"#2a1a12" },
+  { name:"Marshall JVM",      icon:"MV", color:"#1e2420" },
+  { name:"Orange OD120",      icon:"O1", color:"#3a2812" },
+  { name:"Orange ORS100",     icon:"O2", color:"#3a3012" },
+  { name:"Sebago Texas Fl.",  icon:"ST", color:"#1e2822" },
+  { name:"Soldano SLO100",    icon:"SL", color:"#2a1a26" },
+  { name:"THC Sunset",        icon:"TC", color:"#1e2420" },
+];
+
+const list = document.getElementById('ampList');
+amps.forEach((amp, i) => {
+  const item = document.createElement('div');
+  item.className = 'amp-item' + (i === 0 ? ' sel' : '');
+  item.innerHTML = `
+    <div class="amp-item-thumb" style="background:${amp.color}">${amp.icon}</div>
+    <div class="amp-item-name">${amp.name}</div>
+  `;
+  item.onclick = () => {
+    document.querySelectorAll('.amp-item').forEach(el => el.classList.remove('sel'));
+    item.classList.add('sel');
+    document.getElementById('heroPh').textContent = amp.icon;
+    document.getElementById('heroName').textContent = amp.name;
+  };
+  list.appendChild(item);
+});
+
+document.querySelectorAll('.spk-btn.cab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.spk-btn.cab').forEach(b => b.classList.remove('on'));
+    btn.classList.add('on');
+  };
+});
+</script>
+
+</body>
+</html>
