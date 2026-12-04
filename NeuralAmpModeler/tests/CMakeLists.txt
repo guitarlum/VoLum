@@ -62,6 +62,7 @@ add_executable(NeuralAmpModeler-Tests
   test_volum_rt_alloc.cpp
   test_volum_output_mode.cpp
   test_volum_master_safety.cpp
+  test_volum_master_volume.cpp
   test_volum_chunk_codec.cpp
   test_volum_state_roundtrip.cpp
   test_volum_pitch.cpp

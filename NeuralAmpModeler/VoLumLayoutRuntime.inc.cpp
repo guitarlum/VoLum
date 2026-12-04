@@ -209,9 +209,6 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
     _HideControlGroup(pGfx, "MAIN_LANE_TOGGLES", !ampExpanded || supportFocusNow);
     _HideControlGroup(pGfx, "SUPPORT_LANE_TOGGLES", !ampExpanded || !supportFocusNow);
 
-    // Stereo OUT meter: right-channel bar is only visible when dual amp is active.
-    if (auto* meterR = pGfx->GetControlWithTag(kCtrlTagOutputMeterR))
-      meterR->Hide(!dualActiveNow);
     _VolumApplyDualAmpFocus();
 
     if (auto* hero = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))

@@ -158,6 +158,7 @@
     <ClCompile Include="..\tests\test_volum_rt_alloc.cpp" />
     <ClCompile Include="..\tests\test_volum_output_mode.cpp" />
     <ClCompile Include="..\tests\test_volum_master_safety.cpp" />
+    <ClCompile Include="..\tests\test_volum_master_volume.cpp" />
     <ClCompile Include="..\tests\test_volum_chunk_codec.cpp" />
     <ClCompile Include="..\tests\test_volum_state_roundtrip.cpp" />
     <ClCompile Include="..\tests\test_volum_pitch.cpp" />

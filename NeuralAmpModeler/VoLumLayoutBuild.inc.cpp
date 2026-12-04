@@ -953,30 +953,18 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     new NAMMeterControl(IRECT(inMeterL, meterTop, inMeterR, meterTop + meterH), meterBackgroundBitmap, volumStyle),
     kCtrlTagInputMeter);
 
-  const float rowRight = knobX(6) + colW;
-  const float outMeterL = rowRight + gapMeterToKnob;
-  const float outMeterR = outMeterL + meterW;
-  // Second (right-channel) OUT meter, shown when dual amp / stereo mode is active.
-  // 5 px gap so the two bars read as L / R rather than one fat meter; visibility toggled
-  // in _UpdateVoLumLayout.
-  const float outMeter2L = outMeterR + 5.f;
-  const float outMeter2R = outMeter2L + meterW;
-  const float outLabelL = outMeter2R + gapLabelToMeter;
-  const float outLabelR = outLabelL + meterLabelStripW;
-
-  pGraphics->AttachControl(
-    new NAMMeterControl(IRECT(outMeterL, meterTop, outMeterR, meterTop + meterH), meterBackgroundBitmap, volumStyle),
-    kCtrlTagOutputMeter);
-  pGraphics->AttachControl(
-    new NAMMeterControl(IRECT(outMeter2L, meterTop, outMeter2R, meterTop + meterH), meterBackgroundBitmap, volumStyle),
-    kCtrlTagOutputMeterR);
-  pGraphics->AttachControl(
-    new VoLumVerticalLabelControl(IRECT(outLabelL, meterTop, outLabelR, meterTop + meterH), "OUT"));
-
   // Toggles: slide switch + label side by side
   const float toggleY = knobT + knobDiam + valueH + 2.f + 10.f;
   const float switchW = 60.f;
   const float switchH = toggleH;
+
+  // Global Master Volume Output Meter-Fader Bay (92x150), right-aligned flush
+  // with the POST triptych edge and spanning the knob + toggle vertical band.
+  // Permanently visible across AMP, Dual Amp, PRE, and POST sections.
+  pGraphics->AttachControl(
+    new VoLumMasterFaderControl(
+      volum::master_bay::BuildBayRect(triptychArea.R, knobRowTop, toggleY + toggleH).As<IRECT>(), false),
+    kCtrlTagVoLumMasterFader);
 
   // ---- Toggle row layout ----
   //   NOISE GATE | EQ
@@ -1080,6 +1068,12 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     surface->As<VoLumPlaySurfaceControl>()->SetReorderCallbacks(
       [this](int a, int b) { _VolumSwapPlaySounds(a, b); },
       [this](int from, int before) { _VolumInsertPlaySound(from, before); });
+  // Compact PLAY Output Meter-Fader Bay (76x122): attached right above the PLAY
+  // surface (flush with the SOUNDS rail right edge and matching the stompboard
+  // height) and below all header/overlay controls so modals cover it cleanly.
+  pGraphics->AttachControl(
+    new VoLumMasterFaderControl(volum::master_bay::PlayBayRect(b.R, b.B - 130.f, b.B - 8.f).As<IRECT>(), true),
+    kCtrlTagVoLumPlayMasterFader);
 
   // Plate first (under the ink), then the right-rail cluster and the name.
   // The cluster sits above the PLAY surface so it stays clickable in PLAY, and
@@ -1475,6 +1469,8 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   _SyncVoLumExactEntry();
   if (auto* surface = pGraphics->GetControlWithTag(kCtrlTagVoLumPlaySurface))
     surface->Hide(mVolumUiMode != volum::UiMode::Play);
+  if (auto* playMaster = pGraphics->GetControlWithTag(kCtrlTagVoLumPlayMasterFader))
+    playMaster->Hide(mVolumUiMode != volum::UiMode::Play);
   if (auto* plate = pGraphics->GetControlWithTag(kCtrlTagVoLumHeaderPlate))
     plate->Hide(mVolumUiMode == volum::UiMode::Play);
   if (auto* preset = pGraphics->GetControlWithTag(kCtrlTagVoLumPresetBar))

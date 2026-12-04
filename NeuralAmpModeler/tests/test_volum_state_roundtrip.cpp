@@ -624,4 +624,27 @@ TEST_CASE("A 1.2.x-shaped chunk keeps its stored pitch values and opens Chorus o
     CHECK(s.postChorusTone == doctest::Approx(ensemble.tone));
     CHECK(s.postChorusWidth == doctest::Approx(ensemble.width));
   }
+  // Legacy 1.2.x chunks carry no masterDb/masterMute: defaults stay 0 dB / unmuted.
+  CHECK_FALSE(got.idTail.masterPresent);
+  CHECK(got.idTail.masterVolumeDb == doctest::Approx(0.0));
+  CHECK_FALSE(got.idTail.masterMute);
+}
+
+TEST_CASE("Current-format chunk round-trips Master Volume and Mute via id-tail without moving the param prefix")
+{
+  volum::VoLumChunkSelection selection{kSelectedAmp, 1, 0};
+  volum::VoLumAmpSettings amps[volum::kAmpCount]{};
+  volum::VoLumAmpSettings preSnapshot{};
+  volum::VoLumAmpSettings postSnapshot{};
+  volum::ChunkIdTail idTail;
+  idTail.masterVolumeDb = -7.5;
+  idTail.masterMute = true;
+
+  const MemoryChunk chunk =
+    BuildCurrentChunk(selection, amps, false, false, preSnapshot, postSnapshot, idTail, kVoLumChunkParamPrefixCount);
+  const ParsedState got = ParseCurrentChunk(chunk, kVoLumChunkParamPrefixCount);
+  REQUIRE(got.pos == chunk.Size() - kBypassBytes);
+  CHECK(got.idTail.masterPresent);
+  CHECK(got.idTail.masterVolumeDb == doctest::Approx(-7.5));
+  CHECK(got.idTail.masterMute);
 }

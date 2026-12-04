@@ -8,6 +8,7 @@
 #include "VoLumDiagLog.h"
 #include "VoLumFractalArt.h"
 #include "VoLumHeaderChrome.h"
+#include "VoLumMasterVolume.h"
 #include "art/VoLumArtMotion.h"
 #include "VoLumNumericEntry.h"
 #include "VoLumPlayLight.h"
@@ -318,6 +319,15 @@ public:
   {
     if (!mFakeStrum)
       mOutPeak = std::clamp(peak, 0.f, 1.f);
+  }
+  bool HasFakePeak() const { return mFakeStrum || mFakeInPeak >= 0.f; }
+  float EffectiveOutPeak() const
+  {
+    if (mFakeStrum)
+      return volum::PlayFakeStrumNorm(mFakeStrumClock);
+    if (mFakeInPeak >= 0.f)
+      return mFakeInPeak;
+    return mOutPeak;
   }
 
   void SetPickerGroups(volum::PickerGroupSession* session) { mPickerGroups = session; }
@@ -897,7 +907,10 @@ private:
     const float top = EmptyAnchorY() + 108.f;
     return IRECT(cx - 75.f, top, cx + 75.f, top + 35.f);
   }
-  IRECT BoardRect() const { return IRECT(mRECT.L + 34.f, mRECT.B - 130.f, mRECT.R - 34.f, mRECT.B - 8.f); }
+  IRECT BoardRect() const
+  {
+    return IRECT(mRECT.L + 34.f, mRECT.B - 130.f, mRECT.R - volum::master_bay::kPlayBoardRightInset, mRECT.B - 8.f);
+  }
   IRECT MeterRect(bool out) const
   {
     const auto board = BoardRect();
@@ -1436,7 +1449,6 @@ private:
     for (int i = 0; i < FxCount; ++i)
       DrawStomp(g, i);
     DrawMeter(g, false);
-    DrawMeter(g, true);
   }
 
   void DrawStomp(IGraphics& g, int i)
@@ -1627,7 +1639,7 @@ private:
     const float left = board.L + 6.f;
     const float right = board.R - 6.f;
     const float gap = 4.f;
-    const float divider = 16.f;
+    const float divider = 14.f;
     const float width = (right - left - gap * 7.f - divider) / 8.f;
     const float x = left + i * (width + gap) + (i >= 4 ? divider : 0.f);
     return IRECT(x, board.T + 21.f, x + width, board.B - 14.f);
