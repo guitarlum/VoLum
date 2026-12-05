@@ -37,7 +37,7 @@ param(
   # midi scenario: the loopMIDI port, found by name on both its WinMM sides.
   [string]$MidiPort = "VoLum Loop",
   [switch]$RequireMidi,
-  # mastervolume scenario: fail instead of skipping under -Scenario all if no virtual loopback cable is installed.
+  # mastervolume scenario: run under -Scenario all (uses Windows default playback/recording device).
   [switch]$RequireAudio
 )
 
@@ -2601,7 +2601,7 @@ function Measure-LitMeterPixels {
     for ($y = $y0; $y -le $y1; $y++) {
       for ($x = $x0; $x -le $x1; $x++) {
         $px = $bmp.GetPixel($x, $y)
-        # Lit segments are VoLum GOLD (200,162,78), AMBER (235,160,48), or DANGER (220,72,68).
+        # Lit segments are VoLum GOLD (252,222,145), AMBER (232,168,92), or DANGER (228,92,80).
         # Dim unlit segments and the subtle gain-ceiling wash stay well below R=110.
         if (($px.R -ge 140 -and $px.G -ge 105) -or ($px.R -ge 170 -and $px.G -le 95 -and $px.B -le 95)) {
           $lit++
@@ -2615,16 +2615,39 @@ function Measure-LitMeterPixels {
   }
 }
 
-function Test-HasVirtualAudioLoopback {
-  $devs = @(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue |
-    Where-Object { $_.Status -eq "OK" -and $_.Name -match "VB-Audio|Virtual Cable|CABLE" })
-  return $devs.Count -gt 0
+function Measure-UnityDiamondPixels {
+  param([string]$BmpPath, [double]$Cx0, [double]$Cy0, [double]$Cx1, [double]$Cy1)
+  if (-not $BmpPath -or -not (Test-Path $BmpPath)) { return -1 }
+  Add-Type -AssemblyName System.Drawing
+  $bmp = New-Object System.Drawing.Bitmap $BmpPath
+  try {
+    $sx = $bmp.Width / 900.0
+    $sy = $bmp.Height / 600.0
+    $x0 = [Math]::Max(0, [Math]::Min($bmp.Width - 1, [int][Math]::Round($Cx0 * $sx)))
+    $x1 = [Math]::Max(0, [Math]::Min($bmp.Width - 1, [int][Math]::Round($Cx1 * $sx)))
+    $y0 = [Math]::Max(0, [Math]::Min($bmp.Height - 1, [int][Math]::Round($Cy0 * $sy)))
+    $y1 = [Math]::Max(0, [Math]::Min($bmp.Height - 1, [int][Math]::Round($Cy1 * $sy)))
+    $bright = 0
+    for ($y = $y0; $y -le $y1; $y++) {
+      for ($x = $x0; $x -le $x1; $x++) {
+        $px = $bmp.GetPixel($x, $y)
+        # Unity detent diamond is GOLD (252,222,145) only at 0.0 dB unmuted; otherwise CORNER (200,162,78).
+        if ($px.R -ge 225 -and $px.G -ge 195) {
+          $bright++
+        }
+      }
+    }
+    return $bright
+  }
+  finally {
+    $bmp.Dispose()
+  }
 }
 
 function Test-MasterVolume {
   Write-Host "`n[mastervolume] Master Volume fader end-to-end in PLAY and BUILD (drag, 0 dB snap, MUTE, meters, persistence)" -ForegroundColor Cyan
-  if ($Scenario -eq "all" -and -not $RequireAudio -and -not (Test-HasVirtualAudioLoopback)) {
-    Write-Host "  SKIP  no VB-Audio Virtual Cable detected; pass -Scenario mastervolume or -RequireAudio to run on default device" -ForegroundColor Yellow
+  if ($Scenario -eq "all" -and -not $RequireAudio) {
+    Write-Host "  SKIP  pass -Scenario mastervolume or -RequireAudio to run live audio fader checks (uses default Windows audio devices)" -ForegroundColor Yellow
     return
   }
   $sandbox = New-Sandbox "mastervolume"
@@ -2644,6 +2667,7 @@ function Test-MasterVolume {
   $script:mvLastBmp = $null
   $captureFrame = {
     param([int]$Count = 1, [string]$SaveShot = "")
+    $script:mvLastBmp = $null
     for ($i = 0; $i -lt $Count; $i++) {
       $stem = ("frame_{0:D5}" -f $script:mvFrameIdx)
       $bmp = Request-SelfCaptureBmp -CaptureDir $capDir -Stem $stem
@@ -2690,6 +2714,7 @@ function Test-MasterVolume {
       # --- PHASE 1: PLAY VIEW (fresh install opens on PLAY) ---
       & $captureFrame ($(if ($VideoOut) { 10 } else { 2 })) "01-play-unity"
       $metrics.playLitUnity = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+      $metrics.playDiamondUnity = Measure-UnityDiamondPixels $script:mvLastBmp 821 507 826 512
 
       # Drag PLAY fader down from 0 dB (510) to ~-20 dB (536)
       & $dragCaptured $plug 841 510 536 8 "02-play-drag-down"
@@ -2697,12 +2722,14 @@ function Test-MasterVolume {
       & $dragCaptured $plug 841 536 498 8 "03-play-boost"
       # Drag PLAY fader down to -24 dB (538)
       & $dragCaptured $plug 841 498 538 8 ""
+      $metrics.playDiamondDragged = Measure-UnityDiamondPixels $script:mvLastBmp 821 507 826 512
 
       # Double-click PLAY fader -> snap to 0.0 dB unity detent
       [VoLumE2eUi]::DoubleClick($plug, 841, 538)
       Start-Sleep -Milliseconds 650
       & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "04-play-snap-unity"
       $metrics.playLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+      $metrics.playDiamondSnapped = Measure-UnityDiamondPixels $script:mvLastBmp 821 507 826 512
 
       # Click PLAY MUTE (850, 580) -> red MUTED + zero meters
       [VoLumE2eUi]::Click($plug, 850, 580)
@@ -2721,6 +2748,7 @@ function Test-MasterVolume {
       Start-Sleep -Milliseconds 500
       & $captureFrame ($(if ($VideoOut) { 10 } else { 2 })) "07-build-unity"
       $metrics.buildLitUnity = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+      $metrics.buildDiamondUnity = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
 
       # Drag BUILD fader down from 0 dB (432) to OFF (-40 dB, 483)
       & $dragCaptured $plug 825 432 483 10 ""
@@ -2732,12 +2760,14 @@ function Test-MasterVolume {
       # Drag BUILD fader up to +6 dB (417) then down to -12 dB (454)
       & $dragCaptured $plug 825 483 417 10 "09-build-boost"
       & $dragCaptured $plug 825 417 454 8 "10-build-minus12"
+      $metrics.buildDiamondDragged = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
 
       # Double-click BUILD fader -> snap to 0.0 dB unity detent
       [VoLumE2eUi]::DoubleClick($plug, 825, 454)
       Start-Sleep -Milliseconds 650
       & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "11-build-snap-unity"
       $metrics.buildLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+      $metrics.buildDiamondSnapped = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
 
       # Click BUILD MUTE (836, 519) -> red MUTED + zero meters
       [VoLumE2eUi]::Click($plug, 836, 519)
@@ -2771,13 +2801,22 @@ function Test-MasterVolume {
     Write-Host ("  meter lit pixels: PLAY(unity={0}, snap={1}, mute={2}, unmute={3}) BUILD(unity={4}, off={5}, snap={6}, mute={7}, unmute={8})" -f
       $metrics.playLitUnity, $metrics.playLitSnapped, $metrics.playLitMuted, $metrics.playLitUnmuted,
       $metrics.buildLitUnity, $metrics.buildLitOff, $metrics.buildLitSnapped, $metrics.buildLitMuted, $metrics.buildLitUnmuted) -ForegroundColor DarkGray
+    Write-Host ("  0 dB diamond gold pixels: PLAY(unity={0}, dragged={1}, snap={2}) BUILD(unity={3}, dragged={4}, snap={5})" -f
+      $metrics.playDiamondUnity, $metrics.playDiamondDragged, $metrics.playDiamondSnapped,
+      $metrics.buildDiamondUnity, $metrics.buildDiamondDragged, $metrics.buildDiamondSnapped) -ForegroundColor DarkGray
 
     Assert-True "PLAY live stereo OUT meter lit at 0.0 dB (DirectSound + generated tone)" ($metrics.playLitUnity -gt 0) ("lit=$($metrics.playLitUnity)")
+    Assert-True "PLAY 0 dB unity diamond lit at 0.0 dB" ($metrics.playDiamondUnity -gt 0) ("gold=$($metrics.playDiamondUnity)")
+    Assert-Equal "PLAY drag moved fader off 0.0 dB unity detent" 0 $metrics.playDiamondDragged
+    Assert-True "PLAY double-click snapped back to 0.0 dB unity detent" ($metrics.playDiamondSnapped -gt 0) ("gold=$($metrics.playDiamondSnapped)")
     Assert-True "PLAY double-click snapped back to live 0.0 dB meter" ($metrics.playLitSnapped -gt 0) ("lit=$($metrics.playLitSnapped)")
     Assert-Equal "PLAY MUTE zeroes twin OUT meters" 0 $metrics.playLitMuted
     Assert-True "PLAY unmute restores live OUT meters" ($metrics.playLitUnmuted -gt 0) ("lit=$($metrics.playLitUnmuted)")
     Assert-True "BUILD live stereo OUT meter lit at 0.0 dB" ($metrics.buildLitUnity -gt 0) ("lit=$($metrics.buildLitUnity)")
+    Assert-True "BUILD 0 dB unity diamond lit at 0.0 dB" ($metrics.buildDiamondUnity -gt 0) ("gold=$($metrics.buildDiamondUnity)")
     Assert-Equal "BUILD fader dragged to OFF zeroes twin OUT meters" 0 $metrics.buildLitOff
+    Assert-Equal "BUILD drag moved fader off 0.0 dB unity detent" 0 $metrics.buildDiamondDragged
+    Assert-True "BUILD double-click snapped back to 0.0 dB unity detent" ($metrics.buildDiamondSnapped -gt 0) ("gold=$($metrics.buildDiamondSnapped)")
     Assert-True "BUILD double-click snapped back to live 0.0 dB meter" ($metrics.buildLitSnapped -gt 0) ("lit=$($metrics.buildLitSnapped)")
     Assert-Equal "BUILD MUTE zeroes twin OUT meters" 0 $metrics.buildLitMuted
     Assert-True "BUILD unmute restores live OUT meters" ($metrics.buildLitUnmuted -gt 0) ("lit=$($metrics.buildLitUnmuted)")
@@ -2813,14 +2852,44 @@ function Test-MasterVolume {
       Assert-Equal "masterMute survives restart and Sound recall" $settings1.masterMute $settings2.masterMute
     }
 
+    # --- PHASE 4: DOUBLE-CLICK 0.0 dB SNAP PERSISTED IN SETTINGS ---
+    # Launch 3 opens in PLAY at the persisted non-unity level (~-7.6 dB); double-clicking
+    # the PLAY fader must snap masterVolume to exact 0.0 dB and persist it on close.
+    $run3 = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 3 -Drive {
+      param($proc)
+      $plug = [VoLumE2eUi]::PlugWindow($proc.MainWindowHandle)
+      if ($plug -eq [IntPtr]::Zero) { throw "IPlugWndClass not found on snap launch" }
+      [VoLumE2eUi]::DoubleClick($plug, 841, 520)
+      Start-Sleep -Milliseconds 500
+      return "ok"
+    }
+    Assert-True "mastervolume snap launch opened" $run3.started
+    Assert-True "mastervolume snap launch closed gracefully" $run3.graceful
+    $settings3 = Read-Json (Join-Path $root "volum-settings.json")
+    if ($settings3) {
+      $mv3 = [double]$settings3.masterVolume
+      Assert-True ("double-click snap persisted exact 0.0 dB ({0:F2} dB)" -f $mv3) ([Math]::Abs($mv3) -lt 0.05)
+    }
+
     if ($VideoOut) {
       $vidDir = Split-Path -Parent $VideoOut
       if ($vidDir) { New-Item -ItemType Directory -Path $vidDir -Force | Out-Null }
       $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue | Select-Object -First 1).Source
       Assert-True "ffmpeg available to encode video" ([bool]$ffmpeg)
       if ($ffmpeg -and $script:mvFrameIdx -gt 0) {
-        & $ffmpeg -y -framerate 10 -i (Join-Path $framesDir "frame_%05d.bmp") -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart $VideoOut 2>&1 | Select-Object -Last 6 | Out-Host
-        $vidOk = (Test-Path $VideoOut) -and ((Get-Item $VideoOut).Length -gt 1024)
+        $prevEap = $ErrorActionPreference
+        $ffExit = 1
+        try {
+          $ErrorActionPreference = "Continue"
+          $ffOut = & $ffmpeg -y -framerate 10 -i (Join-Path $framesDir "frame_%05d.bmp") `
+            -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart $VideoOut 2>&1
+          $ffExit = $LASTEXITCODE
+          $ffOut | Select-Object -Last 6 | Out-Host
+        }
+        finally {
+          $ErrorActionPreference = $prevEap
+        }
+        $vidOk = ($ffExit -eq 0) -and (Test-Path $VideoOut) -and ((Get-Item $VideoOut).Length -gt 1024)
         Assert-True ("encoded video {0} ({1} frames)" -f $VideoOut, $script:mvFrameIdx) $vidOk
       }
     }
