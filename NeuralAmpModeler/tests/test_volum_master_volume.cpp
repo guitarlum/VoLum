@@ -8,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -61,6 +62,39 @@ TEST_CASE("MasterVolume: piecewise console taper hits exact engraved ticks and r
     prevNorm = n;
     CHECK(volum::FaderNormToMasterDb(n) == doctest::Approx(db).epsilon(1e-4));
   }
+}
+
+TEST_CASE("MasterVolume: drag quantization is a 0.1 dB grid, snaps near zero, and rejects non-finite")
+{
+  // The fader, the wheel, and the saved value all pass through QuantizeMasterDb.
+  // Engraved ticks stay exact.
+  CHECK(volum::QuantizeMasterDb(6.0) == doctest::Approx(6.0));
+  CHECK(volum::QuantizeMasterDb(0.0) == doctest::Approx(0.0));
+  CHECK(volum::QuantizeMasterDb(-12.0) == doctest::Approx(-12.0));
+  CHECK(volum::QuantizeMasterDb(-24.0) == doctest::Approx(-24.0));
+  CHECK(volum::QuantizeMasterDb(-40.0) == doctest::Approx(-40.0));
+
+  // 0.1 dB param step. Halfway cases round away from zero (std::round).
+  CHECK(volum::QuantizeMasterDb(1.24) == doctest::Approx(1.2));
+  CHECK(volum::QuantizeMasterDb(1.25) == doctest::Approx(1.3));
+  CHECK(volum::QuantizeMasterDb(-1.24) == doctest::Approx(-1.2));
+  CHECK(volum::QuantizeMasterDb(-1.25) == doctest::Approx(-1.3));
+
+  // A hair either side of unity, and a negative zero, land on +0.0.
+  CHECK(volum::QuantizeMasterDb(0.04) == 0.0);
+  CHECK(volum::QuantizeMasterDb(-0.04) == 0.0);
+  CHECK(volum::QuantizeMasterDb(-0.0) == 0.0);
+  CHECK_FALSE(std::signbit(volum::QuantizeMasterDb(-0.04)));
+
+  // Out of range clamps. The mute floor stays the floor; just above it does not.
+  CHECK(volum::QuantizeMasterDb(9.0) == doctest::Approx(6.0));
+  CHECK(volum::QuantizeMasterDb(-80.0) == doctest::Approx(-40.0));
+  CHECK(volum::QuantizeMasterDb(-39.94) == doctest::Approx(-39.9));
+
+  // A bad host or a torn settings value must not stick a NaN on the fader.
+  CHECK(volum::QuantizeMasterDb(std::numeric_limits<double>::quiet_NaN()) == 0.0);
+  CHECK(volum::QuantizeMasterDb(std::numeric_limits<double>::infinity()) == 0.0);
+  CHECK(volum::QuantizeMasterDb(-std::numeric_limits<double>::infinity()) == 0.0);
 }
 
 TEST_CASE("MasterVolume: readout formatting handles positive, unity, negative, mute floor, and MUTE")
