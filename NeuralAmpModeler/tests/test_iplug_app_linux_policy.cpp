@@ -1,6 +1,7 @@
 #include "third_party/doctest.h"
 
 #include "VoLumAppLinuxPolicy.h"
+#include "VoLumLinuxGlPolicy.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -255,4 +256,36 @@ TEST_CASE("Linux callback window fails a stall or sustained load, and calls a ja
   CHECK(ci.find("smoke-standalone-audio-linux.sh --app build-linux/standalone/VoLum --out "
                 "\"$RUNNER_TEMP/volum-smoke-app\" --require-hide --require-rt --strict-xruns")
         != std::string::npos);
+}
+
+TEST_CASE("Linux standalone defaults Mesa llvmpipe to one thread without overriding callers or touching VST3")
+{
+  CHECK(std::string(volum::linux_gl::kLlvmpipeThreadsEnvVar) == "LP_NUM_THREADS");
+  CHECK(std::string(volum::linux_gl::kDefaultLlvmpipeThreads) == "1");
+  CHECK(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads(nullptr));
+  CHECK(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads(""));
+  CHECK_FALSE(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads("1"));
+  CHECK_FALSE(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads("2"));
+  CHECK_FALSE(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads("4"));
+  CHECK_FALSE(volum::linux_gl::ShouldSetDefaultLlvmpipeThreads("0"));
+
+  const std::string initCpp = ReadRepoText("NeuralAmpModeler/projects/linux/VoLumLinuxAppInit.cpp");
+  CHECK(initCpp.find("__attribute__((constructor))") != std::string::npos);
+  CHECK(initCpp.find("ShouldSetDefaultLlvmpipeThreads(std::getenv(volum::linux_gl::kLlvmpipeThreadsEnvVar))")
+        != std::string::npos);
+  CHECK(initCpp.find("::setenv(volum::linux_gl::kLlvmpipeThreadsEnvVar, volum::linux_gl::kDefaultLlvmpipeThreads, 1)")
+        != std::string::npos);
+
+  const std::string cmake = ReadRepoText("NeuralAmpModeler/projects/linux/CMakeLists.txt");
+  const auto vst3Target = cmake.find("add_library(VoLum-vst3");
+  const auto appTarget = cmake.find("add_executable(VoLum-app");
+  REQUIRE(vst3Target != std::string::npos);
+  REQUIRE(appTarget != std::string::npos);
+  REQUIRE(vst3Target < appTarget);
+  const std::string vst3Section = cmake.substr(vst3Target, appTarget - vst3Target);
+  const auto afterApp = cmake.find("volum_includes(VoLum-app)", appTarget);
+  REQUIRE(afterApp != std::string::npos);
+  const std::string appSection = cmake.substr(appTarget, afterApp - appTarget);
+  CHECK(vst3Section.find("VoLumLinuxAppInit.cpp") == std::string::npos);
+  CHECK(appSection.find("VoLumLinuxAppInit.cpp") != std::string::npos);
 }

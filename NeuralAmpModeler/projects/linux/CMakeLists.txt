@@ -304,6 +304,7 @@ add_executable(VoLum-app
   "${IPLUG}/Dependencies/IPlug/RTAudio/RtAudio.cpp"
   "${IPLUG}/Dependencies/IPlug/RTMidi/RtMidi.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/VoLumJackPulseDlopen.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/VoLumLinuxAppInit.cpp"
   "${VOLUM_NAM}/NeuralAmpModeler.cpp"
   $<TARGET_OBJECTS:volum_dsp>
   $<TARGET_OBJECTS:volum_gfx_APP_API>
