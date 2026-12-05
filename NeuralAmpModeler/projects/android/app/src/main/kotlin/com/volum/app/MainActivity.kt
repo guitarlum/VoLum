@@ -96,7 +96,20 @@ class MainActivity : ComponentActivity() {
             backend.ioExecutor.execute {
                 val fileName = CustomIds.sanitizeImportFileName(resolveDisplayName(uri), "pack.volumpack")
                 val json = runCatching {
-                    contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val maxBytes = 4 * 1024 * 1024 // 4 MiB safety cap
+                        val buf = ByteArray(8192)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) return@use ""
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
                 }.getOrNull().orEmpty()
                 runOnUiThread {
                     if (!isDestroyed) backend.onPackOpened(fileName, json)
@@ -223,8 +236,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importUris(kind: PickKind, uris: List<Uri>, existingPedals: List<com.volum.core.Pedal>): List<PickedFile> {
-        val out = mutableListOf<PickedFile>()
-        val validPedalFiles = mutableListOf<File>()
+        val copied = mutableListOf<CustomIds.CopiedImportFile>()
         for (uri in uris) {
             val sanitized = CustomIds.sanitizeImportFileName(resolveDisplayName(uri), "imported-${System.currentTimeMillis()}")
             val expectedExtValid = when (kind) {
@@ -233,7 +245,7 @@ class MainActivity : ComponentActivity() {
                 else -> true
             }
             if (!expectedExtValid) {
-                out += PickedFile(name = sanitized, bytes = 0, valid = false)
+                copied += CustomIds.CopiedImportFile(sanitized, "", 0, valid = false)
                 continue
             }
 
@@ -246,28 +258,18 @@ class MainActivity : ComponentActivity() {
 
             if (bytes <= 0) {
                 runCatching { dest.delete() }
-                out += PickedFile(name = sanitized, bytes = 0, valid = false)
+                copied += CustomIds.CopiedImportFile(sanitized, "", 0, valid = false)
                 continue
             }
 
-            // Use dest.name (unique on disk) so duplicate display names never clobber an earlier custom amp or IR.
-            val storedName = dest.name
-            when (kind) {
-                PickKind.NAM_AMP_FILES -> backend.resolver.registerCustomFile(storedName, dest)
-                PickKind.IR_FILES -> backend.resolver.registerCustomIr(CustomIds.irId(storedName, bytes), dest)
-                PickKind.PEDAL_FILES -> validPedalFiles += dest
-                PickKind.PACK_OPEN, PickKind.PACK_SAVE -> Unit
-            }
-            out += PickedFile(name = storedName, bytes = bytes, valid = true)
+            copied += CustomIds.CopiedImportFile(dest.name, dest.absolutePath, bytes, valid = true)
         }
 
-        if (kind == PickKind.PEDAL_FILES && validPedalFiles.isNotEmpty()) {
-            val indices = CustomIds.nextCustomPedalIndices(existingPedals, validPedalFiles.size)
-            indices.forEachIndexed { i, pedalIndex ->
-                backend.resolver.registerCustomPedal(pedalIndex, validPedalFiles[i])
-            }
-        }
-        return out
+        val plan = CustomIds.planImportedFiles(kind, copied, existingPedals)
+        plan.ampFilePaths.forEach { (name, path) -> backend.resolver.registerCustomFile(name, File(path)) }
+        plan.irPaths.forEach { (irId, path) -> backend.resolver.registerCustomIr(irId, File(path)) }
+        plan.pedalPaths.forEach { (idx, path) -> backend.resolver.registerCustomPedal(idx, File(path)) }
+        return plan.pickedFiles
     }
 
     private fun resolveDisplayName(uri: Uri): String? {

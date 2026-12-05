@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.volum.core.Action
 import com.volum.core.AppStateCodec
+import com.volum.core.AtomicStateFile
 import com.volum.core.AudioDevice
 import com.volum.core.AudioDevicePolicy
 import com.volum.core.Banner
@@ -66,7 +67,7 @@ class RealVoLumBackend(
     private val midiManager = context.getSystemService(Context.MIDI_SERVICE) as? MidiManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val stateFile = File(context.filesDir, STATE_FILE_NAME)
+    private val stateStore = AtomicStateFile(File(context.filesDir, STATE_FILE_NAME))
 
     // Never extract 77 MB of rigs synchronously on the main thread in init.
     private val session: VoLumNativeSession = VoLumNativeSession(resolver.rigsRoot.absolutePath)
@@ -76,7 +77,6 @@ class RealVoLumBackend(
     private var activeMidiPort: MidiOutputPort? = null
     private var activeMidiDevice: android.media.midi.MidiDevice? = null
     private val midiConnectGen = AtomicLong(0L)
-    private val midiFramer = MidiByteStreamFramer()
     private val closed = AtomicBoolean(false)
 
     private var disconnectHandled: Boolean = false
@@ -110,9 +110,9 @@ class RealVoLumBackend(
     fun isMicDeniedPermanent(): Boolean = prefs.getBoolean(KEY_MIC_DENIED_PERM, false)
 
     fun loadPersistedState(base: VoLumState): VoLumState {
-        if (!stateFile.isFile) return base
-        val json = runCatching { stateFile.readText() }.getOrNull() ?: return base
-        val decoded = AppStateCodec.decode(json, base, fileExists = { File(it).isFile }) ?: return base
+        val decoded = stateStore.readWithBackupFallback { json ->
+            AppStateCodec.decode(json, base, fileExists = { File(it).isFile })
+        } ?: return base
         resolver.restoreCustomPaths(decoded.second)
         return decoded.first
     }
@@ -222,26 +222,23 @@ class RealVoLumBackend(
     private fun persistStateAsync() {
         val snap = storeRef?.current ?: return
         val paths = resolver.exportCustomPaths()
+        val gen = stateStore.nextGeneration()
         ioExecutor.execute {
-            writeStateAtomically(snap, paths)
+            writeStateAtomically(gen, snap, paths)
         }
     }
 
     fun flushPersistSync() {
         val snap = storeRef?.current ?: return
         val paths = resolver.exportCustomPaths()
-        writeStateAtomically(snap, paths)
+        val gen = stateStore.nextGeneration()
+        writeStateAtomically(gen, snap, paths)
     }
 
-    private fun writeStateAtomically(state: VoLumState, paths: com.volum.core.CustomFilePaths) {
+    private fun writeStateAtomically(gen: Long, state: VoLumState, paths: com.volum.core.CustomFilePaths) {
         runCatching {
             val encoded = AppStateCodec.encode(state, paths)
-            val tmp = File(stateFile.parentFile, "$STATE_FILE_NAME.tmp")
-            tmp.writeText(encoded)
-            if (!tmp.renameTo(stateFile)) {
-                tmp.copyTo(stateFile, overwrite = true)
-                tmp.delete()
-            }
+            stateStore.write(gen, encoded)
         }.onFailure { err ->
             Log.w(TAG, "Failed to persist VoLum state: ${err.message}")
         }
@@ -386,10 +383,19 @@ class RealVoLumBackend(
         val nt = session.readTelemetry()
         if (nt.disconnected && !disconnectHandled && state.audio.status == InterfaceStatus.OK) {
             disconnectHandled = true
+            val activeIn = state.audio.inputs.firstOrNull { it.id == state.audio.inputId }
+            val activeOut = state.audio.outputs.firstOrNull { it.id == state.audio.outputId }
+            val usingExternal = activeIn?.external == true || activeOut?.external == true
             mainHandler.post {
                 if (!closed.get()) {
                     session.stopAudio()
-                    storeRef?.updateFromHost { s -> s.copy(audio = s.audio.copy(status = InterfaceStatus.UNPLUGGED)) }
+                    if (usingExternal) {
+                        storeRef?.updateFromHost { s -> s.copy(audio = s.audio.copy(status = InterfaceStatus.UNPLUGGED)) }
+                    } else {
+                        // Built-in audio stream error (e.g. audio server restart): attempt clean recovery.
+                        storeRef?.current?.let { startAudioForState(it) }
+                        disconnectHandled = false
+                    }
                 }
             }
         }
@@ -518,12 +524,13 @@ class RealVoLumBackend(
             .filter { it.type != AudioDeviceInfo.TYPE_TELEPHONY }
             .map { info ->
                 val usb = isUsbDevice(info.type)
+                val external = info.type != AudioDeviceInfo.TYPE_BUILTIN_MIC
                 val label = buildDeviceLabel(info, isInput = true)
                 val chans = info.channelCounts.maxOrNull()?.coerceAtLeast(1) ?: 1
-                AudioDevice(info.id.toString(), label, usb = usb, channels = chans)
+                AudioDevice(info.id.toString(), label, usb = usb, channels = chans, external = external)
             }
-            .sortedByDescending { it.usb }
-        return mapped.ifEmpty { listOf(AudioDevice("0", "Phone microphone", usb = false, channels = 1)) }
+            .sortedWith(compareByDescending<AudioDevice> { it.usb }.thenByDescending { it.external })
+        return mapped.ifEmpty { listOf(AudioDevice("0", "Phone microphone", usb = false, channels = 1, external = false)) }
     }
 
     private fun enumerateOutputs(): List<AudioDevice> {
@@ -533,12 +540,13 @@ class RealVoLumBackend(
             .filter { it.type != AudioDeviceInfo.TYPE_BUILTIN_EARPIECE && it.type != AudioDeviceInfo.TYPE_TELEPHONY }
             .map { info ->
                 val usb = isUsbDevice(info.type)
+                val external = info.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
                 val label = buildDeviceLabel(info, isInput = false)
                 val chans = info.channelCounts.maxOrNull()?.coerceAtLeast(2) ?: 2
-                AudioDevice(info.id.toString(), label, usb = usb, channels = chans)
+                AudioDevice(info.id.toString(), label, usb = usb, channels = chans, external = external)
             }
-            .sortedWith(compareByDescending<AudioDevice> { it.usb }.thenByDescending { it.name.contains("head", ignoreCase = true) })
-        return mapped.ifEmpty { listOf(AudioDevice("0", "Phone speaker", usb = false, channels = 2)) }
+            .sortedWith(compareByDescending<AudioDevice> { it.usb }.thenByDescending { it.external })
+        return mapped.ifEmpty { listOf(AudioDevice("0", "Phone speaker", usb = false, channels = 2, external = false)) }
     }
 
     private fun isUsbDevice(type: Int): Boolean =
@@ -593,7 +601,6 @@ class RealVoLumBackend(
     private fun connectMidiDevice(deviceId: String?) {
         val gen = midiConnectGen.incrementAndGet()
         closeMidiPort()
-        midiFramer.reset()
         val id = deviceId?.toIntOrNull() ?: return
         val mm = midiManager ?: return
         val infos: Collection<MidiDeviceInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -613,12 +620,15 @@ class RealVoLumBackend(
             activeMidiDevice = device
             val port = device.openOutputPort(0)
             activeMidiPort = port
+            // Dedicated framer per connection + generation check prevents cross-connection races.
+            val connFramer = MidiByteStreamFramer()
             port?.connect(object : MidiReceiver() {
                 override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
-                    val events = synchronized(midiFramer) { midiFramer.feed(msg, offset, count) }
+                    if (closed.get() || midiConnectGen.get() != gen) return
+                    val events = synchronized(connFramer) { connFramer.feed(msg, offset, count) }
                     if (events.isNotEmpty()) {
                         mainHandler.post {
-                            if (!closed.get()) {
+                            if (!closed.get() && midiConnectGen.get() == gen) {
                                 events.forEach { ev -> storeRef?.dispatch(Action.Midi(ev)) }
                             }
                         }

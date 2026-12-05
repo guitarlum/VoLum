@@ -289,7 +289,9 @@ object AppStateCodec {
         val userPresets = root["userPresets"].asArr()?.mapNotNull { decodePreset(it.asObj()) }.orEmpty()
         val presets = base.library.presets.filter { it.factory } + userPresets
 
-        val irs = root["irs"].asArr()?.mapNotNull { decodeIr(it.asObj()) }.orEmpty()
+        val decodedIrs = root["irs"].asArr()?.mapNotNull { decodeIr(it.asObj()) }.orEmpty()
+        val decodedIrIds = decodedIrs.map { it.id }.toSet()
+        val irs = base.library.irs.filter { it.id !in decodedIrIds } + decodedIrs
         val customPedals = root["customPedals"].asArr()?.mapNotNull { obj ->
             val m = obj.asObj() ?: return@mapNotNull null
             val idx = m.int("index") ?: return@mapNotNull null
@@ -498,4 +500,56 @@ object AppStateCodec {
     internal fun Map<String, Any?>.bool(key: String): Boolean? = this[key] as? Boolean
     internal fun Map<String, Any?>.dbl(key: String): Double? = (this[key] as? Number)?.toDouble()
     internal fun Map<String, Any?>.int(key: String): Int? = (this[key] as? Number)?.toInt()
+}
+
+/**
+ * Thread-safe, generation-ordered atomic JSON file writer with `.bak` fallback.
+ *
+ * Prevents concurrent main-thread (`onPause`/`close`) and background-executor writes from
+ * colliding on a shared `.tmp` file or overwriting a newer snapshot with a stale queued write.
+ */
+class AtomicStateFile(private val file: java.io.File) {
+    private val backupFile = java.io.File(file.parentFile, "${file.name}.bak")
+    private val generation = java.util.concurrent.atomic.AtomicLong(0L)
+    private var lastWrittenGen: Long = 0L
+
+    fun nextGeneration(): Long = generation.incrementAndGet()
+
+    @Synchronized
+    fun write(gen: Long, content: String): Boolean {
+        if (gen < lastWrittenGen) return false
+        val dir = file.parentFile ?: return false
+        dir.mkdirs()
+        val tmp = java.io.File.createTempFile("${file.name}.", ".tmp", dir)
+        return try {
+            tmp.writeText(content, Charsets.UTF_8)
+            if (file.isFile) {
+                runCatching { file.copyTo(backupFile, overwrite = true) }
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+            lastWrittenGen = gen
+            true
+        } catch (_: Throwable) {
+            runCatching { tmp.delete() }
+            false
+        }
+    }
+
+    @Synchronized
+    fun <T> readWithBackupFallback(decode: (String) -> T?): T? {
+        if (file.isFile) {
+            runCatching { file.readText(Charsets.UTF_8) }.getOrNull()?.let { text ->
+                decode(text)?.let { return it }
+            }
+        }
+        if (backupFile.isFile) {
+            runCatching { backupFile.readText(Charsets.UTF_8) }.getOrNull()?.let { text ->
+                decode(text)?.let { return it }
+            }
+        }
+        return null
+    }
 }

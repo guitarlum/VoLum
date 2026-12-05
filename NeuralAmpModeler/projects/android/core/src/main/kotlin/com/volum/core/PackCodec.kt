@@ -91,9 +91,11 @@ object PackCodec {
         }
 
         val rows = presets.map { p ->
+            val existing = state.library.preset(p.id)
             val outcome = when {
                 state.library.amp(p.ampId) == null -> PackOutcome.SKIP
-                state.library.preset(p.id) != null -> PackOutcome.REPLACE
+                existing?.factory == true -> PackOutcome.SKIP
+                existing != null -> PackOutcome.REPLACE
                 else -> PackOutcome.ADD
             }
             PackRow(id = p.id, name = p.name, kind = "preset", outcome = outcome, ticked = outcome != PackOutcome.SKIP)

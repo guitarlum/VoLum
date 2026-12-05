@@ -216,15 +216,26 @@ void VoLumDspEngine::ApplySwapRT(StagedRigSwap* swap) noexcept
     {
       // Keep the previously loaded amp playing on load error (matches desktop contract).
       mMainLoadFailCount.fetch_add(1, std::memory_order_release);
+      if (swap->mainNam.valid && swap->mainNam.model)
+      {
+        // Format-change fallback reload of the previously playing model.
+        std::swap(mMainModel, swap->mainNam.model);
+      }
     }
     else
     {
       std::swap(mMainModel, swap->mainNam.model);
       mMainModelLoaded.store(mMainModel != nullptr, std::memory_order_release);
-      // Lock-free seqlock write of precomputed filename (zero allocs on RT, race-free read).
+      // Lock-free seqlock write of precomputed filename using atomic 64-bit words + explicit fences.
       const uint32_t seq = mLoadedNameSeq.load(std::memory_order_relaxed);
-      mLoadedNameSeq.store(seq + 1u, std::memory_order_release);
-      std::memcpy(mLoadedMainName, swap->mainNam.displayName, sizeof(mLoadedMainName));
+      mLoadedNameSeq.store(seq + 1u, std::memory_order_relaxed);
+      std::atomic_thread_fence(std::memory_order_release);
+      for (size_t w = 0; w < mLoadedMainNameWords.size(); ++w)
+      {
+        uint64_t word = 0;
+        std::memcpy(&word, swap->mainNam.displayName + w * sizeof(uint64_t), sizeof(uint64_t));
+        mLoadedMainNameWords[w].store(word, std::memory_order_relaxed);
+      }
       mLoadedNameSeq.store(seq + 2u, std::memory_order_release);
     }
   }
@@ -688,15 +699,20 @@ TelemetrySnapshot VoLumDspEngine::ReadTelemetry() const
     t.tunerCents = static_cast<double>(tr.cents);
   }
 
-  // Seqlock read of the fixed-size main model filename.
+  // Seqlock read of the fixed-size main model filename using atomic words + acquire fence.
   char copyBuf[128] = {};
   for (int attempt = 0; attempt < 8; ++attempt)
   {
     const uint32_t s1 = mLoadedNameSeq.load(std::memory_order_acquire);
     if (s1 & 1u)
       continue;
-    std::memcpy(copyBuf, mLoadedMainName, sizeof(copyBuf));
-    const uint32_t s2 = mLoadedNameSeq.load(std::memory_order_acquire);
+    for (size_t w = 0; w < mLoadedMainNameWords.size(); ++w)
+    {
+      const uint64_t word = mLoadedMainNameWords[w].load(std::memory_order_relaxed);
+      std::memcpy(copyBuf + w * sizeof(uint64_t), &word, sizeof(uint64_t));
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const uint32_t s2 = mLoadedNameSeq.load(std::memory_order_relaxed);
     if (s1 == s2)
     {
       copyBuf[sizeof(copyBuf) - 1] = '\0';

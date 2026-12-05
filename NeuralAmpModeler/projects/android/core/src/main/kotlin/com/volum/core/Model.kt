@@ -155,7 +155,7 @@ data class MidiSettings(
 enum class Permission { GRANTED, DENIED, DENIED_PERMANENT }
 enum class InterfaceStatus { OK, NO_INTERFACE, UNPLUGGED }
 
-data class AudioDevice(val id: String, val name: String, val usb: Boolean, val channels: Int)
+data class AudioDevice(val id: String, val name: String, val usb: Boolean, val channels: Int, val external: Boolean = usb)
 data class MidiDevice(val id: String, val name: String, val ble: Boolean)
 
 data class AudioState(

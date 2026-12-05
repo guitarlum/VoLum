@@ -8,10 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQaFixesTest {
-    private val phoneMic = AudioDevice("1", "Phone microphone", usb = false, channels = 1)
-    private val phoneSpk = AudioDevice("2", "Phone speaker", usb = false, channels = 2)
-    private val usbIn = AudioDevice("10", "Scarlett Solo (USB audio interface)", usb = true, channels = 2)
-    private val usbOut = AudioDevice("11", "Scarlett Solo (USB audio interface)", usb = true, channels = 2)
+    private val phoneMic = AudioDevice("1", "Phone microphone", usb = false, channels = 1, external = false)
+    private val phoneSpk = AudioDevice("2", "Phone speaker", usb = false, channels = 2, external = false)
+    private val usbIn = AudioDevice("10", "Scarlett Solo (USB audio interface)", usb = true, channels = 2, external = true)
+    private val usbOut = AudioDevice("11", "Scarlett Solo (USB audio interface)", usb = true, channels = 2, external = true)
+    private val irigIn = AudioDevice("20", "Wired headset", usb = false, channels = 1, external = true)
+    private val irigOut = AudioDevice("21", "Wired headphones", usb = false, channels = 2, external = true)
 
     @Test
     fun audioPolicyReportsDeniedWhenMicPermissionMissing() {
@@ -95,6 +97,46 @@ class AndroidQaFixesTest {
     }
 
     @Test
+    fun wiredHeadsetIrigUnplugMutesAndReplugResumes() {
+        val attached = AudioDevicePolicy.reconcile(
+            current = AudioState(),
+            inputs = listOf(irigIn, phoneMic),
+            outputs = listOf(irigOut, phoneSpk),
+            hasMicPermission = true,
+            deniedPermanent = false,
+            isInitialAttach = true,
+        )
+        assertEquals(irigIn.id, attached.nextAudio.inputId)
+        assertEquals(irigOut.id, attached.nextAudio.outputId)
+        assertEquals(InterfaceStatus.OK, attached.nextAudio.status)
+
+        val unplugged = AudioDevicePolicy.reconcile(
+            current = attached.nextAudio,
+            inputs = listOf(phoneMic),
+            outputs = listOf(phoneSpk),
+            hasMicPermission = true,
+            deniedPermanent = false,
+            isInitialAttach = false,
+        )
+        assertEquals("Unplugging wired headset/iRig must transition to UNPLUGGED", InterfaceStatus.UNPLUGGED, unplugged.nextAudio.status)
+        assertTrue("Unplugging wired headset/iRig must stop audio to prevent speaker feedback", unplugged.shouldStopAudio)
+        assertFalse("Unplugging wired headset/iRig must NOT switch to phone mic+speaker", unplugged.shouldStartAudio)
+
+        val replugged = AudioDevicePolicy.reconcile(
+            current = unplugged.nextAudio,
+            inputs = listOf(irigIn, phoneMic),
+            outputs = listOf(irigOut, phoneSpk),
+            hasMicPermission = true,
+            deniedPermanent = false,
+            isInitialAttach = false,
+        )
+        assertEquals(InterfaceStatus.OK, replugged.nextAudio.status)
+        assertEquals(irigIn.id, replugged.nextAudio.inputId)
+        assertEquals(irigOut.id, replugged.nextAudio.outputId)
+        assertTrue("Replugging wired headset/iRig must auto-resume", replugged.shouldStartAudio)
+    }
+
+    @Test
     fun midiFramerHandlesMultiMessageRealtimeSplitRunningStatusAndSysEx() {
         val framer = MidiByteStreamFramer()
 
@@ -148,31 +190,81 @@ class AndroidQaFixesTest {
                 rigs = Catalog.amps.associate { it.id to Catalog.defaultRig(it) },
             ),
         )
-        store.dispatch(Action.FilesPicked(PickKind.IR_FILES, listOf(PickedFile("Mesa_V30.wav", 96_000, valid = true))))
-        val expectedId = CustomIds.irId("Mesa_V30.wav", 96_000)
-        assertNotNull("Reducer must create IR using CustomIds.irId", store.current.library.ir(expectedId))
-        store.dispatch(Action.SelectIr(expectedId))
-        assertEquals(Cab.CUSTOM_IR, store.current.rig.cab)
-        assertEquals(expectedId, store.current.rig.irId)
-
-        // Mixed invalid + valid pedal batch: valid pedal gets exact index predicted by CustomIds.
-        val expectedPedalIndices = CustomIds.nextCustomPedalIndices(store.current.library.pedals, 1)
-        store.dispatch(
-            Action.FilesPicked(
-                PickKind.PEDAL_FILES,
-                listOf(
-                    PickedFile("notes.txt", 12, valid = false),
-                    PickedFile("CustomDrive.nam", 120_000, valid = true),
-                ),
-            ),
+        // Exercise the exact production CustomIds.planImportedFiles mapper used by MainActivity.importUris.
+        val irPlan = CustomIds.planImportedFiles(
+            kind = PickKind.IR_FILES,
+            copied = listOf(CustomIds.CopiedImportFile("Mesa_V30.wav", "/data/VoLumCustom/Mesa_V30.wav", 96_000, valid = true)),
+            existingPedals = store.current.library.pedals,
         )
+        store.dispatch(Action.FilesPicked(PickKind.IR_FILES, irPlan.pickedFiles))
+        val addedIr = store.current.library.irs.single()
+        store.dispatch(Action.SelectIr(addedIr.id))
+        assertEquals(Cab.CUSTOM_IR, store.current.rig.cab)
+        assertEquals(
+            "Production import plan key must match Reducer IR id so resolver finds the WAV",
+            "/data/VoLumCustom/Mesa_V30.wav",
+            irPlan.irPaths[store.current.rig.irId],
+        )
+
+        // Mixed invalid + valid pedal batch via production mapper: valid pedal index matches Reducer.
+        val pedalPlan = CustomIds.planImportedFiles(
+            kind = PickKind.PEDAL_FILES,
+            copied = listOf(
+                CustomIds.CopiedImportFile("notes.txt", "", 0, valid = false),
+                CustomIds.CopiedImportFile("CustomDrive.nam", "/data/VoLumCustom/CustomDrive.nam", 120_000, valid = true),
+            ),
+            existingPedals = store.current.library.pedals,
+        )
+        store.dispatch(Action.FilesPicked(PickKind.PEDAL_FILES, pedalPlan.pickedFiles))
         val addedPedal = store.current.library.pedals.firstOrNull { it.custom && it.name == "CustomDrive" }
         assertNotNull(addedPedal)
-        assertEquals(expectedPedalIndices.single(), addedPedal!!.index)
+        assertEquals("/data/VoLumCustom/CustomDrive.nam", pedalPlan.pedalPaths[addedPedal!!.index])
 
         // Failed PACK_SAVE with no valid files must not crash Reducer.
         store.dispatch(Action.FilesPicked(PickKind.PACK_SAVE, listOf(PickedFile("bad.volumpack", 0, valid = false))))
         assertNotNull(store.current.ui.banner)
+    }
+
+    @Test
+    fun atomicStateFilePreventsStaleOverwriteCorruptionAndFallsBackToBackup() {
+        val dir = java.nio.file.Files.createTempDirectory("volum-atomic-state-test").toFile()
+        try {
+            val file = java.io.File(dir, "volum-state.json")
+            val store = AtomicStateFile(file)
+            val g1 = store.nextGeneration()
+            val g2 = store.nextGeneration()
+
+            assertTrue(store.write(g2, """{"version":1,"ampId":"newer"}"""))
+            assertFalse("Stale generation must be rejected", store.write(g1, """{"version":1,"ampId":"older"}"""))
+            assertEquals("""{"version":1,"ampId":"newer"}""", file.readText())
+
+            // Write a newer snapshot (so .bak now holds "newer"), then corrupt primary file -> falls back to .bak!
+            val g3 = store.nextGeneration()
+            assertTrue(store.write(g3, """{"version":1,"ampId":"newest"}"""))
+            file.writeText("{corrupted!!!")
+            val recovered = store.readWithBackupFallback { text ->
+                runCatching { (MiniJson.parse(text) as? Map<*, *>)?.get("ampId") as? String }.getOrNull()
+            }
+            assertEquals("Corrupt primary file must fall back to .bak", "newer", recovered)
+
+            // Concurrent multi-thread writes must leave valid JSON on disk.
+            val threads = (1..6).map { t ->
+                Thread {
+                    repeat(30) { i ->
+                        val g = store.nextGeneration()
+                        store.write(g, """{"version":1,"ampId":"t${t}_$i"}""")
+                    }
+                }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            val finalParsed = store.readWithBackupFallback { text ->
+                runCatching { (MiniJson.parse(text) as? Map<*, *>)?.get("ampId") as? String }.getOrNull()
+            }
+            assertNotNull("Concurrent writes must never corrupt JSON", finalParsed)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
@@ -262,5 +354,12 @@ class AndroidQaFixesTest {
         assertEquals("Imported preset must preserve real Bass param", 9.1, importedPreset!!.rig.params[Param.BASS]!!, 1e-6)
         assertEquals(1.0, importedPreset.rig.params[Param.REVERB_ON]!!, 1e-6)
         assertEquals("restoreMachine must restore MIDI channel", 7, imported.midi.channel)
+
+        // Factory preset ID collision in a Pack must be skipped, never marked REPLACE.
+        val factoryId = Catalog.factoryPresets.first().id
+        val factoryAmpId = Catalog.factoryPresets.first().ampId
+        val collidingJson = """{"format":"volum-pack-v1","everything":false,"presets":[{"id":"$factoryId","ampId":"$factoryAmpId","name":"Fake Factory","rig":{"channel":0,"cab":"G12","params":{}}}]}"""
+        val (collidePreview, _) = PackCodec.previewPack(base, "collide.volumpack", collidingJson)
+        assertEquals(PackOutcome.SKIP, collidePreview.rows.single().outcome)
     }
 }

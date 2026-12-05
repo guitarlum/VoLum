@@ -10,7 +10,6 @@ import com.volum.core.Permission
 import com.volum.harness.tests.hasFeatureId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,9 +28,7 @@ class MicPermissionDeniedE2ETest {
     fun freshInstallWithoutMicGrantShowsPermissionRecovery() {
         val activity = rule.activity
         val hasPerm = ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        assumeTrue("Test requires RECORD_AUDIO to be ungranted before launch", !hasPerm)
-
-        assertFalse("Mic permission must be ungranted", hasPerm)
+        assertFalse("Test requires RECORD_AUDIO to be ungranted before launch (must not skip silently)", hasPerm)
         assertEquals(
             "App state must report Permission.DENIED (never GRANTED) when RECORD_AUDIO is missing",
             Permission.DENIED,

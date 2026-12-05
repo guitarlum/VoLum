@@ -539,7 +539,21 @@ private:
       {
         swap->hasMainNam = true;
         swap->mainNam = LoadNam(req.mainNamPath, req.lite, req.sampleRate, resetBlock);
-        loadedMainNam = req.mainNamPath;
+        if (!swap->mainNam.failed)
+          loadedMainNam = req.mainNamPath;
+        else if (namFormatChanged && !loadedMainNam.empty())
+        {
+          // If the newly requested path failed during a format change, keep the previously
+          // playing model resampled for the new rate rather than leaving it on the old rate.
+          auto fallback = LoadNam(loadedMainNam, req.lite, req.sampleRate, resetBlock);
+          if (fallback.valid)
+          {
+            swap->mainNam.model = std::move(fallback.model);
+            std::memcpy(swap->mainNam.displayName, fallback.displayName, sizeof(swap->mainNam.displayName));
+            swap->mainNam.valid = true;
+            // Keep swap->mainNam.failed = true so the UI still reports the failed request.
+          }
+        }
         anyChange = true;
       }
       if (formatChanged || req.mainIrPath != loadedMainIr)

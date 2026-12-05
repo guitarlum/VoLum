@@ -237,9 +237,9 @@ private:
   std::unique_ptr<dsp::ImpulseResponse> mSupportIr;
   std::unique_ptr<ResampledNamModel> mPreModel[2];
 
-  // Lock-free seqlock-protected published model name (zero allocs on RT, zero data races under TSan).
+  // Lock-free seqlock-protected published model name using atomic words (C++20 race-free on ARM64 & x86_64).
   std::atomic<uint32_t> mLoadedNameSeq{0};
-  char mLoadedMainName[128] = {};
+  std::array<std::atomic<uint64_t>, 16> mLoadedMainNameWords{};
   std::atomic<bool> mMainModelLoaded{false};
   std::atomic<uint64_t> mMainLoadFailCount{0};
 
