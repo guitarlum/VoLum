@@ -130,9 +130,10 @@ public:
       ++mSampleCounter;
     }
 
-    // Store beat phase for UI animation (0..1 within current beat)
+    // Store beat phase and beat index for UI animation (0..1 within current beat)
     float phase = static_cast<float>(mSampleCounter) / static_cast<float>(mSamplesPerBeat);
     mBeatPhase.store(phase, std::memory_order_relaxed);
+    mCurrentBeat.store(mBeatIndex, std::memory_order_relaxed);
   }
 
   void SetActive(bool active)
@@ -168,6 +169,10 @@ public:
   }
 
   float GetBeatPhase() const { return mBeatPhase.load(std::memory_order_relaxed); }
+  int GetCurrentBeat() const
+  {
+    return mActive.load(std::memory_order_relaxed) ? mCurrentBeat.load(std::memory_order_relaxed) : -1;
+  }
 
 private:
   void _ResetCounters(bool startWithClick)
@@ -176,6 +181,7 @@ private:
     mBeatIndex = 0;
     mClickSamplePos = startWithClick ? 0 : mClickLenSamples;
     mBeatPhase.store(0.f, std::memory_order_relaxed);
+    mCurrentBeat.store(0, std::memory_order_relaxed);
   }
 
   void _RecalcSamplesPerBeat()
@@ -221,6 +227,7 @@ private:
   std::atomic<float> mVolume{0.5f};
   std::atomic<int> mTimeSig{static_cast<int>(MetronomeTimeSig::Quarter_4_4)};
   std::atomic<float> mBeatPhase{0.f};
+  std::atomic<int> mCurrentBeat{0};
   std::atomic<bool> mResetRequested{false};
 };
 
