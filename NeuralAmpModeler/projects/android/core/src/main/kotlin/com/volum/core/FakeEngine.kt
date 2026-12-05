@@ -28,6 +28,8 @@ data class Telemetry(
     val audioRunning: Boolean = false,
     val framesProcessed: Long = 0L,
     val loadedModelName: String = "",
+    val actualSampleRate: Int = 48000,
+    val xrunCount: Int = 0,
 ) {
     /** Meter position 0..1 for a -60..0 dBFS ladder. */
     fun meter(db: Double): Double = if (db.isInfinite()) 0.0 else ((db + 60.0) / 60.0).coerceIn(0.0, 1.0)

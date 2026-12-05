@@ -61,7 +61,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   (
     cd "$ANDROID_DIR"
     ./gradlew --console=plain \
-      :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest \
+      :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest :app:testDebugUnitTest \
       :engine:assembleDebug :engine:assembleDebugAndroidTest \
       :app:assembleDebug :app:assembleDebugAndroidTest
   ) | tee "$OUT_DIR/logs/gradle.log"
@@ -164,10 +164,21 @@ print("NULL TEST:", json.dumps(res))
 assert res["pass"], f"Null test failed: {res}"
 PY
 
-# 5. Install real app + run RealEngineAndLeftoversE2ETest (and harness gates)
-log "Installing VoLum APK and running RealEngineAndLeftoversE2ETest"
+# 5. Install real app + verify fresh ungranted mic permission flow + run RealEngineAndLeftoversE2ETest
+log "Installing VoLum APK and running MicPermissionDeniedE2ETest (fresh install without RECORD_AUDIO)"
 adbx install -r -t "$APP_APK" >"$OUT_DIR/logs/install-app.log" 2>&1
 adbx install -r -t "$APP_TEST_APK" >"$OUT_DIR/logs/install-app-test.log" 2>&1
+adbx shell pm clear com.volum.android >/dev/null 2>&1 || true
+
+timeout 300 adb -s "$SERIAL" shell am instrument -w -r \
+  -e class com.volum.app.MicPermissionDeniedE2ETest \
+  com.volum.android.test/androidx.test.runner.AndroidJUnitRunner \
+  < /dev/null >"$OUT_DIR/logs/mic-denied-e2e.log" 2>&1
+cat "$OUT_DIR/logs/mic-denied-e2e.log"
+grep -q 'OK (1 test)' "$OUT_DIR/logs/mic-denied-e2e.log"
+
+log "Granting RECORD_AUDIO and running RealEngineAndLeftoversE2ETest"
+adbx shell pm clear com.volum.android >/dev/null 2>&1 || true
 adbx shell pm grant com.volum.android android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
 
 adbx logcat -c || true
@@ -203,6 +214,8 @@ log "Recording live Signal Flow E2E clip ($CLIP_OUT)"
 adbx shell settings put global window_animation_scale 1.0 >/dev/null 2>&1 || true
 adbx shell settings put global transition_animation_scale 1.0 >/dev/null 2>&1 || true
 adbx shell am force-stop com.volum.android >/dev/null 2>&1 || true
+adbx shell pm clear com.volum.android >/dev/null 2>&1 || true
+adbx shell pm grant com.volum.android android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
 adbx shell rm -f /sdcard/volum-e2e.mp4 >/dev/null 2>&1 || true
 adbx logcat -c || true
 
@@ -216,8 +229,13 @@ needle = sys.argv[1].lower()
 root = ET.parse(sys.argv[2]).getroot()
 best = None
 for n in root.iter("node"):
-    blob = ((n.attrib.get("text") or "") + " " + (n.attrib.get("content-desc") or "")).lower()
-    if needle not in blob:
+    txt = (n.attrib.get("text") or "").strip().lower()
+    desc = (n.attrib.get("content-desc") or "").strip().lower()
+    if txt == needle or desc == needle:
+        rank = 0
+    elif needle in f"{txt} {desc}":
+        rank = 1
+    else:
         continue
     b = n.attrib.get("bounds") or ""
     parts = b.replace("][", ",").replace("[", "").replace("]", "").split(",")
@@ -227,11 +245,12 @@ for n in root.iter("node"):
     if x2 - x1 < 8 or y2 - y1 < 8:
         continue
     area = (x2 - x1) * (y2 - y1)
-    if best is None or area < best[0]:
-        best = (area, (x1 + x2) // 2, (y1 + y2) // 2)
+    cand = (rank, area, (x1 + x2) // 2, (y1 + y2) // 2)
+    if best is None or cand[:2] < best[:2]:
+        best = cand
 if best is None:
     sys.exit(1)
-print(best[1], best[2])
+print(best[2], best[3])
 PY
 }
 

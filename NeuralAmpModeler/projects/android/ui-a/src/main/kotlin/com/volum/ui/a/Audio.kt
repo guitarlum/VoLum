@@ -106,7 +106,10 @@ internal fun AudioStatus(c: Ctx) {
                     VoLumListCaption("ALL GOOD")
                     StatusLine("IN", "$input  ·  input ${a.inputChannel + 1}")
                     StatusLine("OUT", output)
-                    StatusLine("FORMAT", "${a.sampleRate} Hz  ·  ${a.bufferFrames} samples")
+                    val tel = c.tel.value
+                    val rate = if (tel.realEngine && tel.actualSampleRate > 0) tel.actualSampleRate else a.sampleRate
+                    val xruns = if (tel.realEngine && tel.xrunCount > 0) "  ·  ${tel.xrunCount} xruns" else ""
+                    StatusLine("FORMAT", "$rate Hz  ·  ${a.bufferFrames} samples$xruns")
                 }
             }
             VoLumButton("Audio & MIDI devices", { c.d(Action.Open(Overlay.AudioDevices)) }, Modifier.fillMaxWidth().padding(top = 4.dp).ids("signal.audio_devices"))

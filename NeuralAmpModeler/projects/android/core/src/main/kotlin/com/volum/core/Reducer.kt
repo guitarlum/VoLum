@@ -551,8 +551,9 @@ object Reducer {
                 var lib = withBanner.library
                 valid.forEach { f ->
                     val base = FakeEngine.shortenMiddle(f.name.substringBeforeLast('.'))
-                    if (lib.irs.any { it.id == "ir:${f.name}:${f.bytes}" }) return@forEach
-                    lib = lib.copy(irs = lib.irs + Ir("ir:${f.name}:${f.bytes}", uniqueName(base, lib.irs.map { it.name })))
+                    val id = CustomIds.irId(f.name, f.bytes)
+                    if (lib.irs.any { it.id == id }) return@forEach
+                    lib = lib.copy(irs = lib.irs + Ir(id, uniqueName(base, lib.irs.map { it.name })))
                 }
                 withBanner.lib(lib)
             }
@@ -566,7 +567,10 @@ object Reducer {
                 }
                 withBanner.lib(lib)
             }
-            PickKind.PACK_SAVE -> withBanner.copy(packExport = withBanner.packExport.copy(savedAs = valid.first().name)).log("file:${valid.first().name}")
+            PickKind.PACK_SAVE -> {
+                val first = valid.firstOrNull() ?: return withBanner
+                withBanner.copy(packExport = withBanner.packExport.copy(savedAs = first.name)).log("file:${first.name}")
+            }
             PickKind.PACK_OPEN -> open(withBanner.copy(packImport = FakeEngine.packPreview(withBanner, files.first())), Overlay.PackImport)
         }
     }

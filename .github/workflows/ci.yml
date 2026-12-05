@@ -962,15 +962,23 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Ninja and Clang
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang
         shell: bash
 
-      - name: Build and run host C++ VoLumDspEngine tests
+      - name: Build and run host C++ VoLumDspEngine tests (Release + ASan/UBSan)
         run: |
           cmake -S NeuralAmpModeler/projects/android/engine -B build-android-host -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-android-host --target volum_engine_tests volum_engine_render -j "$(nproc)"
           ./build-android-host/volum_engine_tests "$PWD/rigs"
+
+          cmake -S NeuralAmpModeler/projects/android/engine -B build-android-host-asan -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-android-host-asan --target volum_engine_tests -j "$(nproc)"
+          ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+            ./build-android-host-asan/volum_engine_tests "$PWD/rigs"
         shell: bash
 
       - name: Run Android unit tests and build Signal Flow APK (arm64-v8a + x86_64)
@@ -978,7 +986,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --console=plain \
-            :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest \
+            :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest :app:testDebugUnitTest \
             :engine:assembleDebug :engine:assembleDebugAndroidTest \
             :app:assembleDebug :app:assembleDebugAndroidTest
         shell: bash

@@ -31,7 +31,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-O3")
+                cppFlags += listOf("-O3", "-DNDEBUG")
             }
         }
     }

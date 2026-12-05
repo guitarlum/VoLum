@@ -18,8 +18,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.volum.core.Action
+import com.volum.core.AudioDevicePolicy
+import com.volum.core.AudioState
 import com.volum.core.Catalog
+import com.volum.core.CustomIds
 import com.volum.core.Library
+import com.volum.core.PackCodec
 import com.volum.core.PickKind
 import com.volum.core.PickedFile
 import com.volum.core.VoLumState
@@ -56,13 +60,56 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val kind = pendingPickKind ?: return@registerForActivityResult
             pendingPickKind = null
-            val imported = importUris(kind, uris)
-            store.dispatch(Action.FilesPicked(kind, imported))
+            if (uris.isEmpty()) return@registerForActivityResult
+            val existingPedals = store.current.library.pedals
+            backend.ioExecutor.execute {
+                val imported = importUris(kind, uris, existingPedals)
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        store.dispatch(Action.FilesPicked(kind, imported))
+                    }
+                }
+            }
+        }
+
+    private val createPackLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val stateSnapshot = store.current
+            backend.ioExecutor.execute {
+                val fileName = CustomIds.sanitizeImportFileName(resolveDisplayName(uri), "VoLum-backup.volumpack")
+                val ok = runCatching {
+                    val payload = PackCodec.encodePack(stateSnapshot)
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
+                runOnUiThread {
+                    if (!isDestroyed) backend.onPackSaved(fileName, ok)
+                }
+            }
+        }
+
+    private val openPackLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            backend.ioExecutor.execute {
+                val fileName = CustomIds.sanitizeImportFileName(resolveDisplayName(uri), "pack.volumpack")
+                val json = runCatching {
+                    contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull().orEmpty()
+                runOnUiThread {
+                    if (!isDestroyed) backend.onPackOpened(fileName, json)
+                }
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        pendingPickKind = savedInstanceState?.getString(KEY_PENDING_PICK_KIND)
+            ?.let { name -> PickKind.entries.firstOrNull { it.name == name } }
+
         WindowCompat.getInsetsController(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
@@ -79,6 +126,12 @@ class MainActivity : ComponentActivity() {
                 pendingPickKind = kind
                 openFilesLauncher.launch(arrayOf("*/*"))
             },
+            onCreatePack = {
+                createPackLauncher.launch("VoLum-backup.volumpack")
+            },
+            onOpenPack = {
+                openPackLauncher.launch(arrayOf("*/*"))
+            },
             onOpenLink = { url ->
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             },
@@ -92,7 +145,8 @@ class MainActivity : ComponentActivity() {
             },
         )
 
-        store = VoLumStore(initialAppState(), energyOverride = null, bridge = backend)
+        val restored = backend.loadPersistedState(initialAppState())
+        store = VoLumStore(restored, energyOverride = null, bridge = backend)
         backend.attach(store)
 
         val testFreq = intent.getFloatExtra(EXTRA_TEST_TONE_HZ, 0f).toDouble()
@@ -110,6 +164,11 @@ class MainActivity : ComponentActivity() {
             EngineClock(store)
             candidate.App(store)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingPickKind?.let { outState.putString(KEY_PENDING_PICK_KIND, it.name) }
     }
 
     override fun onResume() {
@@ -130,6 +189,7 @@ class MainActivity : ComponentActivity() {
     private fun initialAppState(): VoLumState {
         val startingPreset = Catalog.factoryPresets.first { it.id == Catalog.startingSounds.getValue(0).presetId }
         val rigs = Catalog.amps.associate { it.id to Catalog.defaultRig(it) } + (startingPreset.ampId to startingPreset.rig.copy(presetId = startingPreset.id))
+        val initialPerm = AudioDevicePolicy.resolvePermission(backend.hasMicPermission(), backend.isMicDeniedPermanent())
         return VoLumState(
             library = Library(
                 amps = Catalog.amps,
@@ -140,16 +200,15 @@ class MainActivity : ComponentActivity() {
             ),
             ampId = startingPreset.ampId,
             rigs = rigs,
+            audio = AudioState(
+                bufferFrames = 256,
+                permission = initialPerm,
+            ),
         )
     }
 
-    private fun sanitizeFileName(raw: String?): String {
-        val leaf = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
-        val safe = leaf.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim('.')
-        return safe.ifEmpty { "imported-${System.currentTimeMillis()}" }
-    }
-
     private fun uniqueFileIn(dir: File, fileName: String): File {
+        dir.mkdirs()
         var candidate = File(dir, fileName)
         if (!candidate.exists()) return candidate
         val stem = fileName.substringBeforeLast('.', fileName)
@@ -163,36 +222,50 @@ class MainActivity : ComponentActivity() {
         return candidate
     }
 
-    private fun importUris(kind: PickKind, uris: List<Uri>): List<PickedFile> {
+    private fun importUris(kind: PickKind, uris: List<Uri>, existingPedals: List<com.volum.core.Pedal>): List<PickedFile> {
         val out = mutableListOf<PickedFile>()
-        val nextPedalIdx = (store.current.library.pedals.filter { it.custom }.maxOfOrNull { it.index } ?: 63) + 1
-        var pedalCursor = nextPedalIdx
+        val validPedalFiles = mutableListOf<File>()
         for (uri in uris) {
-            val name = sanitizeFileName(resolveDisplayName(uri))
-            val dest = uniqueFileIn(backend.resolver.customDir, name)
+            val sanitized = CustomIds.sanitizeImportFileName(resolveDisplayName(uri), "imported-${System.currentTimeMillis()}")
+            val expectedExtValid = when (kind) {
+                PickKind.NAM_AMP_FILES, PickKind.PEDAL_FILES -> sanitized.endsWith(".nam", ignoreCase = true)
+                PickKind.IR_FILES -> sanitized.endsWith(".wav", ignoreCase = true)
+                else -> true
+            }
+            if (!expectedExtValid) {
+                out += PickedFile(name = sanitized, bytes = 0, valid = false)
+                continue
+            }
+
+            val dest = uniqueFileIn(backend.resolver.customDir, sanitized)
             val bytes = runCatching {
                 contentResolver.openInputStream(uri)?.use { input ->
                     dest.outputStream().use { output -> input.copyTo(output).toInt() }
                 } ?: 0
             }.getOrDefault(0)
-            if (bytes > 0) {
-                when (kind) {
-                    PickKind.NAM_AMP_FILES -> backend.resolver.registerCustomFile(name, dest)
-                    PickKind.IR_FILES -> backend.resolver.registerCustomIr("ir:${dest.nameWithoutExtension}", dest)
-                    PickKind.PEDAL_FILES -> {
-                        if (pedalCursor <= 127) {
-                            backend.resolver.registerCustomPedal(pedalCursor++, dest)
-                        }
-                    }
-                    PickKind.PACK_OPEN, PickKind.PACK_SAVE -> Unit
-                }
+
+            if (bytes <= 0) {
+                runCatching { dest.delete() }
+                out += PickedFile(name = sanitized, bytes = 0, valid = false)
+                continue
             }
-            val valid = when (kind) {
-                PickKind.NAM_AMP_FILES, PickKind.PEDAL_FILES -> name.endsWith(".nam", ignoreCase = true) && bytes > 0
-                PickKind.IR_FILES -> name.endsWith(".wav", ignoreCase = true) && bytes > 0
-                else -> bytes > 0
+
+            // Use dest.name (unique on disk) so duplicate display names never clobber an earlier custom amp or IR.
+            val storedName = dest.name
+            when (kind) {
+                PickKind.NAM_AMP_FILES -> backend.resolver.registerCustomFile(storedName, dest)
+                PickKind.IR_FILES -> backend.resolver.registerCustomIr(CustomIds.irId(storedName, bytes), dest)
+                PickKind.PEDAL_FILES -> validPedalFiles += dest
+                PickKind.PACK_OPEN, PickKind.PACK_SAVE -> Unit
             }
-            out += PickedFile(name = name, bytes = bytes, valid = valid)
+            out += PickedFile(name = storedName, bytes = bytes, valid = true)
+        }
+
+        if (kind == PickKind.PEDAL_FILES && validPedalFiles.isNotEmpty()) {
+            val indices = CustomIds.nextCustomPedalIndices(existingPedals, validPedalFiles.size)
+            indices.forEachIndexed { i, pedalIndex ->
+                backend.resolver.registerCustomPedal(pedalIndex, validPedalFiles[i])
+            }
         }
         return out
     }
@@ -207,5 +280,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TEST_TONE_HZ = "test_tone_hz"
         const val EXTRA_TEST_TONE_AMP = "test_tone_amp"
+        private const val KEY_PENDING_PICK_KIND = "volum_pending_pick_kind"
     }
 }

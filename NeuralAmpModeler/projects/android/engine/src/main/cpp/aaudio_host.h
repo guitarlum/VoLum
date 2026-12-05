@@ -1,5 +1,6 @@
 #pragma once
 
+#include "duplex_ring.h"
 #include "volum_engine.h"
 
 #include <atomic>
@@ -51,16 +52,11 @@ private:
 
   AAudioStream* mOutputStream = nullptr;
   AAudioStream* mInputStream = nullptr;
-  int mInputChannels = 1;
-  int mInputChannelIndex = 0;
+  std::atomic<int> mInputChannels{1};
+  std::atomic<int> mInputChannelIndex{0};
 #endif
 
-  // Lock-free SPSC ring buffer between AAudio input callback and output callback.
-  static constexpr uint32_t kRingSize = 16384; // power of two
-  static constexpr uint32_t kRingMask = kRingSize - 1;
-  std::vector<float> mRing;
-  std::atomic<uint32_t> mRingWrite{0};
-  std::atomic<uint32_t> mRingRead{0};
+  DuplexRing mRing;
 
   // Preallocated per-callback float buffers (RT-safe, never grow in callback).
   std::vector<float> mCallbackIn;

@@ -16,8 +16,7 @@ namespace volum::android::engine
 {
 
 AAudioHost::AAudioHost(VoLumDspEngine& engine)
-: mRing(kRingSize, 0.0f)
-, mCallbackIn(4096, 0.0f)
+: mCallbackIn(4096, 0.0f)
 , mCallbackOutL(4096, 0.0f)
 , mCallbackOutR(4096, 0.0f)
 , mEngine(engine)
@@ -48,8 +47,10 @@ void AAudioHost::ErrorCallback(AAudioStream*, void* userData, aaudio_result_t er
 {
   auto* self = static_cast<AAudioHost*>(userData);
   VOLUM_LOGW("AAudio stream error: %s (%d)", AAudio_convertResultToText(error), error);
-  if (error == AAUDIO_ERROR_DISCONNECTED)
-    self->mDisconnected.store(true, std::memory_order_release);
+  // Any AAudio error callback means the stream has stopped/disconnected; mark both flags
+  // so Kotlin recovery and onResume restart cleanly instead of thinking the stream is alive.
+  self->mDisconnected.store(true, std::memory_order_release);
+  self->mRunning.store(false, std::memory_order_release);
 }
 
 aaudio_data_callback_result_t AAudioHost::HandleInput(const float* interleavedIn, int32_t numFrames) noexcept
@@ -57,18 +58,8 @@ aaudio_data_callback_result_t AAudioHost::HandleInput(const float* interleavedIn
   if (!interleavedIn || numFrames <= 0)
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 
-  const int chans = std::max(1, mInputChannels);
-  const int selChan = std::clamp(mInputChannelIndex, 0, chans - 1);
-  uint32_t w = mRingWrite.load(std::memory_order_relaxed);
-  const uint32_t r = mRingRead.load(std::memory_order_acquire);
-  const uint32_t used = w - r;
-  uint32_t freeSpace = (used < kRingSize) ? (kRingSize - used) : 0;
-  const uint32_t toWrite = std::min<uint32_t>(static_cast<uint32_t>(numFrames), freeSpace);
-
-  for (uint32_t i = 0; i < toWrite; ++i)
-    mRing[(w + i) & kRingMask] = interleavedIn[static_cast<size_t>(i) * static_cast<size_t>(chans) + selChan];
-
-  mRingWrite.store(w + toWrite, std::memory_order_release);
+  mRing.WriteInput(interleavedIn, numFrames, mInputChannels.load(std::memory_order_relaxed),
+                   mInputChannelIndex.load(std::memory_order_relaxed));
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -79,32 +70,13 @@ aaudio_data_callback_result_t AAudioHost::HandleOutput(float* interleavedStereo,
 
   const int32_t engineChunkCap =
     std::clamp<int32_t>(mEngine.MaxBlockSize(), 64, static_cast<int32_t>(mCallbackIn.size()));
-  const uint32_t burst = static_cast<uint32_t>(std::max(64, mActualFramesPerBurst.load(std::memory_order_relaxed)));
-  // Cap ring backlog at 2 bursts (or 2x callback size) so clock drift or startup jitter
-  // never accumulates into unbounded round-trip latency.
-  const uint32_t maxRingFill = std::max<uint32_t>(burst * 2u, static_cast<uint32_t>(numFrames) * 2u);
-  const uint32_t targetRingFill = std::max<uint32_t>(burst, static_cast<uint32_t>(numFrames));
+  const uint32_t burst = static_cast<uint32_t>(std::max(32, mActualFramesPerBurst.load(std::memory_order_relaxed)));
 
   int32_t offset = 0;
   while (offset < numFrames)
   {
     const int32_t chunk = std::min<int32_t>(numFrames - offset, engineChunkCap);
-
-    uint32_t r = mRingRead.load(std::memory_order_relaxed);
-    const uint32_t w = mRingWrite.load(std::memory_order_acquire);
-    uint32_t avail = w - r;
-    if (avail > maxRingFill)
-    {
-      const uint32_t drop = avail - targetRingFill;
-      r += drop;
-      avail -= drop;
-    }
-    const uint32_t toRead = std::min<uint32_t>(static_cast<uint32_t>(chunk), avail);
-    for (uint32_t i = 0; i < toRead; ++i)
-      mCallbackIn[i] = mRing[(r + i) & kRingMask];
-    if (toRead < static_cast<uint32_t>(chunk))
-      std::fill(mCallbackIn.begin() + toRead, mCallbackIn.begin() + chunk, 0.0f);
-    mRingRead.store(r + toRead, std::memory_order_release);
+    mRing.ReadOutput(mCallbackIn.data(), chunk, burst);
 
     mEngine.ProcessStereoBlock(mCallbackIn.data(), mCallbackOutL.data(), mCallbackOutR.data(), chunk);
 
@@ -129,13 +101,13 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
   std::lock_guard<std::mutex> lock(mLifecycleMutex);
   StopLocked();
 
-  mRingWrite.store(0, std::memory_order_relaxed);
-  mRingRead.store(0, std::memory_order_relaxed);
+  mRing.Reset();
   mDisconnected.store(false, std::memory_order_relaxed);
   mXrunCount.store(0, std::memory_order_relaxed);
 
 #ifdef __ANDROID__
-  mInputChannelIndex = std::max(0, inputChannelIndex);
+  const int safeInputChan = std::max(0, inputChannelIndex);
+  mInputChannelIndex.store(safeInputChan, std::memory_order_release);
 
   auto openOutput = [&](aaudio_sharing_mode_t sharing, int32_t deviceId) -> aaudio_result_t {
     AAudioStreamBuilder* builder = nullptr;
@@ -174,7 +146,8 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
 
   const int32_t actualRate = AAudioStream_getSampleRate(mOutputStream);
   const int32_t burst = std::max<int32_t>(32, AAudioStream_getFramesPerBurst(mOutputStream));
-  const int32_t desiredBuf = std::max<int32_t>(burst, bufferFrames);
+  // Keep at least 2 bursts when possible to avoid single-burst xrun crackles.
+  const int32_t desiredBuf = std::max<int32_t>(burst * 2, bufferFrames);
   AAudioStream_setBufferSizeInFrames(mOutputStream, desiredBuf);
 
   mActualSampleRate.store(actualRate, std::memory_order_relaxed);
@@ -193,7 +166,8 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
 
   if (enableInput)
   {
-    auto openInput = [&](int32_t deviceId) -> aaudio_result_t {
+    const int32_t requestedChannels = (safeInputChan > 0) ? (safeInputChan + 1) : AAUDIO_UNSPECIFIED;
+    auto openInput = [&](int32_t deviceId, int32_t channelCount) -> aaudio_result_t {
       AAudioStreamBuilder* builder = nullptr;
       aaudio_result_t r = AAudio_createStreamBuilder(&builder);
       if (r != AAUDIO_OK || !builder)
@@ -201,6 +175,8 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
       AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
       AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
       AAudioStreamBuilder_setSampleRate(builder, actualRate);
+      if (channelCount > 0)
+        AAudioStreamBuilder_setChannelCount(builder, channelCount);
       AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_UNPROCESSED);
       AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
       AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
@@ -213,13 +189,15 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
       return r;
     };
 
-    aaudio_result_t inRes = openInput(inputDeviceId);
+    aaudio_result_t inRes = openInput(inputDeviceId, requestedChannels);
+    if (inRes != AAUDIO_OK && requestedChannels != AAUDIO_UNSPECIFIED)
+      inRes = openInput(inputDeviceId, AAUDIO_UNSPECIFIED);
     if (inRes != AAUDIO_OK && inputDeviceId > 0)
-      inRes = openInput(AAUDIO_UNSPECIFIED);
+      inRes = openInput(AAUDIO_UNSPECIFIED, AAUDIO_UNSPECIFIED);
 
     if (inRes == AAUDIO_OK && mInputStream)
     {
-      mInputChannels = std::max<int32_t>(1, AAudioStream_getChannelCount(mInputStream));
+      mInputChannels.store(std::max<int32_t>(1, AAudioStream_getChannelCount(mInputStream)), std::memory_order_release);
       aaudio_result_t startIn = AAudioStream_requestStart(mInputStream);
       if (startIn == AAUDIO_OK)
       {
@@ -239,7 +217,8 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
   }
 
   mRunning.store(true, std::memory_order_release);
-  VOLUM_LOGI("AAudio started: rate=%d burst=%d inputOpen=%d", actualRate, burst, mInputOpen.load() ? 1 : 0);
+  VOLUM_LOGI("AAudio started: rate=%d burst=%d inputOpen=%d inChans=%d selChan=%d", actualRate, burst,
+             mInputOpen.load() ? 1 : 0, mInputChannels.load(), safeInputChan);
   return true;
 #else
   (void)inputDeviceId;

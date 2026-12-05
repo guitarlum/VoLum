@@ -151,9 +151,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeSyncP
   h->engine->SyncParams(snap);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeLoadRig(
-  JNIEnv* env, jobject, jlong handle, jstring mainNam, jstring mainIr, jstring supportNam, jstring supportIr,
-  jstring preNam1, jstring preNam2, jboolean lite, jboolean immediate)
+extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeLoadRig(JNIEnv* env, jobject, jlong handle,
+                                                                                   jstring mainNam, jstring mainIr,
+                                                                                   jstring supportNam,
+                                                                                   jstring supportIr, jstring preNam1,
+                                                                                   jstring preNam2, jboolean lite)
 {
   auto* h = FromHandle(handle);
   if (!h || !h->engine)
@@ -168,10 +170,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeLoadR
   req.lite = (lite == JNI_TRUE);
   req.sampleRate = h->engine->SampleRate();
   req.blockSize = h->engine->MaxBlockSize();
-  if (immediate == JNI_TRUE)
-    h->engine->LoadRigImmediate(req);
-  else
-    h->engine->RequestRigLoad(req);
+  h->engine->RequestRigLoad(req);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeSetTestInputTone(JNIEnv*, jobject,
@@ -182,28 +181,6 @@ extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeSetTe
   auto* h = FromHandle(handle);
   if (h && h->engine)
     h->engine->SetTestInputTone(freqHz, amplitude);
-}
-
-extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeProcessOffline(
-  JNIEnv* env, jobject, jlong handle, jfloatArray inMono, jfloatArray outLeft, jfloatArray outRight)
-{
-  auto* h = FromHandle(handle);
-  if (!h || !h->engine || !inMono || !outLeft || !outRight)
-    return;
-  const int n = std::min({env->GetArrayLength(inMono), env->GetArrayLength(outLeft), env->GetArrayLength(outRight)});
-  if (n <= 0)
-    return;
-  jfloat* inPtr = env->GetFloatArrayElements(inMono, nullptr);
-  jfloat* lPtr = env->GetFloatArrayElements(outLeft, nullptr);
-  jfloat* rPtr = env->GetFloatArrayElements(outRight, nullptr);
-  if (inPtr && lPtr && rPtr)
-    h->engine->ProcessStereoBlock(inPtr, lPtr, rPtr, n);
-  if (inPtr)
-    env->ReleaseFloatArrayElements(inMono, inPtr, JNI_ABORT);
-  if (lPtr)
-    env->ReleaseFloatArrayElements(outLeft, lPtr, 0);
-  if (rPtr)
-    env->ReleaseFloatArrayElements(outRight, rPtr, 0);
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_volum_engine_NativeEngine_nativeReadTelemetry(
@@ -221,9 +198,9 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_volum_engine_NativeEngine_nat
     jdouble d[7] = {tel.inDb, tel.outLeftDb, tel.outRightDb, tel.energy, tel.tunerHz, tel.tunerCents, tel.beatPhase};
     env->SetDoubleArrayRegion(outDoubles, 0, 7, d);
   }
-  if (outLongs && env->GetArrayLength(outLongs) >= 12)
+  if (outLongs && env->GetArrayLength(outLongs) >= 14)
   {
-    jlong l[12] = {
+    jlong l[14] = {
       tel.pickAgeMs,
       static_cast<jlong>(tel.tunerOctave),
       tel.tunerValid ? 1L : 0L,
@@ -236,8 +213,10 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_volum_engine_NativeEngine_nat
       static_cast<jlong>(stats.sampleRate),
       static_cast<jlong>(stats.framesPerBurst),
       static_cast<jlong>(stats.xrunCount),
+      tel.mainModelLoaded ? 1L : 0L,
+      static_cast<jlong>(tel.mainLoadFailCount),
     };
-    env->SetLongArrayRegion(outLongs, 0, 12, l);
+    env->SetLongArrayRegion(outLongs, 0, 14, l);
   }
 
   jclass strClass = env->FindClass("java/lang/String");

@@ -22,6 +22,8 @@ data class NativeTelemetry(
     val framesPerBurst: Int,
     val xrunCount: Int,
     val loadedMainModel: String,
+    val mainModelLoaded: Boolean = false,
+    val mainLoadFailCount: Long = 0L,
 )
 
 object NativeEngine {
@@ -72,18 +74,16 @@ object NativeEngine {
         preNam1: String,
         preNam2: String,
         lite: Boolean,
-        immediate: Boolean,
     )
 
     external fun nativeSetTestInputTone(handle: Long, freqHz: Double, amplitude: Double)
-    external fun nativeProcessOffline(handle: Long, inMono: FloatArray, outLeft: FloatArray, outRight: FloatArray)
     external fun nativeReadTelemetry(handle: Long, outDoubles: DoubleArray, outLongs: LongArray): Array<String>?
 }
 
 class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
     private var handle: Long = NativeEngine.nativeCreate(rigsRoot)
     private val doubleBuf = DoubleArray(7)
-    private val longBuf = LongArray(12)
+    private val longBuf = LongArray(14)
 
     val isOpen: Boolean get() = handle != 0L
 
@@ -138,11 +138,10 @@ class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
         preNam1: String = "",
         preNam2: String = "",
         lite: Boolean = false,
-        immediate: Boolean = false,
     ) {
         val h = handle
         if (h != 0L) {
-            NativeEngine.nativeLoadRig(h, mainNam, mainIr, supportNam, supportIr, preNam1, preNam2, lite, immediate)
+            NativeEngine.nativeLoadRig(h, mainNam, mainIr, supportNam, supportIr, preNam1, preNam2, lite)
         }
     }
 
@@ -151,15 +150,10 @@ class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
         if (h != 0L) NativeEngine.nativeSetTestInputTone(h, freqHz, amplitude)
     }
 
-    fun processOffline(inMono: FloatArray, outLeft: FloatArray, outRight: FloatArray) {
-        val h = handle
-        if (h != 0L) NativeEngine.nativeProcessOffline(h, inMono, outLeft, outRight)
-    }
-
     fun readTelemetry(): NativeTelemetry {
         val h = handle
         if (h == 0L) {
-            return NativeTelemetry(-120.0, -120.0, -120.0, 0.0, -1L, "E", 2, 0.0, 0.0, false, -1, 0.0, true, 0L, false, false, false, 48000, 128, 0, "")
+            return NativeTelemetry(-120.0, -120.0, -120.0, 0.0, -1L, "E", 2, 0.0, 0.0, false, -1, 0.0, true, 0L, false, false, false, 48000, 128, 0, "", false, 0L)
         }
         val strs = NativeEngine.nativeReadTelemetry(h, doubleBuf, longBuf) ?: arrayOf("E", "")
         return NativeTelemetry(
@@ -184,6 +178,8 @@ class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
             framesPerBurst = longBuf[10].toInt(),
             xrunCount = longBuf[11].toInt(),
             loadedMainModel = strs.getOrElse(1) { "" },
+            mainModelLoaded = longBuf[12] != 0L,
+            mainLoadFailCount = longBuf[13],
         )
     }
 

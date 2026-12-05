@@ -5,8 +5,10 @@ import android.content.res.AssetManager
 import com.volum.core.Amp
 import com.volum.core.Cab
 import com.volum.core.Catalog
+import com.volum.core.CustomFilePaths
 import com.volum.core.VoLumState
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Extracts bundled `VoLumRigs/` from APK assets into app-private storage so
@@ -48,19 +50,42 @@ class RigAssetResolver(private val context: Context) {
         9 to "FX-Beetronics-Fatbee-1.nam",
     )
 
-    private val customIrPaths = mutableMapOf<String, String>()
-    private val customPedalPaths = mutableMapOf<Int, String>()
-    private val customAmpFilePaths = mutableMapOf<String, String>()
-    private val folderFilesCache = mutableMapOf<String, List<File>>()
+    private val customIrPaths = ConcurrentHashMap<String, String>()
+    private val customPedalPaths = ConcurrentHashMap<Int, String>()
+    private val customAmpFilePaths = ConcurrentHashMap<String, String>()
+    private val folderFilesCache = ConcurrentHashMap<String, List<File>>()
 
+    private fun currentVersionStamp(): String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName}:${it.longVersionCode}" }
+    }.getOrDefault("v1")
+
+    fun isExtracted(): Boolean {
+        val stamp = File(rigsRoot, ".extracted_version")
+        return stamp.isFile && runCatching { stamp.readText().trim() == currentVersionStamp() }.getOrDefault(false)
+    }
+
+    /** Extracts only the active amp's folder + PrePedals first so audio comes up fast on cold install. */
+    fun extractPriorityAmp(amp: Amp?) {
+        rigsRoot.mkdirs()
+        customDir.mkdirs()
+        val ampIdx = if (amp != null && !amp.custom) Catalog.amps.indexOfFirst { it.id == amp.id } else 0
+        if (ampIdx in ampFolders.indices) {
+            val folderName = ampFolders[ampIdx]
+            copyAssetTree(context.assets, "VoLumRigs/$folderName", File(rigsRoot, folderName))
+            folderFilesCache.remove(File(rigsRoot, folderName).absolutePath)
+        }
+        copyAssetTree(context.assets, "VoLumRigs/PrePedals", File(rigsRoot, "PrePedals"))
+    }
+
+    /** Full asset extraction — always invoke from a background IO thread, never the main thread. */
     fun ensureExtracted(): File {
         rigsRoot.mkdirs()
         customDir.mkdirs()
-        val versionStamp = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName}:${it.longVersionCode}" }
-        }.getOrDefault("v1")
+        val versionStamp = currentVersionStamp()
         val stamp = File(rigsRoot, ".extracted_version")
-        if (stamp.isFile && stamp.readText().trim() == versionStamp) return rigsRoot
+        if (stamp.isFile && runCatching { stamp.readText().trim() == versionStamp }.getOrDefault(false)) {
+            return rigsRoot
+        }
         copyAssetTree(context.assets, "VoLumRigs", rigsRoot)
         folderFilesCache.clear()
         stamp.writeText(versionStamp)
@@ -77,6 +102,21 @@ class RigAssetResolver(private val context: Context) {
 
     fun registerCustomPedal(index: Int, file: File) {
         customPedalPaths[index] = file.absolutePath
+    }
+
+    fun exportCustomPaths(): CustomFilePaths = CustomFilePaths(
+        irPaths = customIrPaths.toMap(),
+        pedalPaths = customPedalPaths.toMap(),
+        ampFilePaths = customAmpFilePaths.toMap(),
+    )
+
+    fun restoreCustomPaths(paths: CustomFilePaths) {
+        customIrPaths.clear()
+        customIrPaths.putAll(paths.irPaths)
+        customPedalPaths.clear()
+        customPedalPaths.putAll(paths.pedalPaths)
+        customAmpFilePaths.clear()
+        customAmpFilePaths.putAll(paths.ampFilePaths)
     }
 
     data class ResolvedRigPaths(
@@ -133,11 +173,16 @@ class RigAssetResolver(private val context: Context) {
             Cab.G65 -> "G65"
             Cab.V30 -> "V30"
         }
-        val allFiles = folderFilesCache.getOrPut(folder.absolutePath) {
+        val allFiles = folderFilesCache.computeIfAbsent(folder.absolutePath) {
             folder.listFiles()
                 ?.filter { it.isFile && it.extension.equals("nam", ignoreCase = true) }
                 ?.sortedBy { it.name }
                 .orEmpty()
+        }
+        if (allFiles.isEmpty()) {
+            // Do not cache empty folder while background extraction may still be in progress.
+            folderFilesCache.remove(folder.absolutePath)
+            return ""
         }
         val prefixFiles = allFiles.filter { it.name.startsWith("$prefix-") }
         if (prefixFiles.isNotEmpty()) {
@@ -158,8 +203,13 @@ class RigAssetResolver(private val context: Context) {
         val entries = assets.list(assetPath) ?: return
         if (entries.isEmpty()) {
             destDir.parentFile?.mkdirs()
+            val tmp = File(destDir.parentFile, "${destDir.name}.tmp")
             assets.open(assetPath).use { input ->
-                destDir.outputStream().use { output -> input.copyTo(output) }
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!tmp.renameTo(destDir)) {
+                tmp.copyTo(destDir, overwrite = true)
+                tmp.delete()
             }
             return
         }

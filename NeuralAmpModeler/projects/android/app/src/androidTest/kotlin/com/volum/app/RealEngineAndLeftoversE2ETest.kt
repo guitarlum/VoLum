@@ -5,12 +5,20 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.volum.core.Action
+import com.volum.core.Cab
 import com.volum.core.ConfirmKind
+import com.volum.core.CustomIds
+import com.volum.core.NamePurpose
+import com.volum.core.Overlay
 import com.volum.core.Param
+import com.volum.core.PickKind
+import com.volum.core.PickedFile
 import com.volum.core.Section
 import com.volum.core.View
 import com.volum.harness.FeatureIdsKey
 import com.volum.harness.tests.hasFeatureId
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -22,9 +30,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * End-to-end instrumented test against the REAL promoted Signal Flow MainActivity
+ * End-to-end instrumented tests against the REAL promoted Signal Flow MainActivity
  * wired to the real VoLum C++ DSP engine and Android AAudio host (never FakeEngine).
- * Fails immediately if the real engine wiring, Signal Flow UI, or leftover fixes are removed.
  */
 @RunWith(AndroidJUnit4::class)
 class RealEngineAndLeftoversE2ETest {
@@ -46,11 +53,11 @@ class RealEngineAndLeftoversE2ETest {
         )
 
         // 1. Feed a phase-continuous 220 Hz test guitar signal into the live AAudio callback
-        // and let the REAL async loader thread load the active rig with zero RT race.
+        // and let background extraction + the REAL async loader thread load the active rig.
         rule.runOnIdle {
             activity.backend.setTestInputTone(220.0, 0.25)
         }
-        rule.waitUntil(timeoutMillis = 15_000) {
+        rule.waitUntil(timeoutMillis = 25_000) {
             store.tick(0)
             val t = store.telemetry.value
             t.realEngine &&
@@ -73,7 +80,7 @@ class RealEngineAndLeftoversE2ETest {
         val firstModel = initialTel.loadedModelName
         rule.onNode(hasFeatureId("play.sound.next")).performClick()
         rule.waitForIdle()
-        rule.waitUntil(timeoutMillis = 15_000) {
+        rule.waitUntil(timeoutMillis = 25_000) {
             store.tick(0)
             val m = store.telemetry.value.loadedModelName
             m.endsWith(".nam") && m != firstModel
@@ -160,6 +167,41 @@ class RealEngineAndLeftoversE2ETest {
         assertEquals("Real YIN tuner must detect octave 2", 2, tunerTel.tunerOctave)
         assertNotNull(rule.onAllNodesWithText("A").fetchSemanticsNodes().firstOrNull())
 
-        rule.runOnIdle { activity.backend.setTestInputTone(0.0, 0.0) }
+        // 7. Verify P0 #4 (custom IR ID resolution) and P1 #9 (fake-host actions do not inject fake BLE/updates).
+        rule.runOnIdle {
+            val irFile = File(activity.backend.resolver.customDir, "E2E_CustomCab.wav").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(64) { 1 })
+            }
+            val irId = CustomIds.irId(irFile.name, 64)
+            activity.backend.resolver.registerCustomIr(irId, irFile)
+            store.dispatch(Action.FilesPicked(PickKind.IR_FILES, listOf(PickedFile(irFile.name, 64, valid = true))))
+            store.dispatch(Action.SelectIr(irId))
+            val resolved = activity.backend.resolver.resolve(store.current)
+            assertEquals("Selected custom IR must resolve to the exact on-disk WAV path", irFile.absolutePath, resolved.mainIr)
+            assertEquals(Cab.CUSTOM_IR, store.current.rig.cab)
+
+            store.dispatch(Action.ScanBleMidi)
+            assertFalse("Production ScanBleMidi must not inject FakeEngine FS-1 BLE", store.current.audio.midiDevices.any { it.name == "FS-1 BLE" })
+            store.dispatch(Action.CheckUpdatesNow)
+            assertNull("Production CheckUpdatesNow must not inject fake 1.4.0 update", store.current.update.available)
+
+            // 8. Save a user preset & flush persistence before recreating Activity (P0 #5).
+            store.dispatch(Action.SetParam(Param.TREBLE, 7.7))
+            store.dispatch(Action.Open(Overlay.NameDialog(NamePurpose.SAVE_PRESET, "Persisted E2E Preset")))
+            store.dispatch(Action.CommitName)
+            activity.backend.setTestInputTone(0.0, 0.0)
+        }
+        rule.waitForIdle()
+
+        // Recreate Activity and verify saved user preset & rig params survived!
+        rule.activityRule.scenario.recreate()
+        rule.waitForIdle()
+        val recreatedStore = rule.activity.store
+        assertTrue(
+            "Saved user preset must persist across Activity recreation",
+            recreatedStore.current.library.presets.any { !it.factory && it.name == "Persisted E2E Preset" },
+        )
+        assertEquals(7.7, recreatedStore.current.param(Param.TREBLE), 1e-6)
     }
 }
