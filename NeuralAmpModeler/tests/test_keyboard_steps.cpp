@@ -61,6 +61,7 @@ TEST_CASE("Keyboard step sizes")
     {kPrePitchLevel, 0.5, 0.1},
     {kMainAmpPan, 0.05, 0.01},
     {kSupportAmpPan, 0.05, 0.01},
+    {kMasterVolume, 0.5, 0.1},
   };
   for (const auto& row : rows)
   {

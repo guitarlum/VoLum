@@ -21,9 +21,21 @@ fail() {
 trap 'fail "line $LINENO"' ERR
 set -e
 
+# Package upgrades during apt-get install (e.g. udev/systemd) can re-trigger
+# cloud-final.service while the first bake is still running. Exit cleanly if
+# another instance already holds the lock on this boot.
+exec 9>/run/volum-midi-vm-bake.lock
+if ! flock -n 9; then
+  log "VOLUM_MIDI_VM_BAKE_SKIP already running"
+  exit 0
+fi
+
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
-printf '%s\n' 'Acquire::ForceIPv4 "true";' 'Dpkg::Options { "--force-confdef"; "--force-confold"; };' \
+printf '%s\n' \
+  'Acquire::ForceIPv4 "true";' \
+  'DPkg::Lock::Timeout "120";' \
+  'Dpkg::Options { "--force-confdef"; "--force-confold"; };' \
   > /etc/apt/apt.conf.d/99volum-midi-vm
 
 retry() {

@@ -142,6 +142,11 @@ enum EParams
   kChorusTone,
   kChorusWidth,
   kChorusMix,
+  // Global Master Volume + Mute (post-POST-chain, pre-safety-clip). Appended past
+  // kVoLumChunkParamPrefixCount (93): not stored in presets / VoLumAmpSettings;
+  // persisted per-instance in id-tail JSON (plugin) and in volum-settings.json (standalone).
+  kMasterVolume,
+  kMasterMute,
   kNumParams
 };
 

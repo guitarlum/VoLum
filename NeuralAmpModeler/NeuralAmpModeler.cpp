@@ -48,6 +48,7 @@
 #include "VoLumChunkIdTail.h"
 #include "VoLumUserSettingsIO.h"
 #include "VoLumControls.h"
+#include "VoLumMasterFaderControl.h"
 #include "VoLumCustomUi.h"
 #include "VoLumCustomNamImport.h"
 #include "VoLumPlaySurface.h"
@@ -507,6 +508,11 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
   GetParam(kCalibrateInput)->InitBool(kCalibrateInputParamName.c_str(), kDefaultCalibrateInput);
   GetParam(kInputCalibrationLevel)
     ->InitDouble(kInputCalibrationLevelParamName.c_str(), kDefaultInputCalibrationLevel, -60.0, 60.0, 0.1, "dBu");
+  GetParam(kMasterVolume)
+    ->InitGain(volum::kMasterVolumeParamName, volum::kMasterVolumeDefaultDb, volum::kMasterVolumeMinDb,
+               volum::kMasterVolumeMaxDb, 0.1);
+  _SetMuteFloorDbDisplay(GetParam(kMasterVolume));
+  GetParam(kMasterMute)->InitBool(volum::kMasterMuteParamName, false);
 
   mNoiseGateTrigger.AddListener(&mNoiseGateGain);
   mSupportNoiseGateTrigger.AddListener(&mSupportNoiseGateGain);
@@ -769,6 +775,12 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
       std::memset(outputs[c], 0, numFrames * sizeof(iplug::sample));
   }
 
+  // Global Master Volume & Mute: trims both amp lanes + wet POST tails right
+  // before the metronome sum and safety soft-clipper so metronome keeps its
+  // own volume and safety clip protects even at +6 dB boost.
+  mMasterVolumeDsp.Process(outputs, numChannelsExternalOut, numFrames, GetParam(kMasterVolume)->Value(),
+                           GetParam(kMasterMute)->Bool(), sampleRate);
+
   mMetronomeDSP.Process(outputs, nFrames, static_cast<int>(numChannelsExternalOut));
 
   const volum::MeterGateStep meterStep =
@@ -777,8 +789,6 @@ void NeuralAmpModeler::ProcessBlock(iplug::sample** inputs, iplug::sample** outp
   if (meterStep == volum::MeterGateStep::RestartThenRun)
   {
     mInputSender.Restart();
-    mOutputSender.Restart();
-    mOutputSenderR.Restart();
   }
 
   if (runMeters && processingPlan.runDualAmp)
@@ -847,8 +857,6 @@ void NeuralAmpModeler::OnReset()
     const int tailCycles = 10;
     SetTailSize(tailCycles * (int)(sampleRate / kDCBlockerFrequency));
     mInputSender.Reset(sampleRate);
-    mOutputSender.Reset(sampleRate);
-    mOutputSenderR.Reset(sampleRate);
     const recursive_linear_filter::HighPassParams highPassParams(sampleRate, kDCBlockerFrequency);
     mHighPass.SetParams(highPassParams);
     mSupportHighPass.SetParams(highPassParams);
@@ -856,6 +864,9 @@ void NeuralAmpModeler::OnReset()
     mSupportIrShaping.Reset();
     mMasterSafetyHoldSamples = 0;
     mMasterSafetyEngaged.store(false);
+    mMasterVolumeDsp.Reset(sampleRate, GetParam(kMasterVolume)->Value(), GetParam(kMasterMute)->Bool());
+    mVolumOutPeakL.store(0.f, std::memory_order_relaxed);
+    mVolumOutPeakR.store(0.f, std::memory_order_relaxed);
     // Cap a deferred IR removal at ~2 seconds of audio, expressed in blocks so the
     // audio thread only has to count. A capture that never loads must not leave the
     // IR convolving forever - that would be a worse artifact than the gap it avoids.
@@ -1021,8 +1032,6 @@ void NeuralAmpModeler::OnIdle()
   }
 
   mInputSender.TransmitData(*this);
-  mOutputSender.TransmitData(*this);
-  mOutputSenderR.TransmitData(*this);
 
   _VolumRefreshLatencyReport();
   _VolumFlushDeferredIrShaping();
@@ -1213,10 +1222,25 @@ void NeuralAmpModeler::OnIdle()
   if (auto* pGfx = GetUI())
   {
     const bool masterSafetyActive = mMasterSafetyEngaged.load();
-    if (auto* meter = pGfx->GetControlWithTag(kCtrlTagOutputMeter))
-      meter->As<NAMMeterControl>()->SetSafetyActive(masterSafetyActive);
-    if (auto* meterR = pGfx->GetControlWithTag(kCtrlTagOutputMeterR))
-      meterR->As<NAMMeterControl>()->SetSafetyActive(masterSafetyActive);
+    const float outPeakL = mVolumOutPeakL.exchange(0.f, std::memory_order_relaxed);
+    const float outPeakR = mVolumOutPeakR.exchange(0.f, std::memory_order_relaxed);
+    if (auto* masterFader = pGfx->GetControlWithTag(kCtrlTagVoLumMasterFader))
+      masterFader->As<VoLumMasterFaderControl>()->UpdateMeters(outPeakL, outPeakR, masterSafetyActive);
+    if (auto* playMasterFader = pGfx->GetControlWithTag(kCtrlTagVoLumPlayMasterFader))
+    {
+      float playL = outPeakL;
+      float playR = outPeakR;
+      if (auto* surface = pGfx->GetControlWithTag(kCtrlTagVoLumPlaySurface))
+      {
+        auto* ps = surface->As<VoLumPlaySurfaceControl>();
+        if (ps->HasFakePeak())
+        {
+          playL = ps->EffectiveOutPeak();
+          playR = std::clamp(playL * 0.94f, 0.f, 1.f);
+        }
+      }
+      playMasterFader->As<VoLumMasterFaderControl>()->UpdateMeters(playL, playR, masterSafetyActive);
+    }
 
     if (auto* footer = pGfx->GetControlWithTag(kCtrlTagVoLumFooter))
     {
@@ -1336,6 +1360,8 @@ bool NeuralAmpModeler::SerializeState(IByteChunk& chunk) const
   idTail.activePresetId = mVolumActivePresetId;
   idTail.uiMode = volum::UiModeToString(mVolumUiMode);
   idTail.lastPlaySlot = mVolumLastRecalledPlaySlot;
+  idTail.masterVolumeDb = GetParam(kMasterVolume)->Value();
+  idTail.masterMute = GetParam(kMasterMute)->Bool();
   auto pitchTailFromSettings = [](const volum::VoLumAmpSettings& s) {
     volum::PitchTail p;
     p.present = true;
@@ -2102,6 +2128,13 @@ void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
         // stepper; layout refresh.
         _UpdateVoLumLayout(pGraphics);
         break;
+      case kMasterVolume:
+      case kMasterMute:
+        if (auto* f = pGraphics->GetControlWithTag(kCtrlTagVoLumMasterFader))
+          f->As<VoLumMasterFaderControl>()->MarkDirtyIfVisible();
+        if (auto* f = pGraphics->GetControlWithTag(kCtrlTagVoLumPlayMasterFader))
+          f->As<VoLumMasterFaderControl>()->MarkDirtyIfVisible();
+        break;
       default: break;
     }
 
@@ -2111,7 +2144,10 @@ void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
     // mode slot; doing that first would stamp the outgoing knobs onto the mode
     // just selected. kDelegate/kReset stay out so a recall can finish before
     // the snapshot is compared. VST3 undo and automation arrive as kHost.
-    if (source == EParamSource::kUI || source == EParamSource::kHost)
+    // Global Master Volume & Mute never live inside a preset, so moving them
+    // must never mark the active preset (unsaved).
+    if ((source == EParamSource::kUI || source == EParamSource::kHost) && paramIdx != kMasterVolume
+        && paramIdx != kMasterMute)
       _VolumRecomputePresetDirty();
   }
 }
@@ -2902,23 +2938,28 @@ void NeuralAmpModeler::_UpdateMeters(sample** inputPointer, sample** outputPoint
     mVolumPlayInPeak.store(volum::MeterNormFromLinear(peak), std::memory_order_relaxed);
   }
   {
-    float peak = 0.f;
+    float peakL = 0.f;
     if (outputPointer && nChansOut > 0 && outputPointer[0])
     {
       for (size_t i = 0; i < nFrames; ++i)
-        peak = std::max(peak, std::fabs(static_cast<float>(outputPointer[0][i])));
+        peakL = std::max(peakL, std::fabs(static_cast<float>(outputPointer[0][i])));
     }
-    mVolumPlayOutPeak.store(volum::MeterNormFromLinear(peak), std::memory_order_relaxed);
-  }
-  // L (channel 0) goes to the primary OUT meter.
-  mOutputSender.ProcessBlock(outputPointer, (int)nFrames, kCtrlTagOutputMeter, nChansHack);
-
-  // R (channel 1) goes to the second OUT meter only in dual-amp/stereo mode.
-  if (nChansOut > 1 && GetParam(kDualAmpActive)->Bool())
-  {
-    sample* rightPtr = outputPointer[1];
-    sample** rightBlock = &rightPtr;
-    mOutputSenderR.ProcessBlock(rightBlock, (int)nFrames, kCtrlTagOutputMeterR, nChansHack);
+    float peakR = peakL;
+    if (outputPointer && nChansOut > 1 && outputPointer[1])
+    {
+      peakR = 0.f;
+      for (size_t i = 0; i < nFrames; ++i)
+        peakR = std::max(peakR, std::fabs(static_cast<float>(outputPointer[1][i])));
+    }
+    const float normL = volum::MeterNormFromLinear(peakL);
+    const float normR = volum::MeterNormFromLinear(peakR);
+    mVolumPlayOutPeak.store(std::max(normL, normR), std::memory_order_relaxed);
+    auto accumMax = [](std::atomic<float>& slot, float v) {
+      float cur = slot.load(std::memory_order_relaxed);
+      while (v > cur && !slot.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+    };
+    accumMax(mVolumOutPeakL, normL);
+    accumMax(mVolumOutPeakR, normR);
   }
 }
 

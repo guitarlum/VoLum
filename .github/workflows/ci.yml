@@ -76,7 +76,8 @@ jobs:
   namcore:
     name: NAMCore regression tests
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.windows_only != true }}
-    runs-on: ubuntu-latest
+    # Pin ubuntu-24.04: ubuntu-26.04's CMake rejects upstream NAMCore's source_group() call.
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

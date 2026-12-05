@@ -45,7 +45,8 @@ BUILD is where you make a tone.
 3. **Channel and cab row.**
 4. **Knob row:** the knobs of the amp, pedal or effect you selected.
 5. **PRE | AMP | POST strip:** opens one section at a time (or press `1`, `2`, `3`).
-6. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
+6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
+7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
 
 The preset name sits in the middle of the header, with `<` and `>` to step through presets.
 
@@ -247,6 +248,7 @@ Many foot controllers count from 1, so on those they are presets 1 to 5. This ha
 - **Recall a Sound:** click its row, use the arrow keys, or send MIDI.
 - **LIVE** marks the Sound you recalled last.
 - **Stomps:** turn Pitch, Comp, NAM 1, NAM 2, Chorus, Delay, Reverb and Tremolo on and off. Click them or press `1` to `8`. Right-click a stomp to edit that pedal in BUILD.
+- **Master fader (bottom right):** adjust overall listening level or click **MUTE** right next to the stompboard without leaving PLAY. Double-click resets to `0.0 dB`.
 - **Tweak and save:** change a Sound and press **Ctrl+S**. If the LIVE switch still holds the Sound you started from, your saved version takes its place, so a changed Factory Sound becomes your own copy.
 
 ### Add, Replace And Arrange Sounds

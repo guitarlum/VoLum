@@ -144,7 +144,8 @@ inline double StepForParam(int paramIdx, bool fine)
     case kPreNam2Gain:
     case kPreNam2Level:
     case kSupportInputLevel:
-    case kSupportOutputLevel: return fine ? 0.1 : 0.5;
+    case kSupportOutputLevel:
+    case kMasterVolume: return fine ? 0.1 : 0.5;
     case kToneBass:
     case kToneMid:
     case kToneTreble:
