@@ -237,6 +237,34 @@ jobs:
         run: ./NeuralAmpModeler/scripts/installer-upgrade-win.ps1 -ArtifactDir "${{ runner.temp }}/VoLum-win"
         shell: pwsh
 
+      - name: Master Volume fader e2e and video (Windows DirectSound + VB-Cable)
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          $zip = Get-ChildItem -Path "${{ runner.temp }}/VoLum-win/out" -Filter "VoLum-*-win.zip" |
+            Where-Object { $_.Name -notlike "*-pdbs*" } | Select-Object -First 1
+          if (-not $zip) { throw "Portable Windows zip not found under VoLum-win/out" }
+          $appDir = "${{ runner.temp }}/volum-master-app"
+          if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
+          Expand-Archive -Path $zip.FullName -DestinationPath $appDir -Force
+          $exe = Join-Path $appDir "VoLum_x64.exe"
+          ./NeuralAmpModeler/scripts/e2e-standalone-win.ps1 `
+            -Scenario mastervolume `
+            -Exe $exe `
+            -LaunchTimeoutSec 120 `
+            -ShotsDir "${{ runner.temp }}/volum-master-win/shots" `
+            -VideoOut "${{ runner.temp }}/volum-master-win/volum-master-fader-win.mp4"
+        shell: pwsh
+
+      - name: Upload Windows Master Volume e2e video and shots (VoLum-win-master-fader)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoLum-win-master-fader
+          path: ${{ runner.temp }}/volum-master-win/
+          if-no-files-found: warn
+
   macos:
     name: macOS (tests + full distribution + plugin validation)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.windows_only != true }}

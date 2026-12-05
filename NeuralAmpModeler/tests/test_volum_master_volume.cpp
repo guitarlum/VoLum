@@ -279,3 +279,50 @@ TEST_CASE("MasterVolume: signal chain order, preset isolation, and both-view wir
   CHECK(playSurfacePos < playMasterPos);
   CHECK(playMasterPos < settingsBoxPos);
 }
+
+TEST_CASE("MasterVolume: bay hit-mapping, cap placement, meter quantization, and ballistics")
+{
+  const auto buildBay = volum::master_bay::BuildBayRect(882.f, 388.f, 530.f);
+  const auto playBay = volum::master_bay::PlayBayRect(900.f, 470.f, 592.f);
+  for (const bool compact : {false, true})
+  {
+    const auto p = volum::master_bay::LayoutParts(compact ? playBay : buildBay, compact);
+    const auto capTop = volum::master_bay::CapRectForDb(p, volum::kMasterVolumeMaxDb);
+    const auto capUnity = volum::master_bay::CapRectForDb(p, 0.0);
+    const auto capFloor = volum::master_bay::CapRectForDb(p, volum::kMasterVolumeMinDb);
+
+    CHECK(capTop.MH() == doctest::Approx(p.travelT));
+    CHECK(capUnity.MH() == doctest::Approx(p.travelT + 0.22f * (p.travelB - p.travelT)));
+    CHECK(capFloor.MH() == doctest::Approx(p.travelB));
+    CHECK(capUnity.W() == doctest::Approx(p.capW));
+    CHECK(capUnity.H() == doctest::Approx(p.capH));
+    CHECK(capUnity.MW() == doctest::Approx(p.slot.MW()));
+
+    CHECK(volum::master_bay::YToMasterDb(p, p.travelT - 20.f) == doctest::Approx(volum::kMasterVolumeMaxDb));
+    CHECK(volum::master_bay::YToMasterDb(p, capUnity.MH()) == doctest::Approx(0.0));
+    CHECK(volum::master_bay::YToMasterDb(p, p.travelB + 20.f) == doctest::Approx(volum::kMasterVolumeMinDb));
+
+    const double midDb = volum::master_bay::YToMasterDb(p, p.travelT + 0.56f * (p.travelB - p.travelT));
+    CHECK(midDb == doctest::Approx(-12.0));
+  }
+
+  // Segment quantization bounds for BUILD (20) and PLAY (16)
+  CHECK(volum::master_bay::LitSegmentCount(-0.2f, 20) == 0);
+  CHECK(volum::master_bay::LitSegmentCount(0.0f, 20) == 0);
+  CHECK(volum::master_bay::LitSegmentCount(0.5f, 20) == 10);
+  CHECK(volum::master_bay::LitSegmentCount(1.0f, 20) == 20);
+  CHECK(volum::master_bay::LitSegmentCount(1.5f, 16) == 16);
+  CHECK(volum::master_bay::LitSegmentCount(0.5f, 16) == 8);
+  CHECK(volum::master_bay::LitSegmentCount(0.5f, 0) == 0);
+
+  // Console-meter ballistics: faster attack than release, settles to exact 0 in silence
+  const float risen = volum::master_bay::StepMeterBallistic(0.0f, 1.0f);
+  const float fallen = volum::master_bay::StepMeterBallistic(1.0f, 0.0f);
+  CHECK(risen > 0.7f);
+  CHECK(fallen > 0.85f);
+  CHECK(risen > (1.0f - fallen));
+  float decay = risen;
+  for (int i = 0; i < 80; ++i)
+    decay = volum::master_bay::StepMeterBallistic(decay, 0.0f);
+  CHECK(decay == 0.0f);
+}
