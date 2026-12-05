@@ -1,5 +1,6 @@
 package com.volum.app
 
+import android.content.pm.PackageManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -35,13 +36,21 @@ class RealEngineAndLeftoversE2ETest {
         val activity = rule.activity
         val store = activity.store
 
+        // 0. Production APK must not ship the shootout FakeEngine-backed CaptureActivity.
+        @Suppress("DEPRECATION")
+        val pkgInfo = activity.packageManager.getPackageInfo(activity.packageName, PackageManager.GET_ACTIVITIES)
+        val activities = pkgInfo.activities?.map { it.name }.orEmpty()
+        assertFalse(
+            "Production APK must not export FakeEngine-backed CaptureActivity: $activities",
+            activities.any { it.endsWith(".CaptureActivity") },
+        )
+
         // 1. Feed a phase-continuous 220 Hz test guitar signal into the live AAudio callback
-        // and verify real C++ NAM DSP + AAudio thread execute and drive live telemetry.
+        // and let the REAL async loader thread load the active rig with zero RT race.
         rule.runOnIdle {
             activity.backend.setTestInputTone(220.0, 0.25)
-            activity.backend.syncRigImmediateForTest()
         }
-        rule.waitUntil(timeoutMillis = 10_000) {
+        rule.waitUntil(timeoutMillis = 15_000) {
             store.tick(0)
             val t = store.telemetry.value
             t.realEngine &&
@@ -60,12 +69,11 @@ class RealEngineAndLeftoversE2ETest {
         assertTrue("Real NAM rig output (${initialTel.outDb} dBFS) must be audible", initialTel.outDb > -60.0)
         assertTrue("Real telemetry energy (${initialTel.energy}) must respond to live audio", initialTel.energy > 0.05)
 
-        // 2. Drive PLAY -> next sound -> toggle stomp -> verify real model switches on amp change.
+        // 2. Drive PLAY -> next sound -> toggle stomp -> verify real async loader switches .nam capture.
         val firstModel = initialTel.loadedModelName
         rule.onNode(hasFeatureId("play.sound.next")).performClick()
         rule.waitForIdle()
-        rule.runOnIdle { activity.backend.syncRigImmediateForTest() }
-        rule.waitUntil(timeoutMillis = 5_000) {
+        rule.waitUntil(timeoutMillis = 15_000) {
             store.tick(0)
             val m = store.telemetry.value.loadedModelName
             m.endsWith(".nam") && m != firstModel

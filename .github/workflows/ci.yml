@@ -952,8 +952,8 @@ jobs:
         with:
           submodules: false
 
-      - name: Check out DSP submodules (NAMCore, AudioDSPTools, eigen)
-        run: git submodule update --init --depth 1 NeuralAmpModelerCore AudioDSPTools eigen
+      - name: Check out submodules (with eigen retry)
+        run: bash NeuralAmpModeler/scripts/checkout-submodules.sh
         shell: bash
 
       - name: Setup Java 17

@@ -5,12 +5,12 @@
 #include "VoLumLevelMute.h"
 #include "VoLumMasterSafety.h"
 #include "VoLumNanGuard.h"
+#include "VoLumOutputMode.h"
 #include "VoLumProcessingPlan.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
 
 namespace volum::android::engine
 {
@@ -72,8 +72,11 @@ VoLumDspEngine::~VoLumDspEngine() = default;
 
 void VoLumDspEngine::Prepare(double sampleRate, int maxBlockSize)
 {
-  mSampleRate = (sampleRate > 0.0) ? sampleRate : 48000.0;
-  mMaxBlockSize = std::clamp(maxBlockSize, 32, kMaxScratchFrames);
+  const double newRate = (sampleRate > 0.0) ? sampleRate : 48000.0;
+  const int newBlock = std::clamp(maxBlockSize, 64, kMaxScratchFrames);
+  const bool changed = (newRate != mSampleRate) || (newBlock != mMaxBlockSize);
+  mSampleRate = newRate;
+  mMaxBlockSize = newBlock;
 
   const size_t reserveFrames = static_cast<size_t>(kMaxScratchFrames);
   mInBuf.assign(reserveFrames, 0.0);
@@ -119,13 +122,17 @@ void VoLumDspEngine::Prepare(double sampleRate, int maxBlockSize)
   mTremolo.Prepare(mSampleRate, mMaxBlockSize, 2);
   mTuner.Reset(mSampleRate);
   mMetronome.Reset(mSampleRate);
+
+  if (changed)
+    mLoader.RequestReloadForFormat(mSampleRate, mMaxBlockSize);
 }
 
 void VoLumDspEngine::SyncParams(const EngineSnapshot& snap)
 {
-  const int nextIdx = 1 - mActiveSnap.load(std::memory_order_acquire);
-  mSnapshots[nextIdx] = snap;
-  mActiveSnap.store(nextIdx, std::memory_order_release);
+  // Wait-free triple buffer publish: writer always owns mWriteSnap exclusively.
+  mSnapshots[mWriteSnap] = snap;
+  mWriteSnap = mReadySnap.exchange(mWriteSnap, std::memory_order_acq_rel);
+  mHasNewSnap.store(true, std::memory_order_release);
 
   mTuner.SetActive(snap.tunerOpen);
   mMetronome.SetActive(snap.metronomeOn);
@@ -142,11 +149,6 @@ void VoLumDspEngine::RequestRigLoad(const RigLoadRequest& req)
 void VoLumDspEngine::LoadRigImmediate(const RigLoadRequest& req)
 {
   auto swap = AsyncRigLoader::LoadImmediate(req);
-  if (swap->hasMainNam)
-  {
-    std::lock_guard<std::mutex> lock(mInfoMutex);
-    mLoadedMainPath = swap->mainNam.valid ? std::filesystem::path(swap->mainNam.path).filename().string() : "";
-  }
   ApplySwapRT(swap.release());
 }
 
@@ -164,11 +166,10 @@ void VoLumDspEngine::ApplySwapRT(StagedRigSwap* swap) noexcept
   {
     std::swap(mMainModel, swap->mainNam.model);
     mMainModelLoaded.store(mMainModel != nullptr, std::memory_order_release);
-    if (swap->mainNam.valid && mInfoMutex.try_lock())
-    {
-      mLoadedMainPath = std::filesystem::path(swap->mainNam.path).filename().string();
-      mInfoMutex.unlock();
-    }
+    // Lock-free, zero-allocation POD copy of precomputed filename into inactive slot.
+    const int nextIdx = 1 - mLoadedMainNameIdx.load(std::memory_order_relaxed);
+    std::memcpy(mLoadedMainNameBuf[nextIdx], swap->mainNam.displayName, sizeof(mLoadedMainNameBuf[nextIdx]));
+    mLoadedMainNameIdx.store(nextIdx, std::memory_order_release);
   }
   if (swap->hasMainIr)
     std::swap(mMainIr, swap->mainIr.ir);
@@ -225,8 +226,7 @@ void VoLumDspEngine::ProcessPreChainRT(double**& monoPtrs, const EngineSnapshot&
     mPreInGain[slot].SetParams(recursive_linear_filter::LevelParams(DbToLin(P(p, gainIdx))));
     monoPtrs = mPreInGain[slot].Process(monoPtrs, 1, static_cast<size_t>(nFrames));
 
-    ProcessNamInChunks(nFrames, NamResetBlockSize(mMaxBlockSize), monoPtrs[0], mPreOutBuf.data(),
-                       [&](double** ip, double** op, int chunk) { mPreModel[slot]->process(ip, op, chunk); });
+    mPreModel[slot]->Process(monoPtrs[0], mPreOutBuf.data(), nFrames);
     volum::ScrubNonFiniteInPlace(mPreOutBuf.data(), static_cast<size_t>(nFrames));
     double* outPtr[1] = {mPreOutBuf.data()};
     monoPtrs = outPtr;
@@ -319,9 +319,23 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
   if (StagedRigSwap* swap = mLoader.TakePendingSwapRT())
     ApplySwapRT(swap);
 
-  const EngineSnapshot& p = mSnapshots[mActiveSnap.load(std::memory_order_acquire)];
-  const int nFrames = std::min(numFrames, kMaxScratchFrames);
+  if (mHasNewSnap.exchange(false, std::memory_order_acquire))
+    mReadSnap = mReadySnap.exchange(mReadSnap, std::memory_order_acq_rel);
+  const EngineSnapshot& p = mSnapshots[mReadSnap];
 
+  const int maxChunk = std::clamp(mMaxBlockSize, 64, kMaxScratchFrames);
+  int offset = 0;
+  while (offset < numFrames)
+  {
+    const int chunk = std::min(maxChunk, numFrames - offset);
+    ProcessChunkRT(inMono ? (inMono + offset) : nullptr, outLeft + offset, outRight + offset, chunk, p);
+    offset += chunk;
+  }
+}
+
+void VoLumDspEngine::ProcessChunkRT(const float* inMono, float* outLeft, float* outRight, int nFrames,
+                                    const EngineSnapshot& p) noexcept
+{
   const double testFreq = mTestToneFreq.load(std::memory_order_relaxed);
   const double testAmp = mTestToneAmp.load(std::memory_order_relaxed);
   const double phaseInc = (testFreq > 0.0 && mSampleRate > 0.0) ? (kTwoPi * testFreq / mSampleRate) : 0.0;
@@ -342,6 +356,23 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
   if (p.tunerOpen)
     mTuner.Process(mInBuf.data(), nFrames);
 
+  // Measure raw input level for UI meter before applying input gain.
+  double rawInPeak = 0.0, rawInSq = 0.0;
+  for (int i = 0; i < nFrames; ++i)
+  {
+    const double a = std::fabs(mInBuf[static_cast<size_t>(i)]);
+    rawInPeak = std::max(rawInPeak, a);
+    rawInSq += a * a;
+  }
+
+  // Apply main INPUT gain + input calibration BEFORE PRE chain (matches desktop NeuralAmpModeler.cpp:2747).
+  const double mainInGainDb =
+    volum::ComputeInputGainDb(P(p, ParamIndex::Input), p.calibrateInput, mMainModel && mMainModel->HasInputLevel(),
+                              mMainModel ? mMainModel->InputLevelDbu() : 0.0, p.calibrationDbu);
+  const double mainInLin = DbToLin(mainInGainDb);
+  for (int i = 0; i < nFrames; ++i)
+    mMainBuf[static_cast<size_t>(i)] = mInBuf[static_cast<size_t>(i)] * mainInLin;
+
   const bool preNamActive[2] = {On(p, ParamIndex::Nam1On), On(p, ParamIndex::Nam2On)};
   const bool havePreNam[2] = {mPreModel[0] != nullptr, mPreModel[1] != nullptr};
   const auto plan = volum::MakeProcessingPlan(
@@ -351,7 +382,11 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
     p.supportIrEnabled, mSupportIr != nullptr, On(p, ParamIndex::PitchOn), On(p, ParamIndex::TremOn),
     On(p, ParamIndex::ChorusOn));
 
-  const double outLin = volum::DbToAmpWithMuteFloor(P(p, ParamIndex::Output), -40.0);
+  const double outKnobDb = P(p, ParamIndex::Output);
+  const double mainOutEffectiveDb =
+    mMainModel ? volum::ComputeOutputModeGainDb(outKnobDb, p.outputMode, mMainModel->OutputInfo(), p.calibrationDbu)
+               : outKnobDb;
+  const double outLin = (outKnobDb <= -40.0) ? 0.0 : DbToLin(mainOutEffectiveDb);
   const bool muted = plan.silenceForTuner || (outLin <= 0.0);
 
   if (plan.silenceForTuner)
@@ -361,18 +396,16 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
   }
   else
   {
-    double* preInPtr[1] = {mInBuf.data()};
+    double* preInPtr[1] = {mMainBuf.data()};
     double** prePtrs = preInPtr;
     ProcessPreChainRT(prePtrs, p, nFrames);
 
-    // Save pre-amp signal for dual-amp support lane before main input gain.
+    // Dual-amp support lane receives the post-INPUT, post-PRE signal (matches desktop).
     if (plan.runDualAmp)
       std::memcpy(mSupportInBuf.data(), prePtrs[0], static_cast<size_t>(nFrames) * sizeof(double));
 
-    // Main lane input gain
-    const double mainInLin = DbToLin(P(p, ParamIndex::Input));
-    for (int i = 0; i < nFrames; ++i)
-      mMainBuf[static_cast<size_t>(i)] = prePtrs[0][i] * mainInLin;
+    if (prePtrs[0] != mMainBuf.data())
+      std::memcpy(mMainBuf.data(), prePtrs[0], static_cast<size_t>(nFrames) * sizeof(double));
 
     double* mainPtrArr[1] = {mMainBuf.data()};
     double** mainTrigger = mainPtrArr;
@@ -385,8 +418,7 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
 
     if (plan.runMainModel)
     {
-      ProcessNamInChunks(nFrames, NamResetBlockSize(mMaxBlockSize), mainTrigger[0], mMainBuf.data(),
-                         [&](double** ip, double** op, int chunk) { mMainModel->process(ip, op, chunk); });
+      mMainModel->Process(mainTrigger[0], mMainBuf.data(), nFrames);
       if (volum::ScrubNonFiniteInPlace(mMainBuf.data(), static_cast<size_t>(nFrames)))
       {
         mChorus.Reset();
@@ -429,7 +461,10 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
     double* stereoOut[2] = {mOutLeftBuf.data(), mOutRightBuf.data()};
     if (plan.runDualAmp)
     {
-      const double supInLin = DbToLin(P(p, ParamIndex::SupportInput));
+      const double supInGainDb = volum::ComputeInputGainDb(
+        P(p, ParamIndex::SupportInput), p.calibrateInput, mSupportModel && mSupportModel->HasInputLevel(),
+        mSupportModel ? mSupportModel->InputLevelDbu() : 0.0, p.calibrationDbu);
+      const double supInLin = DbToLin(supInGainDb);
       for (int i = 0; i < nFrames; ++i)
         mSupportInBuf[static_cast<size_t>(i)] *= supInLin;
 
@@ -443,8 +478,7 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
         supTrig = mSupportGateTrigger.Process(supInArr, 1, static_cast<size_t>(nFrames));
       }
 
-      ProcessNamInChunks(nFrames, NamResetBlockSize(mMaxBlockSize), supTrig[0], mSupportOutBuf.data(),
-                         [&](double** ip, double** op, int chunk) { mSupportModel->process(ip, op, chunk); });
+      mSupportModel->Process(supTrig[0], mSupportOutBuf.data(), nFrames);
       volum::ScrubNonFiniteInPlace(mSupportOutBuf.data(), static_cast<size_t>(nFrames));
 
       double* supPtrArr[1] = {mSupportOutBuf.data()};
@@ -468,8 +502,12 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
       }
       supPtrs = mSupportDcBlocker.Process(supPtrs, 1, static_cast<size_t>(nFrames));
 
-      const double polarity = On(p, ParamIndex::SupportPolarity) ? 1.0 : -1.0;
-      const double supOutLin = volum::DbToAmpWithMuteFloor(P(p, ParamIndex::SupportOutput), -40.0) * polarity;
+      // Support polarity param means "invert" (desktop NeuralAmpModeler.cpp:757 negates when true).
+      const double polarity = On(p, ParamIndex::SupportPolarity) ? -1.0 : 1.0;
+      const double supOutKnobDb = P(p, ParamIndex::SupportOutput);
+      const double supOutEffectiveDb =
+        volum::ComputeOutputModeGainDb(supOutKnobDb, p.outputMode, mSupportModel->OutputInfo(), p.calibrationDbu);
+      const double supOutLin = ((supOutKnobDb <= -40.0) ? 0.0 : DbToLin(supOutEffectiveDb)) * polarity;
       const auto panGains = volum::MakeDualAmpPanGains(
         volum::DualAmpRoute::Custom, P(p, ParamIndex::MainPan), P(p, ParamIndex::SupportPan));
       volum::MergeDualAmpToStereo(
@@ -502,6 +540,8 @@ void VoLumDspEngine::ProcessStereoBlock(const float* inMono, float* outLeft, flo
     outRight[i] = static_cast<float>(r);
   }
 
+  (void)rawInPeak;
+  (void)rawInSq;
   UpdateTelemetryRT(mInBuf.data(), mOutLeftBuf.data(), mOutRightBuf.data(), nFrames, muted, p);
 }
 
@@ -542,7 +582,6 @@ void VoLumDspEngine::UpdateTelemetryRT(const double* inMono, const double* outL,
     const double phase = static_cast<double>(mMetronome.GetBeatPhase());
     const int beats = volum::MetronomeBeatsPerMeasure(MapTimeSig(p.metronomeTimeSig));
     mTelBeatPhase.store(phase, std::memory_order_relaxed);
-    // Approximate beat index from processed frames + BPM for UI LED indicator.
     const double secPerBeat = 60.0 / std::max(30.0, p.metronomeBpm);
     const double elapsedSec = static_cast<double>(mTelFramesProcessed.load(std::memory_order_relaxed)) / mSampleRate;
     const int beatIdx = static_cast<int>(std::floor(elapsedSec / secPerBeat)) % std::max(1, beats);
@@ -582,8 +621,8 @@ TelemetrySnapshot VoLumDspEngine::ReadTelemetry() const
     t.tunerCents = static_cast<double>(tr.cents);
   }
 
-  std::lock_guard<std::mutex> lock(mInfoMutex);
-  t.loadedMainModel = mLoadedMainPath;
+  const int idx = mLoadedMainNameIdx.load(std::memory_order_acquire);
+  t.loadedMainModel = mLoadedMainNameBuf[idx];
   return t;
 }
 

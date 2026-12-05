@@ -51,6 +51,9 @@ object NativeEngine {
         irShaping: DoubleArray,
         mainIrEnabled: Boolean,
         supportIrEnabled: Boolean,
+        outputMode: Int,
+        calibrateInput: Boolean,
+        calibrationDbu: Double,
         tunerOpen: Boolean,
         lite: Boolean,
         metroOn: Boolean,
@@ -107,6 +110,9 @@ class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
         irShaping: DoubleArray,
         mainIrEnabled: Boolean,
         supportIrEnabled: Boolean,
+        outputMode: Int,
+        calibrateInput: Boolean,
+        calibrationDbu: Double,
         tunerOpen: Boolean,
         lite: Boolean,
         metroOn: Boolean,
@@ -118,8 +124,8 @@ class VoLumNativeSession(rigsRoot: String) : AutoCloseable {
         val h = handle
         if (h != 0L) {
             NativeEngine.nativeSyncParams(
-                h, params, irShaping, mainIrEnabled, supportIrEnabled, tunerOpen, lite,
-                metroOn, metroBpm, metroVolume, metroTimeSig, inputMuted,
+                h, params, irShaping, mainIrEnabled, supportIrEnabled, outputMode, calibrateInput, calibrationDbu,
+                tunerOpen, lite, metroOn, metroBpm, metroVolume, metroTimeSig, inputMuted,
             )
         }
     }

@@ -143,11 +143,33 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun sanitizeFileName(raw: String?): String {
+        val leaf = raw?.substringAfterLast('/')?.substringAfterLast('\\')?.trim().orEmpty()
+        val safe = leaf.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim('.')
+        return safe.ifEmpty { "imported-${System.currentTimeMillis()}" }
+    }
+
+    private fun uniqueFileIn(dir: File, fileName: String): File {
+        var candidate = File(dir, fileName)
+        if (!candidate.exists()) return candidate
+        val stem = fileName.substringBeforeLast('.', fileName)
+        val ext = fileName.substringAfterLast('.', "")
+        var n = 2
+        while (candidate.exists()) {
+            val next = if (ext.isEmpty()) "${stem}_$n" else "${stem}_$n.$ext"
+            candidate = File(dir, next)
+            n++
+        }
+        return candidate
+    }
+
     private fun importUris(kind: PickKind, uris: List<Uri>): List<PickedFile> {
         val out = mutableListOf<PickedFile>()
+        val nextPedalIdx = (store.current.library.pedals.filter { it.custom }.maxOfOrNull { it.index } ?: 63) + 1
+        var pedalCursor = nextPedalIdx
         for (uri in uris) {
-            val name = resolveDisplayName(uri) ?: "imported-${System.currentTimeMillis()}"
-            val dest = File(backend.resolver.customDir, name)
+            val name = sanitizeFileName(resolveDisplayName(uri))
+            val dest = uniqueFileIn(backend.resolver.customDir, name)
             val bytes = runCatching {
                 contentResolver.openInputStream(uri)?.use { input ->
                     dest.outputStream().use { output -> input.copyTo(output).toInt() }
@@ -157,7 +179,11 @@ class MainActivity : ComponentActivity() {
                 when (kind) {
                     PickKind.NAM_AMP_FILES -> backend.resolver.registerCustomFile(name, dest)
                     PickKind.IR_FILES -> backend.resolver.registerCustomIr("ir:${dest.nameWithoutExtension}", dest)
-                    PickKind.PEDAL_FILES -> Unit
+                    PickKind.PEDAL_FILES -> {
+                        if (pedalCursor <= 127) {
+                            backend.resolver.registerCustomPedal(pedalCursor++, dest)
+                        }
+                    }
                     PickKind.PACK_OPEN, PickKind.PACK_SAVE -> Unit
                 }
             }

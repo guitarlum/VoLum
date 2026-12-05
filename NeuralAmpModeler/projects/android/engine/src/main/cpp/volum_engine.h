@@ -9,6 +9,7 @@
 #include "VoLumDualAmpPlan.h"
 #include "VoLumIrShapingDsp.h"
 #include "VoLumMetronomeDSP.h"
+#include "VoLumOutputMode.h"
 #include "VoLumPitchShifter.h"
 #include "VoLumPreEffects.h"
 #include "VoLumTremolo.h"
@@ -19,14 +20,13 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
 namespace volum::android::engine
 {
 
-// Parameter indices matching Kotlin `com.volum.core.Param.entries` ordinals (0..82).
+// Parameter indices matching Kotlin `com.volum.core.Param.entries` ordinals (0..84).
 enum class ParamIndex : int
 {
   Input = 0,
@@ -139,6 +139,9 @@ struct EngineSnapshot
   double supportIrLevelDb = 0.0;
   double supportIrLowCutHz = 0.0;
   double supportIrHighCutHz = 0.0;
+  int outputMode = volum::kOutputModeDefault;
+  bool calibrateInput = false;
+  double calibrationDbu = 12.0;
   bool tunerOpen = false;
   bool lite = false;
   bool metronomeOn = false;
@@ -190,6 +193,8 @@ public:
   int MaxBlockSize() const noexcept { return mMaxBlockSize; }
 
 private:
+  void ProcessChunkRT(const float* inMono, float* outLeft, float* outRight, int nFrames,
+                      const EngineSnapshot& p) noexcept;
   void ApplySwapRT(StagedRigSwap* swap) noexcept;
   void ProcessPreChainRT(double**& monoPtrs, const EngineSnapshot& p, int nFrames) noexcept;
   void ProcessPostChainRT(double* outPtrs[2], const EngineSnapshot& p, int nFrames, bool runChorus, bool runDelay,
@@ -202,22 +207,25 @@ private:
   int mMaxBlockSize = 512;
   static constexpr int kMaxScratchFrames = 4096;
 
-  // Double-buffered lock-free parameter exchange (writer writes inactive buffer, flips index).
-  EngineSnapshot mSnapshots[2];
-  std::atomic<int> mActiveSnap{0};
+  // Wait-free triple buffer for parameter snapshots (writer -> ready -> reader, zero data races).
+  EngineSnapshot mSnapshots[3];
+  int mWriteSnap = 1;
+  int mReadSnap = 0;
+  std::atomic<int> mReadySnap{2};
+  std::atomic<bool> mHasNewSnap{false};
 
   AsyncRigLoader mLoader;
 
   // Active DSP objects owned exclusively by the audio thread once swapped in.
-  std::unique_ptr<nam::DSP> mMainModel;
+  std::unique_ptr<ResampledNamModel> mMainModel;
   std::unique_ptr<dsp::ImpulseResponse> mMainIr;
-  std::unique_ptr<nam::DSP> mSupportModel;
+  std::unique_ptr<ResampledNamModel> mSupportModel;
   std::unique_ptr<dsp::ImpulseResponse> mSupportIr;
-  std::unique_ptr<nam::DSP> mPreModel[2];
+  std::unique_ptr<ResampledNamModel> mPreModel[2];
 
-  // Published model label (updated off-RT or via mutex-protected shadow string).
-  mutable std::mutex mInfoMutex;
-  std::string mLoadedMainPath;
+  // Lock-free, zero-allocation published model name (fixed POD char buffers + atomic index).
+  char mLoadedMainNameBuf[2][128] = {};
+  std::atomic<int> mLoadedMainNameIdx{0};
   std::atomic<bool> mMainModelLoaded{false};
 
   // Pre-allocated VoLum DSP modules.

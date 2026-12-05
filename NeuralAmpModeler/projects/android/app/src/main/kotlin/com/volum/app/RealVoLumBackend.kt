@@ -87,8 +87,9 @@ class RealVoLumBackend(
         storeRef = store
         refreshHardwareDevices(restartAudio = false)
         refreshMidiDevices()
-        syncAllToNative(store.current, immediateLoad = false)
+        // Start AAudio before requesting the initial rig load so models/IRs prepare for the real stream rate & burst.
         startAudioForState(store.current)
+        syncAllToNative(store.current, immediateLoad = false)
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
         midiManager?.registerDeviceCallback(midiDeviceCallback, mainHandler)
     }
@@ -241,6 +242,9 @@ class RealVoLumBackend(
             irShaping = irShaping,
             mainIrEnabled = state.rig.cab == com.volum.core.Cab.CUSTOM_IR,
             supportIrEnabled = state.rig.support.cab == com.volum.core.Cab.CUSTOM_IR,
+            outputMode = state.signal.outputMode,
+            calibrateInput = state.signal.calibrate,
+            calibrationDbu = state.signal.calibrationDbu,
             tunerOpen = state.tunerOpen,
             lite = state.signal.lite,
             metroOn = state.metronome.on,

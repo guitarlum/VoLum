@@ -37,6 +37,8 @@ public:
   AudioHostStats Stats() const;
 
 private:
+  void StopLocked();
+
 #ifdef __ANDROID__
   static aaudio_data_callback_result_t OutputCallback(AAudioStream* stream, void* userData, void* audioData,
                                                       int32_t numFrames);

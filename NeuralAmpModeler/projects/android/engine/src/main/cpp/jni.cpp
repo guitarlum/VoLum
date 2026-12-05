@@ -100,8 +100,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeStopA
 
 extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeSyncParams(
   JNIEnv* env, jobject, jlong handle, jdoubleArray paramsArray, jdoubleArray irShapingArray, jboolean mainIrEnabled,
-  jboolean supportIrEnabled, jboolean tunerOpen, jboolean lite, jboolean metroOn, jdouble metroBpm, jdouble metroVolume,
-  jint metroTimeSig, jboolean inputMuted)
+  jboolean supportIrEnabled, jint outputMode, jboolean calibrateInput, jdouble calibrationDbu, jboolean tunerOpen,
+  jboolean lite, jboolean metroOn, jdouble metroBpm, jdouble metroVolume, jint metroTimeSig, jboolean inputMuted)
 {
   auto* h = FromHandle(handle);
   if (!h || !h->engine || !paramsArray)
@@ -138,6 +138,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_volum_engine_NativeEngine_nativeSyncP
 
   snap.mainIrEnabled = (mainIrEnabled == JNI_TRUE);
   snap.supportIrEnabled = (supportIrEnabled == JNI_TRUE);
+  snap.outputMode = static_cast<int>(outputMode);
+  snap.calibrateInput = (calibrateInput == JNI_TRUE);
+  snap.calibrationDbu = calibrationDbu;
   snap.tunerOpen = (tunerOpen == JNI_TRUE);
   snap.lite = (lite == JNI_TRUE);
   snap.metronomeOn = (metroOn == JNI_TRUE);

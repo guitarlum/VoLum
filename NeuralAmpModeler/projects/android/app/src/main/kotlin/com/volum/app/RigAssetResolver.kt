@@ -51,14 +51,19 @@ class RigAssetResolver(private val context: Context) {
     private val customIrPaths = mutableMapOf<String, String>()
     private val customPedalPaths = mutableMapOf<Int, String>()
     private val customAmpFilePaths = mutableMapOf<String, String>()
+    private val folderFilesCache = mutableMapOf<String, List<File>>()
 
     fun ensureExtracted(): File {
         rigsRoot.mkdirs()
         customDir.mkdirs()
-        val stamp = File(rigsRoot, ".extracted_v1")
-        if (stamp.isFile) return rigsRoot
+        val versionStamp = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).let { "${it.versionName}:${it.longVersionCode}" }
+        }.getOrDefault("v1")
+        val stamp = File(rigsRoot, ".extracted_version")
+        if (stamp.isFile && stamp.readText().trim() == versionStamp) return rigsRoot
         copyAssetTree(context.assets, "VoLumRigs", rigsRoot)
-        stamp.writeText("1")
+        folderFilesCache.clear()
+        stamp.writeText(versionStamp)
         return rigsRoot
     }
 
@@ -128,19 +133,17 @@ class RigAssetResolver(private val context: Context) {
             Cab.G65 -> "G65"
             Cab.V30 -> "V30"
         }
-        val prefixFiles = folder.listFiles()
-            ?.filter { it.isFile && it.extension.equals("nam", ignoreCase = true) && it.name.startsWith("$prefix-") }
-            ?.sortedBy { it.name }
-            .orEmpty()
+        val allFiles = folderFilesCache.getOrPut(folder.absolutePath) {
+            folder.listFiles()
+                ?.filter { it.isFile && it.extension.equals("nam", ignoreCase = true) }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        }
+        val prefixFiles = allFiles.filter { it.name.startsWith("$prefix-") }
         if (prefixFiles.isNotEmpty()) {
             return prefixFiles[channelIndex.coerceIn(0, prefixFiles.lastIndex)].absolutePath
         }
-        // Fallback to any .nam in the amp folder if requested cab prefix is absent.
-        val anyFiles = folder.listFiles()
-            ?.filter { it.isFile && it.extension.equals("nam", ignoreCase = true) }
-            ?.sortedBy { it.name }
-            .orEmpty()
-        return anyFiles.getOrNull(channelIndex.coerceIn(0, (anyFiles.size - 1).coerceAtLeast(0)))?.absolutePath.orEmpty()
+        return allFiles.getOrNull(channelIndex.coerceIn(0, (allFiles.size - 1).coerceAtLeast(0)))?.absolutePath.orEmpty()
     }
 
     fun resolvePrePedal(captureIndex: Int): String {

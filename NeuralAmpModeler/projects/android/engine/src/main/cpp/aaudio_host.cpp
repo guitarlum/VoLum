@@ -66,9 +66,8 @@ aaudio_data_callback_result_t AAudioHost::HandleInput(const float* interleavedIn
   const uint32_t toWrite = std::min<uint32_t>(static_cast<uint32_t>(numFrames), freeSpace);
 
   for (uint32_t i = 0; i < toWrite; ++i)
-  {
     mRing[(w + i) & kRingMask] = interleavedIn[static_cast<size_t>(i) * static_cast<size_t>(chans) + selChan];
-  }
+
   mRingWrite.store(w + toWrite, std::memory_order_release);
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -78,15 +77,28 @@ aaudio_data_callback_result_t AAudioHost::HandleOutput(float* interleavedStereo,
   if (!interleavedStereo || numFrames <= 0)
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 
+  const int32_t engineChunkCap =
+    std::clamp<int32_t>(mEngine.MaxBlockSize(), 64, static_cast<int32_t>(mCallbackIn.size()));
+  const uint32_t burst = static_cast<uint32_t>(std::max(64, mActualFramesPerBurst.load(std::memory_order_relaxed)));
+  // Cap ring backlog at 2 bursts (or 2x callback size) so clock drift or startup jitter
+  // never accumulates into unbounded round-trip latency.
+  const uint32_t maxRingFill = std::max<uint32_t>(burst * 2u, static_cast<uint32_t>(numFrames) * 2u);
+  const uint32_t targetRingFill = std::max<uint32_t>(burst, static_cast<uint32_t>(numFrames));
+
   int32_t offset = 0;
   while (offset < numFrames)
   {
-    const int32_t chunk = std::min<int32_t>(numFrames - offset, static_cast<int32_t>(mCallbackIn.size()));
+    const int32_t chunk = std::min<int32_t>(numFrames - offset, engineChunkCap);
 
-    // Pull mono input samples from the lock-free input ring (or zero-fill when input is inactive/underrun).
     uint32_t r = mRingRead.load(std::memory_order_relaxed);
     const uint32_t w = mRingWrite.load(std::memory_order_acquire);
-    const uint32_t avail = w - r;
+    uint32_t avail = w - r;
+    if (avail > maxRingFill)
+    {
+      const uint32_t drop = avail - targetRingFill;
+      r += drop;
+      avail -= drop;
+    }
     const uint32_t toRead = std::min<uint32_t>(static_cast<uint32_t>(chunk), avail);
     for (uint32_t i = 0; i < toRead; ++i)
       mCallbackIn[i] = mRing[(r + i) & kRingMask];
@@ -115,7 +127,7 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
                        int inputChannelIndex)
 {
   std::lock_guard<std::mutex> lock(mLifecycleMutex);
-  Stop();
+  StopLocked();
 
   mRingWrite.store(0, std::memory_order_relaxed);
   mRingRead.store(0, std::memory_order_relaxed);
@@ -167,8 +179,17 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
 
   mActualSampleRate.store(actualRate, std::memory_order_relaxed);
   mActualFramesPerBurst.store(burst, std::memory_order_relaxed);
-  mEngine.Prepare(static_cast<double>(actualRate), std::max<int>(512, burst * 4));
+  mEngine.Prepare(static_cast<double>(actualRate), std::clamp<int>(burst * 2, 512, 4096));
   mOutputOpen.store(true, std::memory_order_release);
+
+  // Start OUTPUT first so the ring consumer is already draining before INPUT writes samples.
+  aaudio_result_t startOut = AAudioStream_requestStart(mOutputStream);
+  if (startOut != AAUDIO_OK)
+  {
+    VOLUM_LOGW("AAudio output start failed: %s", AAudio_convertResultToText(startOut));
+    StopLocked();
+    return false;
+  }
 
   if (enableInput)
   {
@@ -217,14 +238,6 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
     }
   }
 
-  aaudio_result_t startOut = AAudioStream_requestStart(mOutputStream);
-  if (startOut != AAUDIO_OK)
-  {
-    VOLUM_LOGW("AAudio output start failed: %s", AAudio_convertResultToText(startOut));
-    Stop();
-    return false;
-  }
-
   mRunning.store(true, std::memory_order_release);
   VOLUM_LOGI("AAudio started: rate=%d burst=%d inputOpen=%d", actualRate, burst, mInputOpen.load() ? 1 : 0);
   return true;
@@ -242,6 +255,12 @@ bool AAudioHost::Start(int inputDeviceId, int outputDeviceId, int sampleRate, in
 }
 
 void AAudioHost::Stop()
+{
+  std::lock_guard<std::mutex> lock(mLifecycleMutex);
+  StopLocked();
+}
+
+void AAudioHost::StopLocked()
 {
   mRunning.store(false, std::memory_order_release);
   mOutputOpen.store(false, std::memory_order_release);

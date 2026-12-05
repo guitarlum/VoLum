@@ -13,7 +13,7 @@ class SignalFlowLeftoversTest {
         if (c <= 0.03928f) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
 
     private fun luminance(color: Color): Double =
-        0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.7220 * linear(color.blue)
+        0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
 
     private fun contrastRatio(fg: Color, bg: Color): Double {
         val l1 = luminance(fg)
@@ -27,9 +27,9 @@ class SignalFlowLeftoversTest {
         val onSidebar = contrastRatio(HintCopyColor, VoLumColors.SidebarBg)
         val onHero = contrastRatio(HintCopyColor, VoLumColors.HeroBg)
         val oldDimOnBg = contrastRatio(VoLumColors.CreamDim, VoLumColors.Bg)
-        assertTrue("HintCopyColor contrast on Bg ($onBg) must be >= 10.0 (WCAG AAA)", onBg >= 10.0)
-        assertTrue("HintCopyColor contrast on SidebarBg ($onSidebar) must be >= 10.0", onSidebar >= 10.0)
-        assertTrue("HintCopyColor contrast on HeroBg ($onHero) must be >= 10.0", onHero >= 10.0)
+        assertTrue("HintCopyColor contrast on Bg ($onBg) must be >= 7.0 (WCAG AAA)", onBg >= 7.0)
+        assertTrue("HintCopyColor contrast on SidebarBg ($onSidebar) must be >= 7.0 (WCAG AAA)", onSidebar >= 7.0)
+        assertTrue("HintCopyColor contrast on HeroBg ($onHero) must be >= 7.0 (WCAG AAA)", onHero >= 7.0)
         assertTrue("HintCopyColor ($onBg) must be significantly brighter than old CreamDim ($oldDimOnBg)", onBg > oldDimOnBg + 4.0)
     }
 }

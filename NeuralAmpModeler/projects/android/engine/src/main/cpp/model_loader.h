@@ -2,13 +2,17 @@
 
 #include "ImpulseResponse.h"
 #include "VoLumDspStaging.h"
+#include "VoLumOutputMode.h"
 #include "activations.h"
 #include "dsp.h"
 #include "get_dsp.h"
 #include "slimmable.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -40,20 +44,116 @@ inline void ProcessNamInChunks(int numFrames, int maxBlock, Sample* input, Sampl
   }
 }
 
-// Background loader for NAM models and WAV impulse responses.
-// The audio thread only does lock-free atomic pointer/slot swaps via try-lock-free
-// staging slots and pushes replaced objects into the retiree graveyard freed here.
+// Lightweight iPlug2-free resampling wrapper for NAM models whose capture rate
+// differs from the Android AAudio host rate (e.g. 44.1 kHz or 96 kHz host with
+// 48 kHz bundled captures). Zero overhead pass-through when rates match.
+class ResampledNamModel
+{
+public:
+  ResampledNamModel(std::unique_ptr<nam::DSP> model, double hostRate, int resetBlock)
+  : mModel(std::move(model))
+  , mHostRate(hostRate > 0.0 ? hostRate : 48000.0)
+  , mResetBlock(NamResetBlockSize(resetBlock))
+  {
+    const double reported = mModel ? mModel->GetExpectedSampleRate() : 48000.0;
+    mModelRate = (reported > 0.0) ? reported : 48000.0;
+    mNeedsResample = std::fabs(mModelRate - mHostRate) > 1.0;
+
+    if (mModel)
+    {
+      const double ratio = mModelRate / mHostRate;
+      const int modelBlock =
+        mNeedsResample ? NamResetBlockSize(static_cast<int>(std::ceil(mResetBlock * ratio)) + 8) : mResetBlock;
+      mModelResetBlock = modelBlock;
+      mModel->Reset(mModelRate, mModelResetBlock);
+      if (mNeedsResample)
+      {
+        const size_t maxModelFrames = static_cast<size_t>(std::ceil(4096.0 * ratio)) + 16;
+        mResampledIn.assign(maxModelFrames, 0.0);
+        mResampledOut.assign(maxModelFrames, 0.0);
+      }
+    }
+  }
+
+  void Process(double* input, double* output, int numFrames) noexcept
+  {
+    if (!mModel || numFrames <= 0)
+      return;
+    if (!mNeedsResample)
+    {
+      ProcessNamInChunks(numFrames, mModelResetBlock, input, output,
+                         [&](double** ip, double** op, int chunk) { mModel->process(ip, op, chunk); });
+      return;
+    }
+
+    // Linear-phase ratio resampling into model domain, NAM inference, then resample back to host rate.
+    const double ratio = mModelRate / mHostRate;
+    const int modelFrames =
+      std::clamp(static_cast<int>(std::lround(numFrames * ratio)), 1, static_cast<int>(mResampledIn.size()));
+    const double inStep =
+      (modelFrames > 1) ? static_cast<double>(numFrames - 1) / static_cast<double>(modelFrames - 1) : 0.0;
+    for (int i = 0; i < modelFrames; ++i)
+    {
+      const double pos = i * inStep;
+      const int idx0 = std::clamp(static_cast<int>(pos), 0, numFrames - 1);
+      const int idx1 = std::min(idx0 + 1, numFrames - 1);
+      const double frac = pos - idx0;
+      mResampledIn[static_cast<size_t>(i)] = input[idx0] * (1.0 - frac) + input[idx1] * frac;
+    }
+
+    ProcessNamInChunks(modelFrames, mModelResetBlock, mResampledIn.data(), mResampledOut.data(),
+                       [&](double** ip, double** op, int chunk) { mModel->process(ip, op, chunk); });
+
+    const double outStep =
+      (numFrames > 1) ? static_cast<double>(modelFrames - 1) / static_cast<double>(numFrames - 1) : 0.0;
+    for (int i = 0; i < numFrames; ++i)
+    {
+      const double pos = i * outStep;
+      const int idx0 = std::clamp(static_cast<int>(pos), 0, modelFrames - 1);
+      const int idx1 = std::min(idx0 + 1, modelFrames - 1);
+      const double frac = pos - idx0;
+      output[i] =
+        mResampledOut[static_cast<size_t>(idx0)] * (1.0 - frac) + mResampledOut[static_cast<size_t>(idx1)] * frac;
+    }
+  }
+
+  volum::OutputModeModelInfo OutputInfo() const noexcept
+  {
+    volum::OutputModeModelInfo info;
+    if (mModel)
+    {
+      info.hasLoudness = mModel->HasLoudness();
+      info.loudness = mModel->HasLoudness() ? mModel->GetLoudness() : 0.0;
+      info.hasOutputLevel = mModel->HasOutputLevel();
+      info.outputLevel = mModel->HasOutputLevel() ? mModel->GetOutputLevel() : 0.0;
+    }
+    return info;
+  }
+
+  bool HasInputLevel() const noexcept { return mModel && mModel->HasInputLevel(); }
+  double InputLevelDbu() const noexcept { return (mModel && mModel->HasInputLevel()) ? mModel->GetInputLevel() : 0.0; }
+
+private:
+  std::unique_ptr<nam::DSP> mModel;
+  double mHostRate = 48000.0;
+  double mModelRate = 48000.0;
+  int mResetBlock = 512;
+  int mModelResetBlock = 512;
+  bool mNeedsResample = false;
+  std::vector<double> mResampledIn;
+  std::vector<double> mResampledOut;
+};
+
 struct LoadedRigSlot
 {
-  std::unique_ptr<nam::DSP> model;
-  std::string path;
+  std::unique_ptr<ResampledNamModel> model;
+  char displayName[128] = {};
   bool valid = false;
 };
 
 struct LoadedIrSlot
 {
   std::unique_ptr<dsp::ImpulseResponse> ir;
-  std::string path;
   bool valid = false;
 };
 
@@ -84,6 +184,7 @@ struct StagedRigSwap
   LoadedRigSlot preNam1;
   bool hasPreNam2 = false;
   LoadedRigSlot preNam2;
+  StagedRigSwap* nextRetired = nullptr;
 };
 
 class AsyncRigLoader
@@ -104,7 +205,6 @@ public:
     mCv.notify_all();
     if (mWorker.joinable())
       mWorker.join();
-    // Free any remaining staged or retired objects safely after audio stopped.
     delete mPendingSwap.exchange(nullptr, std::memory_order_acq_rel);
     ReapRetired();
   }
@@ -113,14 +213,30 @@ public:
   {
     {
       std::lock_guard<std::mutex> lock(mMutex);
+      mLastRequest = req;
+      mHasLastRequest = true;
       mNextRequest = req;
       mHasRequest = true;
-      ++mRequestGen;
     }
     mCv.notify_one();
   }
 
-  // Synchronous load for offline/test paths: loads directly and returns swap payload.
+  // Re-loads the most recent rig request for a new audio sample rate / block size.
+  void RequestReloadForFormat(double sampleRate, int blockSize)
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMutex);
+      if (!mHasLastRequest)
+        return;
+      mLastRequest.sampleRate = sampleRate;
+      mLastRequest.blockSize = blockSize;
+      mNextRequest = mLastRequest;
+      mHasRequest = true;
+    }
+    mCv.notify_one();
+  }
+
+  // Synchronous load for offline/host tests (only call when audio thread is not running).
   static std::unique_ptr<StagedRigSwap> LoadImmediate(const RigLoadRequest& req)
   {
     nam::activations::Activation::enable_fast_tanh();
@@ -141,34 +257,35 @@ public:
     return swap;
   }
 
-  // Audio-thread lock-free poll for newly loaded rig objects.
   StagedRigSwap* TakePendingSwapRT() noexcept { return mPendingSwap.exchange(nullptr, std::memory_order_acq_rel); }
 
-  // Audio-thread lock-free retirement of outgoing DSP objects (never freed on RT thread).
+  // Wait-free intrusive Treiber-stack push from RT thread: unbounded, zero leaks, zero allocations.
   void RetireRT(StagedRigSwap* retired) noexcept
   {
     if (!retired)
       return;
-    // Lock-free push onto intrusive single-slot / bounded array; wait-free for RT thread.
-    for (auto& slot : mRetiredSlots)
+    StagedRigSwap* head = mRetiredHead.load(std::memory_order_relaxed);
+    do
     {
-      StagedRigSwap* expected = nullptr;
-      if (slot.compare_exchange_strong(expected, retired, std::memory_order_acq_rel))
-        return;
-    }
-    // Fallback if worker fell behind: keep latest in overflow slot (unlikely with 32 slots).
-    // Wake worker outside RT if needed; worker always reaps on next cycle.
-    StagedRigSwap* prev = mRetiredOverflow.exchange(retired, std::memory_order_acq_rel);
-    (void)prev;
+      retired->nextRetired = head;
+    } while (!mRetiredHead.compare_exchange_weak(head, retired, std::memory_order_release, std::memory_order_relaxed));
   }
 
-  void NotifyReap() { mCv.notify_one(); }
-
 private:
+  static void CopyName(char (&dst)[128], const std::string& path)
+  {
+    std::memset(dst, 0, sizeof(dst));
+    if (path.empty())
+      return;
+    const std::string leaf = std::filesystem::path(path).filename().string();
+    const size_t n = std::min(leaf.size(), sizeof(dst) - 1);
+    std::memcpy(dst, leaf.data(), n);
+    dst[n] = '\0';
+  }
+
   static LoadedRigSlot LoadNam(const std::string& path, bool lite, double sampleRate, int resetBlock)
   {
     LoadedRigSlot slot;
-    slot.path = path;
     if (path.empty())
       return slot;
     try
@@ -176,13 +293,13 @@ private:
       std::error_code ec;
       if (!std::filesystem::is_regular_file(path, ec))
         return slot;
-      auto model = nam::get_dsp(std::filesystem::path(path));
-      if (!model)
+      auto raw = nam::get_dsp(std::filesystem::path(path));
+      if (!raw)
         return slot;
-      if (auto* slim = dynamic_cast<nam::SlimmableModel*>(model.get()))
+      if (auto* slim = dynamic_cast<nam::SlimmableModel*>(raw.get()))
         slim->SetSlimmableSize(lite ? 0.0 : 1.0);
-      model->Reset(sampleRate > 0.0 ? sampleRate : 48000.0, resetBlock);
-      slot.model = std::move(model);
+      slot.model = std::make_unique<ResampledNamModel>(std::move(raw), sampleRate, resetBlock);
+      CopyName(slot.displayName, path);
       slot.valid = true;
     }
     catch (...)
@@ -196,7 +313,6 @@ private:
   static LoadedIrSlot LoadIr(const std::string& path, double sampleRate, int blockSize)
   {
     LoadedIrSlot slot;
-    slot.path = path;
     if (path.empty())
       return slot;
     try
@@ -221,13 +337,51 @@ private:
 
   void ReapRetired()
   {
-    for (auto& slot : mRetiredSlots)
+    StagedRigSwap* node = mRetiredHead.exchange(nullptr, std::memory_order_acquire);
+    while (node)
     {
-      if (StagedRigSwap* old = slot.exchange(nullptr, std::memory_order_acq_rel))
-        delete old;
+      StagedRigSwap* next = node->nextRetired;
+      delete node;
+      node = next;
     }
-    if (StagedRigSwap* old = mRetiredOverflow.exchange(nullptr, std::memory_order_acq_rel))
-      delete old;
+  }
+
+  // Merge any unconsumed pending swap into `dst` so earlier slot updates are never dropped
+  // while audio is paused or stopped.
+  static void MergeUnconsumed(StagedRigSwap& dst, std::unique_ptr<StagedRigSwap> prev)
+  {
+    if (!prev)
+      return;
+    if (!dst.hasMainNam && prev->hasMainNam)
+    {
+      dst.hasMainNam = true;
+      dst.mainNam = std::move(prev->mainNam);
+    }
+    if (!dst.hasMainIr && prev->hasMainIr)
+    {
+      dst.hasMainIr = true;
+      dst.mainIr = std::move(prev->mainIr);
+    }
+    if (!dst.hasSupportNam && prev->hasSupportNam)
+    {
+      dst.hasSupportNam = true;
+      dst.supportNam = std::move(prev->supportNam);
+    }
+    if (!dst.hasSupportIr && prev->hasSupportIr)
+    {
+      dst.hasSupportIr = true;
+      dst.supportIr = std::move(prev->supportIr);
+    }
+    if (!dst.hasPreNam1 && prev->hasPreNam1)
+    {
+      dst.hasPreNam1 = true;
+      dst.preNam1 = std::move(prev->preNam1);
+    }
+    if (!dst.hasPreNam2 && prev->hasPreNam2)
+    {
+      dst.hasPreNam2 = true;
+      dst.preNam2 = std::move(prev->preNam2);
+    }
   }
 
   void RunLoop()
@@ -235,6 +389,7 @@ private:
     std::string loadedMainNam, loadedMainIr, loadedSupportNam, loadedSupportIr, loadedPre1, loadedPre2;
     bool loadedLite = false;
     double loadedRate = 0.0;
+    int loadedBlock = 0;
 
     while (true)
     {
@@ -255,47 +410,49 @@ private:
       }
 
       ReapRetired();
-      const bool rateOrLiteChanged = (req.lite != loadedLite) || (req.sampleRate != loadedRate);
       const int resetBlock = NamResetBlockSize(req.blockSize);
+      const bool formatChanged = (req.sampleRate != loadedRate) || (resetBlock != loadedBlock);
+      const bool namFormatChanged = formatChanged || (req.lite != loadedLite);
+
       auto swap = std::make_unique<StagedRigSwap>();
       bool anyChange = false;
 
-      if (rateOrLiteChanged || req.mainNamPath != loadedMainNam)
+      if (namFormatChanged || req.mainNamPath != loadedMainNam)
       {
         swap->hasMainNam = true;
         swap->mainNam = LoadNam(req.mainNamPath, req.lite, req.sampleRate, resetBlock);
         loadedMainNam = req.mainNamPath;
         anyChange = true;
       }
-      if ((req.sampleRate != loadedRate) || req.mainIrPath != loadedMainIr)
+      if (formatChanged || req.mainIrPath != loadedMainIr)
       {
         swap->hasMainIr = true;
-        swap->mainIr = LoadIr(req.mainIrPath, req.sampleRate, req.blockSize);
+        swap->mainIr = LoadIr(req.mainIrPath, req.sampleRate, resetBlock);
         loadedMainIr = req.mainIrPath;
         anyChange = true;
       }
-      if (rateOrLiteChanged || req.supportNamPath != loadedSupportNam)
+      if (namFormatChanged || req.supportNamPath != loadedSupportNam)
       {
         swap->hasSupportNam = true;
         swap->supportNam = LoadNam(req.supportNamPath, req.lite, req.sampleRate, resetBlock);
         loadedSupportNam = req.supportNamPath;
         anyChange = true;
       }
-      if ((req.sampleRate != loadedRate) || req.supportIrPath != loadedSupportIr)
+      if (formatChanged || req.supportIrPath != loadedSupportIr)
       {
         swap->hasSupportIr = true;
-        swap->supportIr = LoadIr(req.supportIrPath, req.sampleRate, req.blockSize);
+        swap->supportIr = LoadIr(req.supportIrPath, req.sampleRate, resetBlock);
         loadedSupportIr = req.supportIrPath;
         anyChange = true;
       }
-      if (rateOrLiteChanged || req.preNam1Path != loadedPre1)
+      if (namFormatChanged || req.preNam1Path != loadedPre1)
       {
         swap->hasPreNam1 = true;
         swap->preNam1 = LoadNam(req.preNam1Path, req.lite, req.sampleRate, resetBlock);
         loadedPre1 = req.preNam1Path;
         anyChange = true;
       }
-      if (rateOrLiteChanged || req.preNam2Path != loadedPre2)
+      if (namFormatChanged || req.preNam2Path != loadedPre2)
       {
         swap->hasPreNam2 = true;
         swap->preNam2 = LoadNam(req.preNam2Path, req.lite, req.sampleRate, resetBlock);
@@ -305,9 +462,13 @@ private:
 
       loadedLite = req.lite;
       loadedRate = req.sampleRate;
+      loadedBlock = resetBlock;
 
       if (anyChange)
       {
+        // Preserve any unconsumed slots from a previous pending swap (e.g. while audio was paused).
+        std::unique_ptr<StagedRigSwap> prev(mPendingSwap.exchange(nullptr, std::memory_order_acq_rel));
+        MergeUnconsumed(*swap, std::move(prev));
         StagedRigSwap* superseded = mPendingSwap.exchange(swap.release(), std::memory_order_acq_rel);
         delete superseded;
       }
@@ -319,12 +480,12 @@ private:
   std::condition_variable mCv;
   bool mStop = false;
   bool mHasRequest = false;
-  uint64_t mRequestGen = 0;
+  bool mHasLastRequest = false;
+  RigLoadRequest mLastRequest;
   RigLoadRequest mNextRequest;
 
   std::atomic<StagedRigSwap*> mPendingSwap{nullptr};
-  std::atomic<StagedRigSwap*> mRetiredSlots[32]{};
-  std::atomic<StagedRigSwap*> mRetiredOverflow{nullptr};
+  std::atomic<StagedRigSwap*> mRetiredHead{nullptr};
   std::thread mWorker;
 };
 
