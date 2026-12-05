@@ -22,7 +22,7 @@
 [CmdletBinding()]
 param(
   [ValidateSet("all", "fresh", "roundtrip", "custom", "brokenrefs", "future", "upgrade", "presets", "corrupt",
-    "samplerate", "savedialog", "pack", "packrestore", "chrome", "midi", "import")]
+    "samplerate", "savedialog", "pack", "packrestore", "chrome", "midi", "import", "mastervolume")]
   [string]$Scenario = "all",
   [string]$Exe,
   # Seed state for the round-trip and upgrade scenarios. Defaults to a copy of the
@@ -30,11 +30,15 @@ param(
   [string]$SeedFrom,
   [int]$LaunchTimeoutSec = 60,
   [switch]$KeepSandbox,
-  # pack scenario: also save the export/import overlays as <ShotsDir>\06-*.png.
+  # pack/mastervolume scenario: also save overlays or key frames as <ShotsDir>\*.png.
   [string]$ShotsDir,
+  # mastervolume scenario: optional H.264 MP4 path encoded via ffmpeg from in-process captures.
+  [string]$VideoOut,
   # midi scenario: the loopMIDI port, found by name on both its WinMM sides.
   [string]$MidiPort = "VoLum Loop",
-  [switch]$RequireMidi
+  [switch]$RequireMidi,
+  # mastervolume scenario: fail instead of skipping under -Scenario all if no virtual loopback cable is installed.
+  [switch]$RequireAudio
 )
 
 $ErrorActionPreference = "Stop"
@@ -862,7 +866,13 @@ public static class VoLumE2eUi {
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
   static extern IntPtr SendText(IntPtr h, uint msg, IntPtr w, StringBuilder l);
+  [DllImport("winmm.dll", EntryPoint = "PlaySoundW", CharSet = CharSet.Unicode)]
+  static extern bool PlaySoundW(string pszSound, IntPtr hmod, uint fdwSound);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+  // SND_ASYNC (0x1) | SND_NODEFAULT (0x2) | SND_LOOP (0x8) | SND_FILENAME (0x20000)
+  public static bool PlayWavLoop(string path) { return PlaySoundW(path, IntPtr.Zero, 0x2000B); }
+  public static void StopWav() { PlaySoundW(null, IntPtr.Zero, 0); }
 
   // Visible owned dialog boxes of a process: its MessageBoxes. VoLum's main window
   // is an unowned #32770, so it never matches.
@@ -936,6 +946,28 @@ public static class VoLumE2eUi {
     int x = (int)Math.Round(cx * s), y = (int)Math.Round(cy * s);
     IntPtr at = (IntPtr)((y << 16) | (x & 0xFFFF));
     SendMessage(plug, 0x0203, (IntPtr)1, at);       // WM_LBUTTONDBLCLK, MK_LBUTTON
+    SendMessage(plug, 0x0202, IntPtr.Zero, at);     // WM_LBUTTONUP
+  }
+  public static void MouseDown(IntPtr plug, int cx, int cy) {
+    RECT r; GetClientRect(plug, out r);
+    double s = (r.Right - r.Left) / 900.0;
+    int x = (int)Math.Round(cx * s), y = (int)Math.Round(cy * s);
+    IntPtr at = (IntPtr)((y << 16) | (x & 0xFFFF));
+    SendMessage(plug, 0x0200, IntPtr.Zero, at);     // WM_MOUSEMOVE
+    SendMessage(plug, 0x0201, (IntPtr)1, at);       // WM_LBUTTONDOWN, MK_LBUTTON
+  }
+  public static void MouseMove(IntPtr plug, int cx, int cy, bool leftDown) {
+    RECT r; GetClientRect(plug, out r);
+    double s = (r.Right - r.Left) / 900.0;
+    int x = (int)Math.Round(cx * s), y = (int)Math.Round(cy * s);
+    IntPtr at = (IntPtr)((y << 16) | (x & 0xFFFF));
+    SendMessage(plug, 0x0200, leftDown ? (IntPtr)1 : IntPtr.Zero, at);
+  }
+  public static void MouseUp(IntPtr plug, int cx, int cy) {
+    RECT r; GetClientRect(plug, out r);
+    double s = (r.Right - r.Left) / 900.0;
+    int x = (int)Math.Round(cx * s), y = (int)Math.Round(cy * s);
+    IntPtr at = (IntPtr)((y << 16) | (x & 0xFFFF));
     SendMessage(plug, 0x0202, IntPtr.Zero, at);     // WM_LBUTTONUP
   }
   // iPlug derives the character from WM_KEYDOWN via ToAscii on the app thread's own
@@ -2487,6 +2519,319 @@ function Test-Import {
 }
 
 # --------------------------------------------------------------------------
+# Scenario: Master Volume fader end-to-end in PLAY and BUILD over DirectSound
+#
+# Feeds a generated stereo 48 kHz tone on channel 2 (Right) into the default
+# Windows playback device (VB-Cable on CI) while VoLum reads channel 2 (in1=2)
+# and routes output to channel 1 (out1=1, out2=1) to prevent loopback feedback.
+# Drives drag, 0.0 dB double-click snap, MUTE, OFF (-40 dB), live twin stereo
+# OUT meter response, restart persistence, and preset isolation. Optional
+# -VideoOut encodes the captured OpenGL frames into an H.264 MP4 via ffmpeg.
+# --------------------------------------------------------------------------
+function New-StereoRightToneWav {
+  param([string]$Path, [int]$Seconds = 20, [int]$SampleRate = 48000)
+  $numSamples = $Seconds * $SampleRate
+  $dataBytes = $numSamples * 4 # stereo 16-bit PCM
+  $buf = New-Object byte[] (44 + $dataBytes)
+  $ms = New-Object System.IO.MemoryStream (,$buf)
+  $bw = New-Object System.IO.BinaryWriter $ms
+  try {
+    $bw.Write([Text.Encoding]::ASCII.GetBytes("RIFF"))
+    $bw.Write([int](36 + $dataBytes))
+    $bw.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt "))
+    $bw.Write([int]16)          # PCM chunk size
+    $bw.Write([int16]1)         # PCM format
+    $bw.Write([int16]2)         # 2 channels (L silent, R tone)
+    $bw.Write([int]$SampleRate)
+    $bw.Write([int]($SampleRate * 4))
+    $bw.Write([int16]4)         # block align
+    $bw.Write([int16]16)        # bits per sample
+    $bw.Write([Text.Encoding]::ASCII.GetBytes("data"))
+    $bw.Write([int]$dataBytes)
+    $twoPi = 2.0 * [Math]::PI
+    for ($i = 0; $i -lt $numSamples; $i++) {
+      $t = $i / [double]$SampleRate
+      # Gentle 1.6 Hz breath so the live OUT meters move instead of sitting static.
+      $env = 0.65 + 0.35 * [Math]::Sin($twoPi * 1.6 * $t)
+      $sig = 0.55 * [Math]::Sin($twoPi * 220.0 * $t) +
+             0.30 * [Math]::Sin($twoPi * 330.0 * $t) +
+             0.15 * [Math]::Sin($twoPi * 440.0 * $t)
+      $sampleR = [int16][Math]::Round([Math]::Max(-1.0, [Math]::Min(1.0, 0.36 * $env * $sig)) * 32767.0)
+      $bw.Write([int16]0)       # Ch 1 (Left): silence
+      $bw.Write($sampleR)       # Ch 2 (Right): generated tone
+    }
+  }
+  finally {
+    $bw.Dispose()
+    $ms.Dispose()
+  }
+  [IO.File]::WriteAllBytes($Path, $buf)
+}
+
+function Request-SelfCaptureBmp {
+  param([string]$CaptureDir, [string]$Stem, [int]$TimeoutMs = 4000)
+  $done = Join-Path $CaptureDir "done.txt"
+  $bmp = Join-Path $CaptureDir "$Stem.bmp"
+  Remove-Item $done -Force -ErrorAction SilentlyContinue
+  Remove-Item $bmp -Force -ErrorAction SilentlyContinue
+  [IO.File]::WriteAllText((Join-Path $CaptureDir "request.txt"), $Stem)
+  $until = (Get-Date).AddMilliseconds($TimeoutMs)
+  while ((Get-Date) -lt $until) {
+    if ((Test-Path $done) -and ((Get-Content $done -Raw -ErrorAction SilentlyContinue) -like "$Stem.bmp *") -and (Test-Path $bmp)) {
+      return $bmp
+    }
+    Start-Sleep -Milliseconds 25
+  }
+  return $null
+}
+
+function Measure-LitMeterPixels {
+  param([string]$BmpPath, [double]$Cx0, [double]$Cy0, [double]$Cx1, [double]$Cy1)
+  if (-not $BmpPath -or -not (Test-Path $BmpPath)) { return -1 }
+  Add-Type -AssemblyName System.Drawing
+  $bmp = New-Object System.Drawing.Bitmap $BmpPath
+  try {
+    $sx = $bmp.Width / 900.0
+    $sy = $bmp.Height / 600.0
+    $x0 = [Math]::Max(0, [Math]::Min($bmp.Width - 1, [int][Math]::Round($Cx0 * $sx)))
+    $x1 = [Math]::Max(0, [Math]::Min($bmp.Width - 1, [int][Math]::Round($Cx1 * $sx)))
+    $y0 = [Math]::Max(0, [Math]::Min($bmp.Height - 1, [int][Math]::Round($Cy0 * $sy)))
+    $y1 = [Math]::Max(0, [Math]::Min($bmp.Height - 1, [int][Math]::Round($Cy1 * $sy)))
+    $lit = 0
+    for ($y = $y0; $y -le $y1; $y++) {
+      for ($x = $x0; $x -le $x1; $x++) {
+        $px = $bmp.GetPixel($x, $y)
+        # Lit segments are VoLum GOLD (200,162,78), AMBER (235,160,48), or DANGER (220,72,68).
+        # Dim unlit segments and the subtle gain-ceiling wash stay well below R=110.
+        if (($px.R -ge 140 -and $px.G -ge 105) -or ($px.R -ge 170 -and $px.G -le 95 -and $px.B -le 95)) {
+          $lit++
+        }
+      }
+    }
+    return $lit
+  }
+  finally {
+    $bmp.Dispose()
+  }
+}
+
+function Test-HasVirtualAudioLoopback {
+  $devs = @(Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -eq "OK" -and $_.Name -match "VB-Audio|Virtual Cable|CABLE" })
+  return $devs.Count -gt 0
+}
+
+function Test-MasterVolume {
+  Write-Host "`n[mastervolume] Master Volume fader end-to-end in PLAY and BUILD (drag, 0 dB snap, MUTE, meters, persistence)" -ForegroundColor Cyan
+  if ($Scenario -eq "all" -and -not $RequireAudio -and -not (Test-HasVirtualAudioLoopback)) {
+    Write-Host "  SKIP  no VB-Audio Virtual Cable detected; pass -Scenario mastervolume or -RequireAudio to run on default device" -ForegroundColor Yellow
+    return
+  }
+  $sandbox = New-Sandbox "mastervolume"
+  $root = Join-Path $sandbox "VoLum"
+  $capDir = Join-Path $sandbox "capture"
+  $framesDir = Join-Path $sandbox "frames"
+  New-Item -ItemType Directory -Path $capDir, $framesDir -Force | Out-Null
+
+  # DirectSound on Default Device with Ch 2 input (generated tone) and Ch 1 output (zero feedback).
+  @("[audio]", "driver=0", "indev=Default Device", "outdev=Default Device", "in1=2", "out1=1", "out2=1",
+    "buffer=512", "sr=48000") | Set-Content (Join-Path $root "settings.ini") -Encoding ASCII
+
+  $wavPath = Join-Path $sandbox "tone-right.wav"
+  New-StereoRightToneWav -Path $wavPath -Seconds 20 -SampleRate 48000
+
+  $script:mvFrameIdx = 0
+  $script:mvLastBmp = $null
+  $captureFrame = {
+    param([int]$Count = 1, [string]$SaveShot = "")
+    for ($i = 0; $i -lt $Count; $i++) {
+      $stem = ("frame_{0:D5}" -f $script:mvFrameIdx)
+      $bmp = Request-SelfCaptureBmp -CaptureDir $capDir -Stem $stem
+      if ($bmp) {
+        $dst = Join-Path $framesDir ("frame_{0:D5}.bmp" -f $script:mvFrameIdx)
+        Move-Item -LiteralPath $bmp -Destination $dst -Force
+        $script:mvLastBmp = $dst
+        $script:mvFrameIdx++
+        if ($SaveShot -and $i -eq ($Count - 1) -and $ShotsDir) {
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Path $ShotsDir -Force | Out-Null
+          $img = [System.Drawing.Image]::FromFile($dst)
+          try { $img.Save((Join-Path $ShotsDir "$SaveShot.png"), [System.Drawing.Imaging.ImageFormat]::Png) }
+          finally { $img.Dispose() }
+        }
+      }
+    }
+  }
+  $dragCaptured = {
+    param([IntPtr]$Plug, [int]$X, [int]$Y0, [int]$Y1, [int]$Steps = 8, [string]$SaveShot = "")
+    [VoLumE2eUi]::MouseDown($Plug, $X, $Y0)
+    for ($s = 1; $s -le $Steps; $s++) {
+      $y = [int][Math]::Round($Y0 + ($Y1 - $Y0) * ($s / [double]$Steps))
+      [VoLumE2eUi]::MouseMove($Plug, $X, $y, $true)
+      if ($VideoOut) { & $captureFrame 1 }
+      else { Start-Sleep -Milliseconds 35 }
+    }
+    [VoLumE2eUi]::MouseUp($Plug, $X, $Y1)
+    if ($VideoOut) { & $captureFrame 4 $SaveShot }
+    else { Start-Sleep -Milliseconds 250; & $captureFrame 1 $SaveShot }
+  }
+
+  $metrics = [ordered]@{}
+  try {
+    $played = [VoLumE2eUi]::PlayWavLoop($wavPath)
+    Assert-True "generated stereo-right tone started via WinMM PlaySound" $played
+    Start-Sleep -Milliseconds 400
+
+    $run1 = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 4 -Environment @{ VOLUM_SELF_CAPTURE_DIR = $capDir } -Drive {
+      param($proc)
+      $plug = [VoLumE2eUi]::PlugWindow($proc.MainWindowHandle)
+      if ($plug -eq [IntPtr]::Zero) { throw "IPlugWndClass not found" }
+
+      # --- PHASE 1: PLAY VIEW (fresh install opens on PLAY) ---
+      & $captureFrame ($(if ($VideoOut) { 10 } else { 2 })) "01-play-unity"
+      $metrics.playLitUnity = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+
+      # Drag PLAY fader down from 0 dB (510) to ~-20 dB (536)
+      & $dragCaptured $plug 841 510 536 8 "02-play-drag-down"
+      # Drag PLAY fader up to +6 dB (498)
+      & $dragCaptured $plug 841 536 498 8 "03-play-boost"
+      # Drag PLAY fader down to -24 dB (538)
+      & $dragCaptured $plug 841 498 538 8 ""
+
+      # Double-click PLAY fader -> snap to 0.0 dB unity detent
+      [VoLumE2eUi]::DoubleClick($plug, 841, 538)
+      Start-Sleep -Milliseconds 650
+      & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "04-play-snap-unity"
+      $metrics.playLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+
+      # Click PLAY MUTE (850, 580) -> red MUTED + zero meters
+      [VoLumE2eUi]::Click($plug, 850, 580)
+      Start-Sleep -Milliseconds 500
+      & $captureFrame ($(if ($VideoOut) { 10 } else { 1 })) "05-play-muted"
+      $metrics.playLitMuted = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+
+      # Click PLAY MUTE again -> unmute, meters return
+      [VoLumE2eUi]::Click($plug, 850, 580)
+      Start-Sleep -Milliseconds 450
+      & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "06-play-unmuted"
+      $metrics.playLitUnmuted = Measure-LitMeterPixels $script:mvLastBmp 834 518 848 552
+
+      # --- PHASE 2: SWITCH TO BUILD VIEW (ModeToggle at 743, 23) ---
+      [VoLumE2eUi]::Click($plug, 743, 23)
+      Start-Sleep -Milliseconds 500
+      & $captureFrame ($(if ($VideoOut) { 10 } else { 2 })) "07-build-unity"
+      $metrics.buildLitUnity = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+
+      # Drag BUILD fader down from 0 dB (432) to OFF (-40 dB, 483)
+      & $dragCaptured $plug 825 432 483 10 ""
+      Start-Sleep -Milliseconds 450
+      & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "08-build-off"
+      # Check upper uncovered slot (413..472) while cap sits at OFF (476..489)
+      $metrics.buildLitOff = Measure-LitMeterPixels $script:mvLastBmp 817 413 833 472
+
+      # Drag BUILD fader up to +6 dB (417) then down to -12 dB (454)
+      & $dragCaptured $plug 825 483 417 10 "09-build-boost"
+      & $dragCaptured $plug 825 417 454 8 "10-build-minus12"
+
+      # Double-click BUILD fader -> snap to 0.0 dB unity detent
+      [VoLumE2eUi]::DoubleClick($plug, 825, 454)
+      Start-Sleep -Milliseconds 650
+      & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "11-build-snap-unity"
+      $metrics.buildLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+
+      # Click BUILD MUTE (836, 519) -> red MUTED + zero meters
+      [VoLumE2eUi]::Click($plug, 836, 519)
+      Start-Sleep -Milliseconds 500
+      & $captureFrame ($(if ($VideoOut) { 10 } else { 1 })) "12-build-muted"
+      $metrics.buildLitMuted = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+
+      # Click BUILD MUTE again -> unmute
+      [VoLumE2eUi]::Click($plug, 836, 519)
+      Start-Sleep -Milliseconds 450
+      & $captureFrame ($(if ($VideoOut) { 6 } else { 1 })) "13-build-unmuted"
+      $metrics.buildLitUnmuted = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+
+      # Drag BUILD fader to non-unity (~-6 to -9 dB) so persistence is proven across restart
+      & $dragCaptured $plug 825 432 446 6 "14-build-persisted"
+      & $captureFrame ($(if ($VideoOut) { 8 } else { 1 }))
+      return "ok"
+    }
+
+    Assert-True "mastervolume launch 1 opened" $run1.started
+    Assert-True "mastervolume launch 1 drive completed" ($run1.drive -eq "ok")
+    Assert-True "mastervolume launch 1 closed gracefully" $run1.graceful
+
+    $logPath = Join-Path $root "volum.log"
+    if (Test-Path $logPath) {
+      Write-Host "  volum.log (audio open):" -ForegroundColor DarkGray
+      Get-Content $logPath | Where-Object { $_ -match "audio|stream|device|startup|rigs" } | Select-Object -First 8 |
+        ForEach-Object { Write-Host ("    {0}" -f $_) -ForegroundColor DarkGray }
+    }
+
+    Write-Host ("  meter lit pixels: PLAY(unity={0}, snap={1}, mute={2}, unmute={3}) BUILD(unity={4}, off={5}, snap={6}, mute={7}, unmute={8})" -f
+      $metrics.playLitUnity, $metrics.playLitSnapped, $metrics.playLitMuted, $metrics.playLitUnmuted,
+      $metrics.buildLitUnity, $metrics.buildLitOff, $metrics.buildLitSnapped, $metrics.buildLitMuted, $metrics.buildLitUnmuted) -ForegroundColor DarkGray
+
+    Assert-True "PLAY live stereo OUT meter lit at 0.0 dB (DirectSound + generated tone)" ($metrics.playLitUnity -gt 0) ("lit=$($metrics.playLitUnity)")
+    Assert-True "PLAY double-click snapped back to live 0.0 dB meter" ($metrics.playLitSnapped -gt 0) ("lit=$($metrics.playLitSnapped)")
+    Assert-Equal "PLAY MUTE zeroes twin OUT meters" 0 $metrics.playLitMuted
+    Assert-True "PLAY unmute restores live OUT meters" ($metrics.playLitUnmuted -gt 0) ("lit=$($metrics.playLitUnmuted)")
+    Assert-True "BUILD live stereo OUT meter lit at 0.0 dB" ($metrics.buildLitUnity -gt 0) ("lit=$($metrics.buildLitUnity)")
+    Assert-Equal "BUILD fader dragged to OFF zeroes twin OUT meters" 0 $metrics.buildLitOff
+    Assert-True "BUILD double-click snapped back to live 0.0 dB meter" ($metrics.buildLitSnapped -gt 0) ("lit=$($metrics.buildLitSnapped)")
+    Assert-Equal "BUILD MUTE zeroes twin OUT meters" 0 $metrics.buildLitMuted
+    Assert-True "BUILD unmute restores live OUT meters" ($metrics.buildLitUnmuted -gt 0) ("lit=$($metrics.buildLitUnmuted)")
+
+    $settings1 = Read-Json (Join-Path $root "volum-settings.json")
+    Assert-True "volum-settings.json written after mastervolume pass" ($null -ne $settings1)
+    if ($settings1) {
+      $mv1 = [double]$settings1.masterVolume
+      Assert-True ("persisted non-unity masterVolume after drag ({0:F1} dB)" -f $mv1) ($mv1 -lt -1.5 -and $mv1 -gt -25.0)
+      Assert-Equal "persisted masterMute is false after unmute" $false $settings1.masterMute
+      Assert-Equal "ended in BUILD view" "build" $settings1.volumUiMode
+    }
+
+    # --- PHASE 3: RELAUNCH PERSISTENCE + PRESET/SOUND ISOLATION ---
+    $run2 = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 3 -Drive {
+      param($proc)
+      $plug = [VoLumE2eUi]::PlugWindow($proc.MainWindowHandle)
+      if ($plug -eq [IntPtr]::Zero) { throw "IPlugWndClass not found on relaunch" }
+      # Switch to PLAY and click Sound 01 (SLO Crunch) to prove sound/preset recall keeps masterVolume
+      [VoLumE2eUi]::Click($plug, 743, 23)
+      Start-Sleep -Milliseconds 400
+      [VoLumE2eUi]::Click($plug, 780, 175)
+      Start-Sleep -Milliseconds 600
+      return "ok"
+    }
+    Assert-True "mastervolume relaunch opened" $run2.started
+    Assert-True "mastervolume relaunch closed gracefully" $run2.graceful
+    $settings2 = Read-Json (Join-Path $root "volum-settings.json")
+    if ($settings1 -and $settings2) {
+      Assert-True ("Sound recall changed active preset ({0} -> {1})" -f $settings1.volumActivePresetId, $settings2.volumActivePresetId) ($settings2.volumActivePresetId -ne $settings1.volumActivePresetId)
+      $diffDb = [Math]::Abs([double]$settings2.masterVolume - [double]$settings1.masterVolume)
+      Assert-True ("masterVolume survives restart and Sound recall ({0:F1} -> {1:F1} dB)" -f $settings1.masterVolume, $settings2.masterVolume) ($diffDb -lt 0.05)
+      Assert-Equal "masterMute survives restart and Sound recall" $settings1.masterMute $settings2.masterMute
+    }
+
+    if ($VideoOut) {
+      $vidDir = Split-Path -Parent $VideoOut
+      if ($vidDir) { New-Item -ItemType Directory -Path $vidDir -Force | Out-Null }
+      $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+      Assert-True "ffmpeg available to encode video" ([bool]$ffmpeg)
+      if ($ffmpeg -and $script:mvFrameIdx -gt 0) {
+        & $ffmpeg -y -framerate 10 -i (Join-Path $framesDir "frame_%05d.bmp") -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart $VideoOut 2>&1 | Select-Object -Last 6 | Out-Host
+        $vidOk = (Test-Path $VideoOut) -and ((Get-Item $VideoOut).Length -gt 1024)
+        Assert-True ("encoded video {0} ({1} frames)" -f $VideoOut, $script:mvFrameIdx) $vidOk
+      }
+    }
+  }
+  finally {
+    try { [VoLumE2eUi]::StopWav() } catch {}
+    if (-not $KeepSandbox) { Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+# --------------------------------------------------------------------------
 
 Get-Process -Name VoLum, VoLum_x64 -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
@@ -2510,6 +2855,7 @@ if ($Scenario -in @("all", "packrestore")) { Test-PackRestore }
 if ($Scenario -in @("all", "chrome")) { Test-Chrome }
 if ($Scenario -in @("all", "midi")) { Test-Midi }
 if ($Scenario -in @("all", "import")) { Test-Import }
+if ($Scenario -in @("all", "mastervolume")) { Test-MasterVolume }
 
 Write-Host ""
 if ($script:Failures.Count -eq 0) {
