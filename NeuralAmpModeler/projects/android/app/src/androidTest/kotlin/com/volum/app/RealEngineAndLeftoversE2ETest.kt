@@ -101,6 +101,33 @@ class RealEngineAndLeftoversE2ETest {
         rule.onNode(hasFeatureId("nav.section.pre")).performClick()
         rule.waitForIdle()
         assertEquals(Section.PRE, store.current.ui.section)
+        assertEquals(
+            "Octaver editor on SLO Crunch must not show NAM 1 capture menu",
+            0,
+            rule.onAllNodes(hasFeatureId("pre.nam1.capture")).fetchSemanticsNodes(atLeastOneRootRequired = false).size,
+        )
+        assertEquals(
+            "Octaver editor on SLO Crunch must not show NAM 2 capture menu",
+            0,
+            rule.onAllNodes(hasFeatureId("pre.nam2.capture")).fetchSemanticsNodes(atLeastOneRootRequired = false).size,
+        )
+        assertEquals(
+            "PRE padlock must stay visible on Octaver",
+            1,
+            rule.onAllNodes(hasFeatureId("pre.lock")).fetchSemanticsNodes(atLeastOneRootRequired = false).size,
+        )
+        rule.onNode(hasFeatureId("pre.card.nam1")).performClick()
+        rule.waitForIdle()
+        assertEquals(
+            "NAM 1 editor must show only NAM 1 capture menu",
+            1,
+            rule.onAllNodes(hasFeatureId("pre.nam1.capture")).fetchSemanticsNodes(atLeastOneRootRequired = false).size,
+        )
+        assertEquals(
+            "NAM 1 editor must not show NAM 2 capture menu",
+            0,
+            rule.onAllNodes(hasFeatureId("pre.nam2.capture")).fetchSemanticsNodes(atLeastOneRootRequired = false).size,
+        )
 
         rule.onNode(hasFeatureId("nav.section.post")).performClick()
         rule.waitForIdle()

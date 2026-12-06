@@ -77,5 +77,7 @@ object Catalog {
         program to Sound(p.ampId, p.id)
     }.toMap()
 
-    fun defaultRig(amp: Amp): Rig = Rig(cab = if (amp.custom) Cab.NONE else Cab.G12)
+    fun defaultRig(amp: Amp): Rig = Rig(
+        cab = if (!amp.custom) Cab.G12 else Reducer.snapCabForChannel(amp, 0, Cab.NONE),
+    )
 }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -71,6 +72,7 @@ import com.volum.design.theme.VText
 import com.volum.design.theme.VoLumColors
 import com.volum.design.theme.VoLumType
 import com.volum.design.theme.withOpacity
+import kotlin.math.roundToInt
 
 private val SoundPitch = 56.dp
 
@@ -109,13 +111,29 @@ internal fun inputProblem(s: VoLumState): String = when {
     else -> "No input: the USB interface was unplugged."
 }
 
-/** The shared moving stage; a recall that changes the amp crossfades between the two arts. */
+private data class StageTarget(val mainArt: ArtRef?, val mainName: String, val supArt: ArtRef?, val supName: String, val dual: Boolean)
+
+/** The shared moving stage; a recall that changes the amp crossfades between the two arts. In Dual Amp, MAIN and SUPPORT sit side by side like desktop `VoLumPlaySurface`. */
 @Composable
 private fun Stage(c: Ctx, modifier: Modifier) {
-    val amp = c.s.amp
+    val s = c.s
+    val amp = s.amp
+    val supportAmp = if (s.dual) s.library.amp(s.rig.support.ampId) else null
     val input = remember(c.tel) { ArtInput { c.tel.value } }
-    Crossfade(amp?.let { ArtRef.of(it) }, modifier.ids("play.art"), tween(RecallMs), label = "stage") { art ->
-        if (art != null) PlayStagePanel(art, input, Modifier.fillMaxSize(), animate = c.s.signal.animateArt)
+    Crossfade(
+        StageTarget(amp?.let { ArtRef.of(it) }, amp?.name ?: "", supportAmp?.let { ArtRef.of(it) }, supportAmp?.name ?: "", s.dual),
+        modifier.ids("play.art"),
+        tween(RecallMs),
+        label = "stage",
+    ) { target ->
+        if (target.dual && target.mainArt != null && target.supArt != null) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayStagePanel(target.mainArt, input, Modifier.weight(1f).fillMaxHeight(), support = false, role = "MAIN - ${target.mainName}", animate = s.signal.animateArt)
+                PlayStagePanel(target.supArt, input, Modifier.weight(1f).fillMaxHeight(), support = true, role = "SUPPORT - ${target.supName}", animate = s.signal.animateArt)
+            }
+        } else if (target.mainArt != null) {
+            PlayStagePanel(target.mainArt, input, Modifier.fillMaxSize(), animate = s.signal.animateArt)
+        }
     }
 }
 
@@ -147,28 +165,41 @@ private fun SoundBanner(c: Ctx) {
     }
 }
 
+/** Desktop `PlayStompCanBypass`: NAM 1 / NAM 2 stomps can only bypass when a capture is loaded in that slot. */
+internal fun playStompAvailable(block: PreBlock, s: VoLumState): Boolean = when (block) {
+    PreBlock.NAM1 -> s.param(Param.NAM1_CAPTURE).roundToInt() > 0
+    PreBlock.NAM2 -> s.param(Param.NAM2_CAPTURE).roundToInt() > 0
+    PreBlock.PITCH, PreBlock.COMP -> true
+}
+
 @Composable
 private fun Stomps(c: Ctx) {
     Row(Modifier.fillMaxWidth().height(112.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        PreBlock.entries.forEach { b -> Stomp(c, b.motif, stompLabel(b, c.s), b.onParam, "play.stomp.${b.key}", pitchVariant(b, c.s), Modifier.weight(1f)) }
+        PreBlock.entries.forEach { b ->
+            Stomp(c, b.motif, stompLabel(b, c.s), b.onParam, "play.stomp.${b.key}", variant = 0, available = playStompAvailable(b, c.s), modifier = Modifier.weight(1f))
+        }
         Spacer(Modifier.width(6.dp).fillMaxHeight().drawBehind {
             drawLine(VoLumColors.Frame, androidx.compose.ui.geometry.Offset(size.width / 2, 8.dp.toPx()), androidx.compose.ui.geometry.Offset(size.width / 2, size.height - 8.dp.toPx()), 1.dp.toPx())
         })
-        PostBlock.entries.forEach { b -> Stomp(c, b.motif, postCard(b), b.onParam, "play.stomp.${b.key}", 0, Modifier.weight(1f)) }
+        PostBlock.entries.forEach { b ->
+            Stomp(c, b.motif, postCard(b), b.onParam, "play.stomp.${b.key}", variant = 0, available = true, modifier = Modifier.weight(1f))
+        }
     }
 }
 
 /**
  * One card per pedal. The face (its motif and lamp) is the footswitch: a tap
  * turns the pedal on or off and the card shows it, lit and teal-framed or ghosted.
- * The footer with the pencil is the explicit way into that pedal's BUILD editor.
+ * Empty NAM slots disable the footswitch (matching desktop `VoLumPlaySurface`) while
+ * keeping the pencil footer open so the user can jump to BUILD to pick a capture.
  */
 @Composable
-private fun Stomp(c: Ctx, motif: Motif, label: String, p: Param, id: String, variant: Int, modifier: Modifier) {
-    val on = c.s.on(p)
+private fun Stomp(c: Ctx, motif: Motif, label: String, p: Param, id: String, variant: Int, available: Boolean, modifier: Modifier) {
+    val on = c.s.on(p) && available
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val edge = when {
+        !available -> VoLumColors.Frame.withOpacity(0.55f)
         pressed -> if (on) VoLumColors.Teal else VoLumColors.GoldDim
         on -> VoLumColors.TealDim
         else -> VoLumColors.Frame
@@ -176,11 +207,12 @@ private fun Stomp(c: Ctx, motif: Motif, label: String, p: Param, id: String, var
     Column(modifier.fillMaxHeight().panelDepth(4.dp).hairlineFrame(edge, radius = 4.dp).cornerBrackets(edge, 8.dp, 4.dp)) {
         Box(
             Modifier.ids(id).weight(1f).fillMaxWidth()
-                .toggleable(on, source, indication = LocalIndication.current, role = Role.Switch) { c.d(Action.ToggleParam(p)) }
+                .alpha(if (available) 1f else 0.38f)
+                .toggleable(on, source, indication = LocalIndication.current, enabled = available, role = Role.Switch) { c.d(Action.ToggleParam(p)) }
                 .desc(label),
         ) {
             MotifArt(motif, on, Modifier.fillMaxSize().padding(start = 4.dp, end = 4.dp, top = 4.dp), variant)
-            VoLumLed(on, Modifier.align(Alignment.TopEnd).padding(3.dp))
+            if (available) VoLumLed(on, Modifier.align(Alignment.TopEnd).padding(3.dp))
         }
         Row(
             Modifier.ids("play.stomp.edit").fillMaxWidth().height(48.dp).clickable(role = Role.Button, onClickLabel = "Edit $label") { c.d(Action.EditStomp(p)) }

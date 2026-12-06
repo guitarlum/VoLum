@@ -112,6 +112,7 @@ private fun HeroLane(amp: HeroAmp, role: String, focused: Boolean, accent: Color
             VText(amp.name, Modifier.weight(1f).padding(horizontal = 3.dp), style = VoLumType.label(12.sp), textAlign = TextAlign.Center)
             trailing()
         }
+        chip?.invoke(this)
     }
 }
 

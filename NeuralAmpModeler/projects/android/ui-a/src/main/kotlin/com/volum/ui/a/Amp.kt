@@ -23,6 +23,7 @@ import com.volum.core.KnobRows
 import com.volum.core.Lane
 import com.volum.core.Overlay
 import com.volum.core.Param
+import com.volum.core.Reducer
 import com.volum.design.art.ArtRef
 import com.volum.design.components.HeroAmp
 import com.volum.design.components.VoLumBrassButton
@@ -114,12 +115,21 @@ private fun CabRow(c: Ctx, support: Boolean, amp: Amp?) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
         Caption("CAB", color = if (support) VoLumColors.Teal else VoLumColors.GoldDim)
         val cab = if (support) s.rig.support.cab else s.rig.cab
+        val channel = if (support) s.rig.support.channel else s.rig.channel
         listOf(Cab.NONE, Cab.G12, Cab.G65, Cab.V30).forEach { k ->
             val id = if (support) "dual.support.cab" else "amp.cab.${k.name.lowercase()}"
-            VoLumBrassButton(cabLabel(amp, k), cab == k, { c.d(if (support) Action.SelectSupportCab(k) else Action.SelectCab(k)) }, Modifier.ids(id), minWidth = if (k == Cab.NONE) 64.dp else 52.dp)
+            val enabled = Reducer.cabSlotAvailable(amp, channel, k)
+            val label = if (!enabled && k != Cab.NONE) "--" else cabLabel(amp, k)
+            VoLumBrassButton(
+                label,
+                cab == k,
+                { c.d(if (support) Action.SelectSupportCab(k) else Action.SelectCab(k)) },
+                Modifier.ids(id),
+                enabled = enabled,
+                minWidth = if (k == Cab.NONE) 64.dp else 52.dp,
+            )
         }
-        val channel = if (support) s.rig.support.channel else s.rig.channel
-        val irAllowed = channel in (amp?.noCabChannels ?: emptySet())
+        val irAllowed = Reducer.cabSlotAvailable(amp, channel, Cab.CUSTOM_IR)
         val irIds = when {
             !irAllowed -> if (support) "dual.support.cab.custom_ir_disabled" else "amp.cab.custom_ir_disabled"
             support -> "dual.support.cab.custom_ir"

@@ -66,12 +66,18 @@ internal fun postCard(b: PostBlock): String = when (b) {
     PostBlock.TREM -> "TREM"
 }
 
-/** PLAY stomp and chain-card label: the capture's short name on the NAM slots, as the desktop prints it. */
+/** PLAY stomp label: fixed "PITCH" (matching desktop `VoLumPlaySurface`) and the capture's short name on NAM slots. */
 internal fun stompLabel(b: PreBlock, s: VoLumState): String = when (b) {
     PreBlock.PITCH -> "PITCH"
     PreBlock.COMP -> "COMP"
     PreBlock.NAM1 -> captureName(s, 1).takeIf { it != "EMPTY" } ?: "NAM 1"
     PreBlock.NAM2 -> captureName(s, 2).takeIf { it != "EMPTY" } ?: "NAM 2"
+}
+
+/** BUILD chain-card label: Pitch switches between "PITCH" (Transpose) and "OCT" (Octaver), matching desktop `VoLumTriptych`. */
+internal fun preCardLabel(b: PreBlock, s: VoLumState): String = when (b) {
+    PreBlock.PITCH -> if (s.param(Param.PITCH_MODE) == 1.0) "OCT" else "PITCH"
+    else -> stompLabel(b, s)
 }
 
 internal val PreBlock.motif: Motif

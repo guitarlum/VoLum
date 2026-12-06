@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,9 +28,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,9 +49,10 @@ import com.volum.design.art.Motif
 import com.volum.design.components.LockFace
 import com.volum.design.components.MotifArt
 import com.volum.design.components.VoLumBanner
+import com.volum.design.components.VoLumGlyph
+import com.volum.design.components.VoLumIcon
 import com.volum.design.components.VoLumLed
 import com.volum.design.components.VoLumBannerKind
-import com.volum.design.components.VoLumBlockHeader
 import com.volum.design.components.VoLumPowerSwitch
 import com.volum.design.components.VoLumSelectionStyle
 import com.volum.design.components.VoLumSubModePill
@@ -64,6 +69,7 @@ import com.volum.design.theme.VText
 import com.volum.design.theme.VoLumColors
 import com.volum.design.theme.VoLumMotion
 import com.volum.design.theme.VoLumType
+import com.volum.design.theme.withOpacity
 
 @Composable
 internal fun BuildSurface(c: Ctx) {
@@ -113,14 +119,14 @@ private fun ChainStrip(c: Ctx) {
     val s = c.s
     val inPre = s.ui.section == Section.PRE
     val inPost = s.ui.section == Section.POST
-    Row(Modifier.fillMaxWidth().height(90.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().height(102.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier.weight(4.4f).fillMaxHeight().volumSectionFrame(s.locks.pre != null, expanded = inPre).preCrosshatch().padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            SectionCap("PRE", inPre, s.locks.pre != null, "nav.section.pre") { c.d(Action.SetSection(Section.PRE)) }
+            SectionCap(c, Section.PRE)
             PreBlock.entries.forEach { b ->
-                ChainCard(c, b.motif, stompLabel(b, s), b.onParam, inPre && s.ui.preFocus == b, "pre.card.${b.key}", pitchVariant(b, s)) { c.d(Action.FocusPre(b)) }
+                ChainCard(c, b.motif, preCardLabel(b, s), b.onParam, inPre && s.ui.preFocus == b, "pre.card.${b.key}", pitchVariant(b, s)) { c.d(Action.FocusPre(b)) }
             }
         }
         AmpTile(c, Modifier.weight(1.75f).fillMaxHeight())
@@ -131,7 +137,7 @@ private fun ChainStrip(c: Ctx) {
             PostBlock.entries.forEach { b ->
                 ChainCard(c, b.motif, postCard(b), b.onParam, inPost && s.ui.postFocus == b, "post.card.${b.key}", 0) { c.d(Action.FocusPost(b)) }
             }
-            SectionCap("POST", inPost, s.locks.post != null, "nav.section.post") { c.d(Action.SetSection(Section.POST)) }
+            SectionCap(c, Section.POST)
         }
     }
 }
@@ -169,20 +175,67 @@ private fun RowScope.ChainCard(c: Ctx, motif: Motif, label: String, p: Param, fo
     }
 }
 
-/** The PRE / POST end of the chain: selects the whole section; its padlock shows a section lock at a glance. */
+/**
+ * The PRE / POST end of the chain, matching the desktop triptych section header:
+ * top 48 dp opens the section; bottom 48 dp holds the section's single interactive
+ * padlock (plus the store-to-amp arrow when locked and dirty), accessible from PRE,
+ * AMP, and POST alike rather than duplicated inside individual block editors.
+ */
 @Composable
-private fun SectionCap(label: String, selected: Boolean, locked: Boolean, id: String, onClick: () -> Unit) {
+private fun SectionCap(c: Ctx, section: Section) {
+    val isPre = section == Section.PRE
+    val key = if (isPre) "pre" else "post"
+    val label = key.uppercase()
+    val selected = c.s.ui.section == section
+    val locked = (if (isPre) c.s.locks.pre else c.s.locks.post) != null
+    val dirty = locked && Reducer.lockDiffers(c.s, section)
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    Column(
-        Modifier.ids(id).width(48.dp).fillMaxHeight()
-            .clickable(source, indication = null, role = Role.Tab, onClick = onClick)
-            .volumSelection(selected, pressed, VoLumSelectionStyle.Brass, radius = 3.dp, inset = 0.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    Column(Modifier.width(if (dirty) 96.dp else 48.dp).fillMaxHeight()) {
+        Box(
+            Modifier.ids("nav.section.$key").fillMaxWidth().height(48.dp)
+                .clickable(source, indication = null, role = Role.Tab, onClickLabel = "Open $label") { c.d(Action.SetSection(section)) }
+                .volumSelection(selected, pressed, VoLumSelectionStyle.Brass, radius = 3.dp, inset = 0.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            VFitText(label, style = VoLumType.label(11.sp, if (selected || locked) VoLumColors.Gold else VoLumColors.GoldDim), minSize = 8.sp)
+        }
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (dirty && !isPre) SectionStoreButton(label, key) { c.d(Action.StoreLock(section)) }
+            SectionLockButton(label, key, locked) { c.d(Action.SetLock(section, !locked)) }
+            if (dirty && isPre) SectionStoreButton(label, key) { c.d(Action.StoreLock(section)) }
+        }
+    }
+}
+
+@Composable
+private fun SectionLockButton(label: String, key: String, locked: Boolean, onToggle: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    LockFace(
+        locked,
+        pressed,
+        Modifier.ids("$key.lock").size(48.dp)
+            .toggleable(value = locked, interactionSource = source, indication = null, role = Role.Switch) { onToggle() }
+            .semantics {
+                contentDescription = if (locked) "Unlock $label" else "Lock $label"
+                stateDescription = if (locked) "Locked" else "Unlocked"
+            },
+    )
+}
+
+@Composable
+private fun SectionStoreButton(label: String, key: String, onStore: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    Box(
+        Modifier.ids("$key.store").size(48.dp)
+            .clickable(source, indication = null, role = Role.Button, onClick = onStore)
+            .semantics { contentDescription = "Store $label to amp" }
+            .drawBehind { if (pressed) drawCircle(VoLumColors.Teal.withOpacity(0.18f), 16.dp.toPx() * 0.46f * 1.6f) },
+        contentAlignment = Alignment.Center,
     ) {
-        VFitText(label, style = VoLumType.label(11.sp, if (selected || locked) VoLumColors.Gold else VoLumColors.GoldDim), minSize = 8.sp)
-        LockFace(locked, false, Modifier.size(20.dp))
+        VoLumIcon(VoLumGlyph.Store, color = if (pressed) VoLumColors.Teal else VoLumColors.TealDim.withOpacity(0.65f))
     }
 }
 
@@ -269,25 +322,12 @@ internal fun BlockTitle(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** The title row of a PRE / POST editor: title, any slot controls, then the section's padlock and store-to-amp arrow. */
+/** The title row of a PRE / POST editor: title plus any block-specific controls (e.g. NAM capture chooser). */
 @Composable
-internal fun EffectHeader(c: Ctx, title: String, section: Section, extra: @Composable RowScope.() -> Unit = {}) {
-    val locked = (if (section == Section.PRE) c.s.locks.pre else c.s.locks.post) != null
-    val key = if (section == Section.PRE) "pre" else "post"
+internal fun EffectHeader(title: String, extra: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         BlockTitle(title, Modifier.weight(1f))
         extra()
-        VoLumBlockHeader(
-            if (locked) "$key LOCKED".uppercase() else key.uppercase(),
-            locked,
-            onLockToggle = { c.d(Action.SetLock(section, !locked)) },
-            modifier = Modifier.width(if (locked && Reducer.lockDiffers(c.s, section)) 206.dp else if (locked) 158.dp else 120.dp),
-            dirty = Reducer.lockDiffers(c.s, section),
-            onStore = { c.d(Action.StoreLock(section)) },
-            storeFirst = section == Section.POST,
-            lockModifier = Modifier.ids("$key.lock"),
-            storeModifier = Modifier.ids("$key.store"),
-        )
     }
 }
 

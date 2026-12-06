@@ -6,6 +6,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -76,7 +77,11 @@ fun HarnessRule.isScreenVisible(screen: ScreenId): Boolean = screen.id in visibl
 
 /** Stable-ish identity of a clickable node across recompositions, for replaying a click path. */
 fun SemanticsNode.signature(): String {
-    config.getOrNull(FeatureIdsKey)?.takeIf { it.isNotEmpty() }?.let { return "f:" + it.joinToString(",") }
+    val clickLabel = config.getOrNull(SemanticsActions.OnClick)?.label?.takeIf { it.isNotBlank() }
+    config.getOrNull(FeatureIdsKey)?.takeIf { it.isNotEmpty() }?.let { ids ->
+        val base = "f:" + ids.joinToString(",")
+        return if (clickLabel != null) "$base@$clickLabel" else base
+    }
     config.getOrNull(SemanticsProperties.TestTag)?.let { return "t:$it" }
     val text = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
     val desc = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")

@@ -196,6 +196,18 @@ if [[ "$E2E_RC" -ne 0 ]] || ! grep -q 'OK (1 test)' "$OUT_DIR/logs/real-e2e-test
   exit 1
 fi
 
+log "Running PreEditorCaptureMenusTest and DesktopParityUiTest"
+for spec in "com.volum.app.PreEditorCaptureMenusTest:OK (1 test)" "com.volum.app.DesktopParityUiTest:OK (6 tests)"; do
+  cls="${spec%%:*}"
+  expected="${spec#*:}"
+  timeout 300 adb -s "$SERIAL" shell am instrument -w -r \
+    -e class "$cls" \
+    com.volum.android.test/androidx.test.runner.AndroidJUnitRunner \
+    < /dev/null >"$OUT_DIR/logs/$cls.log" 2>&1
+  cat "$OUT_DIR/logs/$cls.log"
+  grep -qF "$expected" "$OUT_DIR/logs/$cls.log"
+done
+
 if [[ "$SKIP_HARNESS" -eq 0 ]]; then
   log "Running Signal Flow harness gates (CoverageTest, TouchTargetTest, ReachabilityTest)"
   for cls in com.volum.harness.tests.TouchTargetTest com.volum.harness.tests.CoverageTest com.volum.harness.tests.ReachabilityTest; do

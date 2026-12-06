@@ -131,7 +131,7 @@ class ReachabilityWalker(private val rule: HarnessRule, private val host: Sessio
             host.reset(home(fixture))
             val homeScreens = rule.visibleScreens()
             homeScreens.forEach { reached.putIfAbsent(it, entry(fixture, emptyList())) }
-            val seen = mutableSetOf(homeScreens)
+            val seen = mutableSetOf(homeScreens to clickableFeatureIds())
             var frontier = listOf(Branch(emptyList(), homeScreens))
             for (depth in 1..maxTaps) {
                 val next = mutableListOf<Branch>()
@@ -153,7 +153,7 @@ class ReachabilityWalker(private val rule: HarnessRule, private val host: Sessio
                             dirty = true
                             val path = branch.path + sig
                             screens.filter { it !in reached }.forEach { reached[it] = entry(fixture, path) }
-                            if (seen.add(screens) && depth < maxTaps) next += Branch(path, screens)
+                            if (depth < maxTaps && seen.add(screens to clickableFeatureIds())) next += Branch(path, screens)
                         } else if (host.store.current != beforeState) {
                             dirty = true
                         }
@@ -171,6 +171,12 @@ class ReachabilityWalker(private val rule: HarnessRule, private val host: Sessio
 
     private fun entry(fixture: String, path: List<String>) =
         JSONObject().put("taps", path.size).put("fixture", fixture).put("path", JSONArray(path))
+
+    private fun clickableFeatureIds(): Set<String> =
+        rule.onAllNodes(hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false)
+            .filter { it.isVisible() }
+            .flatMap { it.config.getOrNull(FeatureIdsKey).orEmpty() }
+            .toSet()
 
     private fun clickableSignatures(): List<String> =
         rule.onAllNodes(hasClickAction()).fetchSemanticsNodes(atLeastOneRootRequired = false)

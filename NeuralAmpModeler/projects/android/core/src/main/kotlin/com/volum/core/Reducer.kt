@@ -24,7 +24,9 @@ object Reducer {
         else s.rig { it.copy(cab = Cab.CUSTOM_IR, irId = a.irId, dirty = true) }.pop<Overlay.IrMenu>()
         is Action.SelectSupportIr -> selectSupportIr(s, a.irId)
         is Action.SelectSupportAmp -> s.rig {
-            val cab = if (it.support.cab == Cab.CUSTOM_IR) stockCab(s.library.amp(a.ampId), 0) else it.support.cab
+            val nextAmp = s.library.amp(a.ampId)
+            val cab = if (it.support.cab == Cab.CUSTOM_IR) stockCab(nextAmp, 0)
+            else snapCabForChannel(nextAmp, 0, it.support.cab)
             it.copy(support = it.support.copy(ampId = a.ampId, channel = 0, cab = cab, irId = null), dirty = true)
         }
             .let { if (a.ampId == null) it.ui(it.ui.copy(lane = Lane.MAIN)) else it }
@@ -33,14 +35,14 @@ object Reducer {
             val amp = s.library.amp(s.rig.support.ampId)
             if (amp == null || a.channel !in 0 until amp.channels) s
             else s.rig {
-                val leavesIr = it.support.cab == Cab.CUSTOM_IR && a.channel !in amp.noCabChannels
-                val support = if (leavesIr) it.support.copy(channel = a.channel, cab = stockCab(amp, a.channel), irId = null) else it.support.copy(channel = a.channel)
-                it.copy(support = support, dirty = true)
+                val cab = snapCabForChannel(amp, a.channel, it.support.cab)
+                val irId = if (it.support.cab == Cab.CUSTOM_IR && cab != Cab.CUSTOM_IR) null else it.support.irId
+                it.copy(support = it.support.copy(channel = a.channel, cab = cab, irId = irId), dirty = true)
             }
         }
         is Action.SelectSupportCab -> {
             val amp = s.library.amp(s.rig.support.ampId)
-            if (amp == null || (a.cab == Cab.CUSTOM_IR && (s.rig.support.channel !in amp.noCabChannels || s.rig.support.irId == null))) s
+            if (amp == null || !cabSlotAvailable(amp, s.rig.support.channel, a.cab) || (a.cab == Cab.CUSTOM_IR && s.rig.support.irId == null)) s
             else s.rig { it.copy(support = it.support.copy(cab = a.cab), dirty = true) }
         }
         is Action.SetLock -> setLock(s, a.section, a.locked)
@@ -277,7 +279,7 @@ object Reducer {
         val amp = s.amp ?: return s
         if (ch !in 0 until amp.channels || ch == s.rig.channel) return s
         return s.rig {
-            val cab = if (it.cab == Cab.CUSTOM_IR && ch !in amp.noCabChannels) stockCab(amp, ch) else it.cab
+            val cab = snapCabForChannel(amp, ch, it.cab)
             it.copy(channel = ch, cab = cab, dirty = true)
         }
     }
@@ -317,9 +319,23 @@ object Reducer {
     private fun dropSupportAmp(r: Rig, ampId: String): Rig =
         if (r.support.ampId != ampId) r else r.copy(support = SupportLane(), params = r.params + (Param.DUAL_ON to 0.0))
 
+    /** Whether [cab] can be selected on [amp]'s [channel] (mirrors desktop `VoLumSpeakerRowControl::Selectable`). */
+    fun cabSlotAvailable(amp: Amp?, channel: Int, cab: Cab): Boolean {
+        if (amp == null) return false
+        if (!amp.custom) return true
+        return when (cab) {
+            Cab.NONE, Cab.CUSTOM_IR -> channel in amp.noCabChannels
+            Cab.G12, Cab.G65, Cab.V30 -> amp.files.isEmpty() || amp.files.any { it.channel - 1 == channel && it.cabSlot == cab.ordinal }
+        }
+    }
+
+    /** Keep [cab] if available on [amp]'s [channel]; otherwise snap to the first real cab or No Cab (mirrors desktop `SnapSlotForChannel`). */
+    fun snapCabForChannel(amp: Amp?, channel: Int, cab: Cab): Cab =
+        if (amp == null || cabSlotAvailable(amp, channel, cab)) cab else stockCab(amp, channel)
+
     private fun selectCab(s: VoLumState, cab: Cab): VoLumState {
         val amp = s.amp ?: return s
-        if (cab == Cab.CUSTOM_IR && (s.rig.channel !in amp.noCabChannels || s.rig.irId == null)) return s
+        if (!cabSlotAvailable(amp, s.rig.channel, cab) || (cab == Cab.CUSTOM_IR && s.rig.irId == null)) return s
         return s.rig { it.copy(cab = cab, dirty = true) }
     }
 
