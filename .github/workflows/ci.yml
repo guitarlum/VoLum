@@ -961,6 +961,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
+          cache-dependency-path: |
+            NeuralAmpModeler/projects/android/**/*.gradle.kts
+            NeuralAmpModeler/projects/android/gradle/libs.versions.toml
+            NeuralAmpModeler/projects/android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install Ninja and Clang
         run: sudo apt-get update && sudo apt-get install -y ninja-build clang
@@ -992,11 +997,33 @@ jobs:
       - name: Run Android unit tests and build Signal Flow APK (arm64-v8a + x86_64)
         working-directory: NeuralAmpModeler/projects/android
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew --console=plain \
-            :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest :app:testDebugUnitTest \
-            :engine:assembleDebug :engine:assembleDebugAndroidTest \
-            :app:assembleDebug :app:assembleDebugAndroidTest
+          log_file="$RUNNER_TEMP/gradle-android.log"
+          delays=(15 30 60)
+          max_attempts=4
+          for attempt in $(seq 1 "$max_attempts"); do
+            set +e
+            ./gradlew --console=plain --no-build-cache \
+              :core:test :design:testDebugUnitTest :ui-a:testDebugUnitTest :app:testDebugUnitTest \
+              :engine:assembleDebug :engine:assembleDebugAndroidTest \
+              :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$log_file"
+            rc=${PIPESTATUS[0]}
+            set -e
+            if [[ "$rc" -eq 0 ]]; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt "$max_attempts" ]] && grep -Eiq \
+              '(status code|HTTP response code:) (429|50[0234])|Too Many Requests|Read timed out|Connect timed out|Connection reset|Temporary failure in name resolution|UnknownHostException' \
+              "$log_file"; then
+              delay="${delays[$((attempt - 1))]}"
+              echo "::warning::Gradle attempt ${attempt}/${max_attempts} hit a transient repository/network error; retrying in ${delay}s..."
+              ./gradlew --stop >/dev/null 2>&1 || true
+              sleep "$delay"
+            else
+              exit "$rc"
+            fi
+          done
         shell: bash
 
       - name: Verify both Android native ABIs were built
