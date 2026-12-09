@@ -112,10 +112,14 @@ TEST_CASE("Tests, app and VST3 share the Release|x64 optimization props")
   // The tests were built /O2 without /GL and linked without /LTCG while the app
   // and VST3 shipped with both, so the goldens and the realtime budget checked a
   // differently compiled binary. One sheet keeps the flags in lockstep.
+  // Keep full /LTCG rather than /LTCG:incremental (UseFastLinkTimeCodeGeneration):
+  // incremental LTCG reuses .iobj/.ipdb state across partial rebuilds and hits an
+  // intermittent MSVC backend ICE (C1001 in Eigen CoreEvaluators.h) when
+  // makedist-win.bat touches *.cpp between the installer and portable zip passes.
   const std::string props = ReadRepoFile("NeuralAmpModeler/config/VoLum-release-opt.props");
   CHECK(props.find("<WholeProgramOptimization>true</WholeProgramOptimization>") != std::string::npos);
-  CHECK(props.find("<LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>")
-        != std::string::npos);
+  CHECK(props.find("<LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>") != std::string::npos);
+  CHECK(props.find("UseFastLinkTimeCodeGeneration") == std::string::npos);
 
   const char* projects[] = {"NeuralAmpModeler/projects/NeuralAmpModeler-Tests.vcxproj",
                             "NeuralAmpModeler/projects/NeuralAmpModeler-app.vcxproj",
@@ -135,6 +139,7 @@ TEST_CASE("Tests, app and VST3 share the Release|x64 optimization props")
     CHECK(groupTag.find("'Release|x64'") != std::string::npos);
     // A project-level override would silently undo the shared sheet.
     CHECK(proj.find("<WholeProgramOptimization>false") == std::string::npos);
+    CHECK(proj.find("<LinkTimeCodeGeneration>") == std::string::npos);
   }
 }
 
