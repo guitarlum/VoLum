@@ -5,8 +5,11 @@
   Release|x64, after Microsoft.Cpp.props.
 
   The WholeProgramOptimization *property* is read inside Microsoft.Cpp.props, so a sheet imported
-  after it cannot turn on the stock WPO defaults; the ClCompile/Link metadata below set them directly
-  (x64 WPO default link mode is /LTCG:incremental).
+  after it cannot turn on the stock WPO defaults; the ClCompile/Link metadata below set them directly.
+  Use full /LTCG (UseLinkTimeCodeGeneration), not /LTCG:incremental: incremental LTCG reuses
+  .iobj/.ipdb caches across partial rebuilds (such as makedist-win.bat's installer -> portable zip
+  sequence) and intermittently crashes MSVC's backend (C1001 in Utc\src\p2\main.cpp) on Eigen
+  templates.
 -->
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemDefinitionGroup>
@@ -18,7 +21,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
     </ClCompile>
     <Link>
-      <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <OptimizeReferences>true</OptimizeReferences>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
     </Link>
