@@ -10,6 +10,7 @@
 #include "VoLumHeaderChrome.h"
 #include "VoLumMasterVolume.h"
 #include "art/VoLumArtMotion.h"
+#include "art/VoLumFaceStudyDraw.h"
 #include "VoLumNumericEntry.h"
 #include "VoLumPlayLight.h"
 #include "VoLumPlayModel.h"
@@ -1145,6 +1146,7 @@ private:
   void DrawStage(IGraphics& g)
   {
     const IRECT art = ArtRect();
+    const char* studyTitle = nullptr;
     if (mDual)
     {
       const IRECT main = IRECT(art.L, art.T, art.MW() - 4.f, art.B);
@@ -1152,7 +1154,7 @@ private:
       DrawAmpPanel(g, main, mLiveAmpName, mLiveArt, mCustomArt, false);
       DrawAmpPanel(g, support, mSupportName, mSupportArt, mSupportCustom, true);
     }
-    else
+    else if (!(studyTitle = mFaceStudy.Draw(g, art, mAnimateArt ? mArtMotion.m : volumart::ArtMotion{})))
       DrawAmpPanel(g, art, mLiveAmpName, mLiveArt, mCustomArt, false);
 
     const int active = ActiveRow();
@@ -1172,12 +1174,13 @@ private:
     const IText titleText = VoLumType::Display(32.f, VoLumColors::TEXT_BRIGHT, EAlign::Near);
     const IRECT titleRect(titleL, banner.T + 4.f, banner.R - 120.f, banner.B - 4.f);
     g.PathClipRegion(titleRect);
-    g.DrawText(titleText, title.c_str(), titleRect);
+    const char* label = studyTitle ? studyTitle : title.c_str();
+    g.DrawText(titleText, label, titleRect);
     g.PathClipRegion();
     if (!secondary.empty())
     {
       IRECT measured = titleRect;
-      g.MeasureText(titleText, title.c_str(), measured);
+      g.MeasureText(titleText, label, measured);
       const float sx = std::min(titleRect.L + measured.W() + 14.f, titleRect.R - 90.f);
       g.DrawText(VoLumType::Label(10.f, VoLumColors::TEAL_DIM, EAlign::Near), secondary.c_str(),
                  IRECT(sx, banner.T + 20.f, titleRect.R, banner.B - 12.f));
@@ -1981,6 +1984,7 @@ private:
   static constexpr int kArtPerfWindow = 120;
   StageArtSlot mMainArtSlot;
   StageArtSlot mSupportArtSlot;
+  volumart::study::Preview mFaceStudy;
   volumart::ArtMotionState mArtMotion;
   volumart::ArtAnimDebug mArtDebug;
   double mArtDebugClock = 0.0;

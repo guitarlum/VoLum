@@ -263,6 +263,8 @@ Viele Fußcontroller zählen ab 1; dort sind das die Presets 1 bis 5. Das passie
 
 Das Amp-Bild bewegt sich, während du spielst, umso mehr, je härter du spielst, und steht still, wenn du aufhörst. Für ein ruhiges Bild und etwas weniger CPU schalte **Animate art in PLAY** in den [Einstellungen](#signal-tab) aus.
 
+Für diese Vorschau setzt du `VOLUM_PLAY_FACE` vor dem Start der Standalone-App auf den absoluten Pfad einer der acht PNG-Dateien in `NeuralAmpModeler/art/study`. In PLAY mit einem einzelnen Amp siehst du das Bild und seinen Namen. Starte ohne die Variable, um zum gewohnten Bild zurückzukehren. Sounds und gespeicherte Bilder bleiben unverändert.
+
 ## MIDI-Fußcontroller
 
 Ein Fußcontroller ruft deine PLAY-Sounds auf:
