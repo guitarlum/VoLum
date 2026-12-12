@@ -621,7 +621,8 @@ private:
       const float isz = 20.f;
       const IRECT iconArea(
         paddedRow.L + 7.f, paddedRow.MH() - isz / 2.f, paddedRow.L + 7.f + isz, paddedRow.MH() + isz / 2.f);
-      const int art = (c < (int)mCustomArts.size()) ? (mCustomArts[c] % volum::custom::kNumCustomArts) : 0;
+      const int nArts = volum::custom::kNumCustomArts;
+      const int art = (c < (int)mCustomArts.size()) ? (((mCustomArts[c] % nArts) + nArts) % nArts) : 0;
       // DrawFittedLayer (not DrawFittedBitmap) so the art scales with the UI on
       // window resize - see the factory-row note above.
       if (mCustomArtLayers[art] && g.CheckLayer(mCustomArtLayers[art]))

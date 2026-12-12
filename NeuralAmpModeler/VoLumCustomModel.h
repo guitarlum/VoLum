@@ -56,7 +56,7 @@ struct CustomNamFile
 };
 
 // Number of selectable custom-amp fractal-art styles (see DrawCustomAmpArt).
-inline constexpr int kNumCustomArts = 6;
+inline constexpr int kNumCustomArts = 8;
 
 struct CustomAmp
 {

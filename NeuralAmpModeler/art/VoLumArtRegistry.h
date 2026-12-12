@@ -51,7 +51,11 @@ inline constexpr ArtSpec kArtSpecs[kFactoryArtCount] = {
 };
 // clang-format on
 
-// Custom-amp arts share one generic slow turn + pulse (art/VoLumArtCustom.h).
+// Custom-amp arts: styles 0..5 share one generic slow turn + pulse (art/VoLumArtCustom.h),
+// styles 6..7 (Apollonian Orbit & Penrose Prism) have dedicated animators (art/VoLumArtCustomMaple.h).
+inline constexpr int kCustomArtCount = 8;
+inline constexpr int kCustomArtApollonianOrbit = 6;
+inline constexpr int kCustomArtPenrosePrism = 7;
 inline constexpr bool kCustomArtAnimate = true;
 
 constexpr bool ArtAnimates(int fractalCase)

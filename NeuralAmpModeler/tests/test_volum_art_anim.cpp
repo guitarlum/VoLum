@@ -1,8 +1,10 @@
 #include "third_party/doctest.h"
 
 #include "../VoLumAmpeteCatalog.h"
+#include "../VoLumCustomModel.h"
 #include "../VoLumPlayLight.h"
 #include "../art/VoLumArtLaneFit.h"
+#include "../art/VoLumArtMapleMath.h"
 #include "../art/VoLumArtMotion.h"
 #include "../art/VoLumArtRegistry.h"
 
@@ -284,7 +286,7 @@ TEST_CASE("Art anim: The frame PLAY draws in silence is the exact rest frame")
 
 TEST_CASE("Art anim: Debug frames: energy 0 is rest at any clock, energy 1 lights like playing")
 {
-  for (const char* spec : {"13:0:7.3", "5:0:0", "c3:0:99"})
+  for (const char* spec : {"13:0:7.3", "5:0:0", "c3:0:99", "c6:0:7.3", "c7:0:7.3"})
   {
     INFO(spec);
     const auto d = volumart::ParseArtAnimDebug(spec);
@@ -342,7 +344,9 @@ TEST_CASE("Art anim: VOLUM_ART_ANIM_DEBUG grammar")
 
   // Out of range clamps; malformed stays off.
   CHECK(p("20").art == 14);
-  CHECK(p("c9").art == 5);
+  CHECK(p("c6").art == 6);
+  CHECK(p("c7").art == 7);
+  CHECK(p("c9").art == 7);
   CHECK(p("5:2").energy == 1.f);
   CHECK(p("5:0.5:1:7").pick == 1.f);
   for (const char* bad : {"x", "-1", "5.5", "5:abc", "5:1:soon", "5:1:-2", "5:1:2:3:4", "c", ":1", "5:1:2:x"})
@@ -470,4 +474,153 @@ TEST_CASE("Art anim: Motion noise is deterministic, bounded and smooth")
   CHECK(volumart::Smoothstep(0.f, 1.f, -1.f) == 0.f);
   CHECK(volumart::Smoothstep(0.f, 1.f, 0.5f) == doctest::Approx(0.5f));
   CHECK(volumart::Smoothstep(0.f, 1.f, 2.f) == 1.f);
+}
+
+TEST_CASE("Art anim: Maple custom faces stay wired into custom model, overlay, and dispatch")
+{
+  CHECK(volum::custom::kNumCustomArts == volumart::kCustomArtCount);
+  CHECK(volumart::kCustomArtCount == 8);
+  CHECK(volumart::kCustomArtApollonianOrbit == 6);
+  CHECK(volumart::kCustomArtPenrosePrism == 7);
+
+  const std::string dispatch = ReadText(PluginRoot() / "art" / "VoLumArtDispatch.h");
+  CHECK(dispatch.find("#include \"VoLumArtCustomMaple.h\"") != std::string::npos);
+  CHECK(dispatch.find("ApollonianOrbitAnimator") != std::string::npos);
+  CHECK(dispatch.find("PenrosePrismAnimator") != std::string::npos);
+
+  const std::string fractal = ReadText(PluginRoot() / "VoLumFractalArt.h");
+  CHECK(fractal.find("DrawApollonianOrbitCustom") != std::string::npos);
+  CHECK(fractal.find("DrawPenrosePrismCustom") != std::string::npos);
+
+  const std::string overlay = ReadText(PluginRoot() / "VoLumCustomOverlay.h");
+  CHECK(overlay.find("const int cols = 4;") != std::string::npos);
+  CHECK(overlay.find("const int artCols = 4;") != std::string::npos);
+  CHECK(overlay.find("Apollonian Orbit") != std::string::npos);
+  CHECK(overlay.find("Penrose Prism") != std::string::npos);
+}
+
+TEST_CASE("Art anim: Apollonian Orbit preserves tangency, glides while sounding, and returns to exact rest pose")
+{
+  const auto gasket = volumart::maple::BuildApollonianGasket(0.024f, 84);
+  REQUIRE(gasket.circles.size() >= 40);
+  REQUIRE(gasket.kisses.size() >= 20);
+  CHECK(gasket.circles[0].r == doctest::Approx(1.f));
+  CHECK(gasket.circles[0].k == doctest::Approx(-1.f));
+
+  // Every inner circle lies inside the unit disk; initial chambers are mutually tangent.
+  for (size_t i = 1; i < gasket.circles.size(); ++i)
+  {
+    const auto& c = gasket.circles[i];
+    CHECK(std::isfinite(c.x));
+    CHECK(std::isfinite(c.y));
+    CHECK(c.r > 0.f);
+    CHECK(std::hypot(c.x, c.y) + c.r <= 1.006f);
+  }
+  const auto& c1 = gasket.circles[1];
+  const auto& c2 = gasket.circles[2];
+  const auto& c3 = gasket.circles[3];
+  CHECK(std::hypot(c1.x - c2.x, c1.y - c2.y) == doctest::Approx(c1.r + c2.r).epsilon(0.005));
+  CHECK(std::hypot(c1.x - c3.x, c1.y - c3.y) == doctest::Approx(c1.r + c3.r).epsilon(0.005));
+  CHECK(std::hypot(c2.x - c3.x, c2.y - c3.y) == doctest::Approx(c2.r + c3.r).epsilon(0.005));
+
+  // Drive a real note phrase -> sounding moves chambers while preserving tangency.
+  volum::PlayLight light;
+  volumart::ArtMotionState state;
+  for (int i = 0; i < 60; ++i)
+    Step(light, state, 0.85f);
+  const auto liveM = volumart::LiveArtMotion(state, 106u);
+  REQUIRE_FALSE(liveM.IsRest());
+  const auto liveDrift = volumart::maple::ApollonianDrift(liveM);
+  CHECK(std::hypot(liveDrift.re, liveDrift.im) > 0.05f);
+  CHECK(std::hypot(liveDrift.re, liveDrift.im) < 0.25f);
+
+  const auto m1 = volumart::maple::MobiusCircle(c1, liveDrift.re, liveDrift.im);
+  const auto m2 = volumart::maple::MobiusCircle(c2, liveDrift.re, liveDrift.im);
+  const auto m3 = volumart::maple::MobiusCircle(c3, liveDrift.re, liveDrift.im);
+  CHECK(std::hypot(m1.x - c1.x, m1.y - c1.y) > 0.02f); // visibly moved
+  CHECK(std::hypot(m1.x - m2.x, m1.y - m2.y) == doctest::Approx(m1.r + m2.r).epsilon(0.005)); // tangency preserved
+  CHECK(std::hypot(m1.x - m3.x, m1.y - m3.y) == doctest::Approx(m1.r + m3.r).epsilon(0.005));
+  CHECK(std::hypot(m2.x - m3.x, m2.y - m3.y) == doctest::Approx(m2.r + m3.r).epsilon(0.005));
+  CHECK(std::hypot(m1.x, m1.y) + m1.r == doctest::Approx(1.f).epsilon(0.005));
+
+  // Decay to silence: Apollonian Orbit must return to the EXACT rest pose it started from.
+  for (int i = 0; i < 600; ++i)
+    Step(light, state, 0.f);
+  REQUIRE(state.m.IsRest());
+  REQUIRE(state.m.clock > 0.0);
+  const auto restM = volumart::LiveArtMotion(state, 106u);
+  const auto restDrift = volumart::maple::ApollonianDrift(restM);
+  CHECK(restDrift.re == 0.f);
+  CHECK(restDrift.im == 0.f);
+  for (const auto& c : gasket.circles)
+  {
+    const auto back = volumart::maple::MobiusCircle(c, restDrift.re, restDrift.im);
+    CHECK(back.x == c.x);
+    CHECK(back.y == c.y);
+    CHECK(back.r == c.r);
+  }
+
+  // Quiet near-silence continuity: tiny energy produces tiny drift, no jump.
+  volumart::ArtMotion quiet = volumart::RestMotion(106u);
+  quiet.energy = 0.01f;
+  quiet.clock = 7.3;
+  const auto quietDrift = volumart::maple::ApollonianDrift(quiet);
+  CHECK(std::hypot(quietDrift.re, quietDrift.im) < 0.005f);
+}
+
+TEST_CASE("Art anim: Penrose Prism builds 10-fold P3 rhombuses and keeps selective dark-ground shimmer")
+{
+  const auto tiling = volumart::maple::BuildPenroseP3Tiling(4);
+  REQUIRE(tiling.rhombuses.size() >= 100);
+  int thickCount = 0;
+  int thinCount = 0;
+  for (const auto& rh : tiling.rhombuses)
+  {
+    if (rh.thick)
+      ++thickCount;
+    else
+      ++thinCount;
+    for (int v = 0; v < 4; ++v)
+    {
+      CHECK(std::isfinite(rh.vx[static_cast<size_t>(v)]));
+      CHECK(std::isfinite(rh.vy[static_cast<size_t>(v)]));
+      CHECK(std::hypot(rh.vx[static_cast<size_t>(v)], rh.vy[static_cast<size_t>(v)]) <= 1.02f);
+    }
+    const float chordLen = std::hypot(rh.amX2 - rh.amX1, rh.amY2 - rh.amY1);
+    CHECK(chordLen > 0.01f);
+  }
+  CHECK(thickCount >= 40);
+  CHECK(thinCount >= 30);
+
+  // At rest, shimmer is identically zero at any clock.
+  volumart::ArtMotion rest = volumart::RestMotion(107u);
+  rest.clock = 17.4;
+  for (const auto& rh : tiling.rhombuses)
+    CHECK(volumart::maple::PenroseFacetShimmer(rh, rest) == 0.f);
+
+  // At peak energy, specular shimmer stays selective (< 35% of facets lit at once)
+  // so the dark noir ground never washes out, and rotates across time.
+  volumart::ArtMotion loudA = volumart::RestMotion(107u);
+  loudA.energy = 1.f;
+  loudA.pick = 1.f;
+  loudA.clock = 1.2;
+
+  volumart::ArtMotion loudB = loudA;
+  loudB.clock = 3.1;
+
+  int litA = 0;
+  float totalDiff = 0.f;
+  for (const auto& rh : tiling.rhombuses)
+  {
+    const float sA = volumart::maple::PenroseFacetShimmer(rh, loudA);
+    const float sB = volumart::maple::PenroseFacetShimmer(rh, loudB);
+    CHECK(sA >= 0.f);
+    CHECK(sA <= 1.f);
+    if (sA >= 0.24f)
+      ++litA;
+    totalDiff += std::abs(sA - sB);
+  }
+  CHECK(litA > 0);
+  CHECK(static_cast<float>(litA) / static_cast<float>(tiling.rhombuses.size()) < 0.35f);
+  CHECK(totalDiff > 5.f);
 }
