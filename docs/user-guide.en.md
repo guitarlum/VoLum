@@ -311,7 +311,7 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 ![VoLum custom amp builder](user-guide-custom-amp.png)
 
 1. Click **+** in the **CUSTOM** part of the amp list.
-2. Name the amp and click **+ Add .nam files**.
+2. Name the amp, choose one of the eight faces under **ART** (including **Apollonian Orbit** and **Penrose Prism** in the bottom right), and click **+ Add .nam files**.
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
 4. Click **Save amp**.
 

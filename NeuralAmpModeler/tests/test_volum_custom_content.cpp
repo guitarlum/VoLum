@@ -898,11 +898,44 @@ TEST_CASE("UpdateCustomAmp edits an entry in place instead of appending a duplic
   REQUIRE(UpdateCustomAmp(-1, draft) == -1); // out of range is a no-op
 }
 
-TEST_CASE("kNumCustomArts exposes six selectable styles")
+TEST_CASE("kNumCustomArts exposes eight selectable styles including Maple faces")
 {
-  REQUIRE(volum::custom::kNumCustomArts == 6);
-  const int idx = volum::custom::AddCustomAmp("Star amp", 5);
-  REQUIRE(volum::custom::CustomAmpArt(idx) == 5);
+  using namespace volum::custom;
+  REQUIRE(kNumCustomArts == 8);
+  const int starIdx = AddCustomAmp("Star amp", 5);
+  REQUIRE(CustomAmpArt(starIdx) == 5);
+  const int apolIdx = AddCustomAmp("Apollonian amp", 6);
+  REQUIRE(CustomAmpArt(apolIdx) == 6);
+  const int penIdx = AddCustomAmp("Penrose amp", 7);
+  REQUIRE(CustomAmpArt(penIdx) == 7);
+
+  // Positive and negative wrapping stay inside [0, kNumCustomArts).
+  const int wrapPos = AddCustomAmp("Wrap pos", 14);
+  REQUIRE(CustomAmpArt(wrapPos) == 6);
+  const int wrapNeg = AddCustomAmp("Wrap neg", -1);
+  REQUIRE(CustomAmpArt(wrapNeg) == 7);
+
+  // Editing an existing amp can assign either Maple face in place.
+  CustomAmp edit = CustomAmpAt(starIdx);
+  edit.art = 6;
+  REQUIRE(UpdateCustomAmp(starIdx, edit) == starIdx);
+  REQUIRE(CustomAmpArt(starIdx) == 6);
+  edit.art = 7;
+  REQUIRE(UpdateCustomAmp(starIdx, edit) == starIdx);
+  REQUIRE(CustomAmpArt(starIdx) == 7);
+
+  // Content-store JSON round-trip preserves 6, 7, and unknown future IDs (> 7).
+  for (int id : {6, 7, 9})
+  {
+    CustomAmp src;
+    src.id = "amp_roundtrip_" + std::to_string(id);
+    src.name = "Art " + std::to_string(id);
+    src.art = id;
+    const auto j = volum::content::CustomAmpToJson(src);
+    CustomAmp dst;
+    REQUIRE(volum::content::CustomAmpFromJson(j, dst));
+    CHECK(dst.art == id);
+  }
 }
 
 // ---- F5 preset capture/recall hooks + owner routing -------------------------

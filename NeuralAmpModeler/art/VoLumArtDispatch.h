@@ -9,6 +9,7 @@
 #include "VoLumArtBadCat.h"
 #include "VoLumArtBrunetti.h"
 #include "VoLumArtCustom.h"
+#include "VoLumArtCustomMaple.h"
 #include "VoLumArtDiezelHerbert.h"
 #include "VoLumArtFryette.h"
 #include "VoLumArtHkTriamp.h"
@@ -77,6 +78,11 @@ inline std::unique_ptr<ArtAnimator> MakeCustomArtAnimator(int style, bool ignore
 {
   if (!ignoreFlag && !kCustomArtAnimate)
     return nullptr;
-  return std::make_unique<art::CustomArtAnimator>(style, std::move(paint));
+  const int idx = ((style % kCustomArtCount) + kCustomArtCount) % kCustomArtCount;
+  if (idx == kCustomArtApollonianOrbit)
+    return std::make_unique<art::ApollonianOrbitAnimator>(std::move(paint));
+  if (idx == kCustomArtPenrosePrism)
+    return std::make_unique<art::PenrosePrismAnimator>(std::move(paint));
+  return std::make_unique<art::CustomArtAnimator>(idx, std::move(paint));
 }
 } // namespace volumart

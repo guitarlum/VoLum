@@ -22,6 +22,7 @@
 #   dialog-open     fake zenity open; cancel leaves the library
 #   dialog-import   no zenity, fake kdialog returns two IRs; cancel imports nothing
 #   dialog-builder  fake zenity returns one .nam; the draft lists it; cancel does not
+#   custom-art      Maple custom faces (Apollonian Orbit & Penrose Prism): picker, PLAY motion, rest pose, dark ground
 #
 # MIDI needs /dev/snd/seq (snd-seq, or snd-virmidi which pulls it in). The script
 # tries `sudo -n modprobe`. A missing sequencer fails the midi scenario.
@@ -1478,6 +1479,269 @@ scenario_dialog_builder() {
   end_session
 }
 
+scenario_custom_art() {
+  LEG=custom-art
+  echo ""
+  echo "[custom-art] Maple custom faces: picker save, PLAY motion, rest return, Penrose dark ground"
+  begin_session custom-art || { check "session started" 0; return; }
+  prepare_build
+
+  # 1) Picker: save two custom amps picking tiles 6 (Apollonian Orbit) and 7 (Penrose Prism).
+  local nam1="$SESS/V30-MapleA-1.nam"
+  local nam2="$SESS/V30-MapleB-1.nam"
+  cp "$ROOT/rigs/Sebago Texas Flood/G12-Sbgo-1.nam" "$nam1"
+  cp "$ROOT/rigs/THC Sunset/G12-THC-1.nam" "$nam2"
+
+  dialog_env zenity "$nam1" 0
+  launch
+  local id
+  id=$(wait_gfx || true)
+  check "builder launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
+  sleep 2
+  click_at 156 579 0.8
+  click_at 200 121 0.6
+  xdotool type --delay 20 "Maple Orbit"
+  sleep 0.2
+  xdotool key Return
+  sleep 0.4
+  click_at 277 162 0.8
+  click_at 698 229 0.5
+  shot "$SESS/picker-apol.png"
+  click_at 656 526 1.0
+  shot "$SESS/after-save-apol.png"
+  quit_app term >/dev/null
+  LAUNCH_ENV=()
+
+  dialog_env zenity "$nam2" 0
+  launch
+  id=$(wait_gfx || true)
+  check "second builder launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
+  sleep 2
+  click_at 142 545 0.8
+  click_at 200 121 0.6
+  xdotool type --delay 20 "Maple Prism"
+  sleep 0.2
+  xdotool key Return
+  sleep 0.4
+  click_at 277 162 0.8
+  # Click tile 6 (Apollonian Orbit), then press Right arrow (XTest) to land on tile 7 (Penrose Prism).
+  click_at 698 229 0.4
+  xdotool key Right
+  sleep 0.4
+  shot "$SESS/picker-penrose.png"
+  click_at 656 526 1.0
+  shot "$SESS/after-save-penrose.png"
+  quit_app term >/dev/null
+  LAUNCH_ENV=()
+
+  local saved_arts=""
+  if [[ -f "$DATA/content/volum-content.json" ]]; then
+    saved_arts=$(python3 - "$DATA/content/volum-content.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+arts = sorted(int(a.get("art", -1)) for a in doc.get("customAmps", []))
+print(",".join(str(x) for x in arts))
+PY
+)
+  fi
+  check "picker saved Apollonian Orbit (6) and Penrose Prism (7)" "$([[ "$saved_arts" == "6,7" ]] && echo 1 || echo 0)" "saved_arts=$saved_arts"
+
+  # 2) Non-debug PLAY check: the saved custom amp (Maple Prism, art 7) renders directly in PLAY without debug env.
+  json_py "$DATA/volum-settings.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+j = json.load(open(p))
+j["volumUiMode"] = "play"
+j["buildTipSeen"] = True
+json.dump(j, open(p, "w"))
+PY
+  launch
+  id=$(wait_gfx || true)
+  if [[ -n "$id" ]]; then
+    sleep 1.6
+    shot "$SESS/saved-play.png"
+  fi
+  quit_app term >/dev/null
+
+  # 3) PLAY pixel proofs for c6 (Apollonian Orbit) and c7 (Penrose Prism),
+  #    including equal-energy/equal-pick clock-only motion, localized near-silence
+  #    core continuity, and separate core + crystal dark-ground checks.
+  capture_art_spec() {
+    local spec="$1" outpng="$2"
+    LAUNCH_ENV=("VOLUM_ART_ANIM_DEBUG=$spec")
+    launch
+    local gid
+    gid=$(wait_gfx || true)
+    if [[ -n "$gid" ]]; then
+      sleep 1.4
+      shot "$outpng"
+    fi
+    quit_app term >/dev/null
+    LAUNCH_ENV=()
+  }
+
+  capture_art_spec "c6:off" "$SESS/c6-off.png"
+  capture_art_spec "c6:0:7.3" "$SESS/c6-rest.png"
+  capture_art_spec "c6:0.01:7.3" "$SESS/c6-quiet.png"
+  capture_art_spec "c6:0.85:2.4:0.9" "$SESS/c6-live-pick.png"
+  capture_art_spec "c6:0.85:2.4:0.0" "$SESS/c6-live-a.png"
+  capture_art_spec "c6:0.85:5.2:0.0" "$SESS/c6-live-b.png"
+
+  capture_art_spec "c7:off" "$SESS/c7-off.png"
+  capture_art_spec "c7:0:7.3" "$SESS/c7-rest.png"
+  capture_art_spec "c7:0.01:7.3" "$SESS/c7-quiet.png"
+  capture_art_spec "c7:1.0:2.4:1.0" "$SESS/c7-live-pick.png"
+  capture_art_spec "c7:1.0:2.4:0.0" "$SESS/c7-live-a.png"
+  capture_art_spec "c7:1.0:5.2:0.0" "$SESS/c7-live-b.png"
+
+  local metrics
+  metrics=$(python3 - "$SESS" <<'PY'
+import os, subprocess, sys
+
+sess = sys.argv[1]
+W, H = 660, 310
+CROP = f"{W}x{H}+28+72"
+CX, CY = W // 2, H // 2
+
+def load_rgb(name):
+    p = os.path.join(sess, name)
+    if not os.path.isfile(p):
+        return None
+    raw = subprocess.check_output(["convert", p, "-crop", CROP, "+repage", "-depth", "8", "rgb:-"])
+    if len(raw) != W * H * 3:
+        return None
+    return raw
+
+def diff_stats(a, b, max_r=None):
+    if a is None or b is None:
+        return (999, 999.0, 0)
+    max_d = 0
+    sum_d = 0
+    changed_px = 0
+    count_px = 0
+    r2_lim = (max_r * max_r) if max_r is not None else None
+    for y in range(H):
+        dy2 = (y - CY) * (y - CY)
+        row_off = y * W * 3
+        for x in range(W):
+            if r2_lim is not None and (x - CX) * (x - CX) + dy2 > r2_lim:
+                continue
+            i = row_off + x * 3
+            dr = abs(a[i] - b[i])
+            dg = abs(a[i+1] - b[i+1])
+            db = abs(a[i+2] - b[i+2])
+            d = dr if dr >= dg and dr >= db else (dg if dg >= db else db)
+            if d > max_d:
+                max_d = d
+            sum_d += dr + dg + db
+            if d > 8:
+                changed_px += 1
+            count_px += 1
+    mean_d = sum_d / float(max(1, count_px * 3))
+    return (max_d, mean_d, changed_px)
+
+def region_stats(buf, max_r=None):
+    if buf is None:
+        return (255, 0.0, 100.0, 0.0)
+    lumas = []
+    dark = 0
+    white = 0
+    bright_r = 0
+    bright_b = 0
+    bright_n = 0
+    r2_lim = (max_r * max_r) if max_r is not None else None
+    for y in range(H):
+        dy2 = (y - CY) * (y - CY)
+        row_off = y * W * 3
+        for x in range(W):
+            if r2_lim is not None and (x - CX) * (x - CX) + dy2 > r2_lim:
+                continue
+            i = row_off + x * 3
+            r, g, b = buf[i], buf[i+1], buf[i+2]
+            luma = (77 * r + 150 * g + 29 * b) >> 8
+            lumas.append(luma)
+            if luma < 55:
+                dark += 1
+            if r > 235 and g > 235 and b > 235:
+                white += 1
+            if luma > 90:
+                bright_r += r
+                bright_b += b
+                bright_n += 1
+    lumas.sort()
+    n = max(1, len(lumas))
+    med = lumas[n // 2]
+    warm_delta = ((bright_r - bright_b) / float(bright_n)) if bright_n > 0 else 0.0
+    return (med, 100.0 * dark / n, 100.0 * white / n, warm_delta)
+
+imgs = {k: load_rgb(f"{k}.png") for k in [
+    "saved-play",
+    "c6-off", "c6-rest", "c6-quiet", "c6-live-pick", "c6-live-a", "c6-live-b",
+    "c7-off", "c7-rest", "c7-quiet", "c7-live-pick", "c7-live-a", "c7-live-b",
+]}
+
+# Saved custom amp (Maple Prism, art 7) without debug env matches c7 static crystal closely.
+_, saved_play_diff, _ = diff_stats(imgs["saved-play"], imgs["c7-off"], max_r=136)
+
+c6_rest_max, _, _ = diff_stats(imgs["c6-off"], imgs["c6-rest"])
+c6_quiet_max, c6_quiet_mean, c6_quiet_px = diff_stats(imgs["c6-off"], imgs["c6-quiet"])
+_, _, c6_move_px = diff_stats(imgs["c6-off"], imgs["c6-live-pick"])
+_, _, c6_glide_px = diff_stats(imgs["c6-live-a"], imgs["c6-live-b"])
+_, _, _, c6_warm = region_stats(imgs["c6-live-pick"], max_r=136)
+
+c7_rest_max, _, _ = diff_stats(imgs["c7-off"], imgs["c7-rest"])
+c7_qcore_max, c7_qcore_mean, c7_qcore_px = diff_stats(imgs["c7-off"], imgs["c7-quiet"], max_r=34)
+_, _, c7_move_px = diff_stats(imgs["c7-off"], imgs["c7-live-pick"])
+_, _, c7_evolve_px = diff_stats(imgs["c7-live-a"], imgs["c7-live-b"])
+c7_crys_med, c7_crys_dark, c7_crys_white, _ = region_stats(imgs["c7-live-pick"], max_r=136)
+c7_core_med, c7_core_dark, c7_core_white, _ = region_stats(imgs["c7-live-pick"], max_r=34)
+
+print(f"saved_play_diff={saved_play_diff:.3f}")
+print(f"c6_rest_max={c6_rest_max}")
+print(f"c6_quiet_max={c6_quiet_max}")
+print(f"c6_quiet_mean={c6_quiet_mean:.3f}")
+print(f"c6_quiet_px={c6_quiet_px}")
+print(f"c6_move_px={c6_move_px}")
+print(f"c6_glide_px={c6_glide_px}")
+print(f"c6_warm={c6_warm:.1f}")
+print(f"c7_rest_max={c7_rest_max}")
+print(f"c7_qcore_max={c7_qcore_max}")
+print(f"c7_qcore_mean={c7_qcore_mean:.3f}")
+print(f"c7_qcore_px={c7_qcore_px}")
+print(f"c7_move_px={c7_move_px}")
+print(f"c7_evolve_px={c7_evolve_px}")
+print(f"c7_crys_med={c7_crys_med}")
+print(f"c7_crys_dark={c7_crys_dark:.1f}")
+print(f"c7_crys_white={c7_crys_white:.2f}")
+print(f"c7_core_med={c7_core_med}")
+print(f"c7_core_dark={c7_core_dark:.1f}")
+print(f"c7_core_white={c7_core_white:.2f}")
+PY
+)
+  echo "$metrics" | sed 's/^/  /'
+  local saved_play_diff
+  local c6_rest_max c6_quiet_max c6_quiet_mean c6_quiet_px c6_move_px c6_glide_px c6_warm
+  local c7_rest_max c7_qcore_max c7_qcore_mean c7_qcore_px c7_move_px c7_evolve_px
+  local c7_crys_med c7_crys_dark c7_crys_white c7_core_med c7_core_dark c7_core_white
+  eval "$metrics"
+
+  check "Saved Maple custom amp renders in PLAY without debug override" "$(awk -v d="${saved_play_diff:-999}" 'BEGIN{print (d < 2.0) ? 1 : 0}')" "mean_diff=${saved_play_diff:-?}"
+
+  check "Apollonian Orbit returns to exact rest pose at non-zero clock" "$([[ "${c6_rest_max:-999}" -le 2 ]] && echo 1 || echo 0)" "max_diff=${c6_rest_max:-?}"
+  check "Apollonian Orbit stays continuous near silence" "$(awk -v m="${c6_quiet_mean:-999}" 'BEGIN{print (m < 1.5) ? 1 : 0}')" "mean_diff=${c6_quiet_mean:-?} max=${c6_quiet_max:-?} px=${c6_quiet_px:-?}"
+  check "Apollonian Orbit moves visibly in PLAY on sound + pick" "$([[ "${c6_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "changed_px=${c6_move_px:-?}"
+  check "Apollonian Orbit chambers glide across equal-pick clock" "$([[ "${c6_glide_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "changed_px=${c6_glide_px:-?}"
+  check "Apollonian Orbit holds warm gold-and-brass palette" "$(awk -v w="${c6_warm:-0}" 'BEGIN{print (w > 25.0) ? 1 : 0}')" "R-B=${c6_warm:-?}"
+
+  check "Penrose Prism returns to exact rest pose at non-zero clock" "$([[ "${c7_rest_max:-999}" -le 2 ]] && echo 1 || echo 0)" "max_diff=${c7_rest_max:-?}"
+  check "Penrose Prism core stays continuous near silence (no boundary jump)" "$([[ "${c7_qcore_max:-999}" -le 6 && "${c7_qcore_px:-999}" -lt 10 ]] && echo 1 || echo 0)" "core_max=${c7_qcore_max:-?} core_px=${c7_qcore_px:-?} core_mean=${c7_qcore_mean:-?}"
+  check "Penrose Prism animates visibly in PLAY on loud note + pick" "$([[ "${c7_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "changed_px=${c7_move_px:-?}"
+  check "Penrose Prism shimmer and Ammann trains evolve across equal-pick clock" "$([[ "${c7_evolve_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "changed_px=${c7_evolve_px:-?}"
+  check "Penrose Prism crystal and core keep dark ground at loud peak (no white blob)" "$(awk -v cm="${c7_crys_med:-255}" -v cd="${c7_crys_dark:-0}" -v cw="${c7_crys_white:-100}" -v km="${c7_core_med:-255}" -v kd="${c7_core_dark:-0}" -v kw="${c7_core_white:-100}" 'BEGIN{print (cm < 60 && cd > 48.0 && cw < 1.0 && km < 110 && kd > 25.0 && kw < 1.0) ? 1 : 0}')" "crystal(med=${c7_crys_med:-?} dark=${c7_crys_dark:-?}% white=${c7_crys_white:-?}%) core(med=${c7_core_med:-?} dark=${c7_core_dark:-?}% white=${c7_core_white:-?}%)"
+
+  end_session
+}
+
 echo "VoLum Linux standalone end-to-end scenarios"
 echo "  app: $APP"
 echo "  out: $OUT"
@@ -1494,6 +1758,7 @@ want dialog-export && scenario_dialog_export
 want dialog-open && scenario_dialog_open
 want dialog-import && scenario_dialog_import
 want dialog-builder && scenario_dialog_builder
+want custom-art && scenario_custom_art
 
 echo ""
 if [[ -n "$SKIPS" ]]; then

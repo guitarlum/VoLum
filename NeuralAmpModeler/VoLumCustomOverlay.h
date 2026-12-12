@@ -154,7 +154,7 @@ public:
     SetDirty(false);
   }
 
-  // Keyboard nav for the builder art picker (3-column grid). Called by the
+  // Keyboard nav for the builder art picker (4-column grid). Called by the
   // global key handler while this overlay is the focused surface so arrows move
   // the art selection here instead of the amp list behind the overlay. Returns
   // true when it consumed the key.
@@ -162,7 +162,7 @@ public:
   {
     if (mScreen != volum::custom::Screen::Builder)
       return false;
-    const int cols = 3;
+    const int cols = 4;
     const int n = volum::custom::kNumCustomArts;
     int a = std::clamp(mBuilderAmp.art, 0, n - 1);
     if (vk == kVK_LEFT)
@@ -1934,7 +1934,7 @@ private:
                  "Sparse coverage is fine. Stored as a per-amp manifest - your files are never renamed.");
     }
 
-    // ---- RIGHT (top): art picker as a 3x2 gallery -------------------------
+    // ---- RIGHT (top): art picker as a 4x2 gallery -------------------------
     {
       const IRECT artHdr(right.L, right.T, right.R, right.T + 13.f);
       g.DrawText(IText(10.f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "ART", artHdr);
@@ -1942,10 +1942,15 @@ private:
     }
     const float gTop = right.T + 20.f;
     const float gGap = 8.f;
-    const int artCols = 3;
+    const int artCols = 4;
     const float tileW = (right.W() - gGap * (artCols - 1)) / (float)artCols;
     const float artGridH = 150.f;
     const float tileH = (artGridH - gGap) / 2.f;
+    static constexpr const char* kArtTooltips[kNumCustomArts] = {
+      "Use Hexagon Rings for the amp",    "Use Sunburst for the amp",      "Use Phyllotaxis for the amp",
+      "Use Pinwheel for the amp",         "Use Spirograph for the amp",    "Use Hexagram for the amp",
+      "Use Apollonian Orbit for the amp", "Use Penrose Prism for the amp",
+    };
     for (int a = 0; a < kNumCustomArts; a++)
     {
       const int col = a % artCols, rowN = a / artCols;
@@ -1955,9 +1960,8 @@ private:
       if (selArt)
         g.FillRoundRect(IColor(60, 232, 196, 96), t.GetPadded(2.5f), 8.f); // soft gold glow
       g.FillRoundRect(VoLumColors::HERO_BG, t, 6.f);
-      // Same cyan identity as the hero/sidebar; selection is just a brighter
-      // (more opaque) version of the SAME hue - the gold border + badge below
-      // mark the active swatch. No hue shift on select.
+      // Same identity as the hero/sidebar; selection is a brighter (more opaque)
+      // version of the tile - the gold border + badge below mark the active swatch.
       const IColor bright = selArt ? VoLumColors::CUSTOM_ART_BRIGHT
                                    : IColor(150, VoLumColors::CUSTOM_ART_BRIGHT.R, VoLumColors::CUSTOM_ART_BRIGHT.G,
                                             VoLumColors::CUSTOM_ART_BRIGHT.B);
@@ -1973,7 +1977,7 @@ private:
         g.DrawLine(IColor(255, 22, 22, 30), bx - 2.6f, by + 0.2f, bx - 0.7f, by + 2.4f, nullptr, 1.6f);
         g.DrawLine(IColor(255, 22, 22, 30), bx - 0.7f, by + 2.4f, bx + 3.f, by - 2.4f, nullptr, 1.6f);
       }
-      AddHotspot(t, kArtBase + a, "Use this art for the amp");
+      AddHotspot(t, kArtBase + a, kArtTooltips[a]);
     }
 
     // ---- RIGHT (bottom): fixed 4-row coverage grid (DIRECT + 3 cab slots) ---

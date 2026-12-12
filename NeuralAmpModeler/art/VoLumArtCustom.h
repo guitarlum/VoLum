@@ -1,6 +1,8 @@
 #pragma once
 
-// Generic PLAY motion for custom-amp arts (all six DrawCustomAmpArt styles).
+// Generic PLAY motion for custom-amp arts (styles 0..5 of DrawCustomAmpArt).
+// Styles 6..7 (Apollonian Orbit, Penrose Prism) use dedicated animators in
+// VoLumArtCustomMaple.h.
 // Every style is centred and stays inside the inscribed circle (spirograph peak
 // 1.1 * 0.42 * min(w, h)), so the whole art can turn about its centre without
 // clipping. Class C: while sounding the art turns slowly (neighbouring styles in
@@ -21,7 +23,7 @@ class CustomArtAnimator final : public ArtAnimator
 {
 public:
   CustomArtAnimator(int style, CustomArtPaint paint)
-  : mDir((((style % 6) + 6) % 6) % 2 == 0 ? 1.f : -1.f)
+  : mDir((((style % kCustomArtCount) + kCustomArtCount) % kCustomArtCount) % 2 == 0 ? 1.f : -1.f)
   , mPaint(std::move(paint))
   {
   }

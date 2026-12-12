@@ -250,7 +250,7 @@ silence identity.
 
 | Field | Values |
 | --- | --- |
-| `art` | `0`-`14` = factory amp index in sidebar order (`5` H&K TriAmp, `13` Soldano), or `c0`-`c5` = custom-art style |
+| `art` | `0`-`14` = factory amp index in sidebar order (`5` H&K TriAmp, `13` Soldano), or `c0`-`c7` = custom-art style |
 | `energy` | `0`-`1` (glow, bloom and motion as if playing at that level); `off` = the static art, exactly what the toggle-off path draws |
 | `time` | motion seconds (default `0`); `run` = let the motion clock run live |
 | `pick` | `0`-`1` (default `0`); above 0 also stamps one pick 0.05 s ago |

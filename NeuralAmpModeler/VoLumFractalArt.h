@@ -765,9 +765,10 @@ inline void DrawSidebarMiniFractal(IGraphics& g, const IRECT& r, int idx, const 
   }
 }
 
-// Custom-amp art: 4 distinct, instantly-recognizable procedural styles the user
-// assigns in the builder. Scales to the rect, so one generator serves the hero,
-// the sidebar thumbnail, and the builder swatch. artId is taken mod 4.
+// Custom-amp art: 8 distinct, instantly-recognizable procedural styles the user
+// assigns in the builder (0..5 geometric fractals, 6 Apollonian Orbit, 7 Penrose
+// Prism). Scales to the rect, so one generator serves the hero, the sidebar
+// thumbnail, and the builder swatch. artId wraps mod kCustomArtCount.
 inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const IColor& bright, const IColor& dim)
 {
   const float cx = rect.MW(), cy = rect.MH();
@@ -775,7 +776,7 @@ inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const I
   const bool big = scale > 40.f;
   const float tk = big ? 2.f : 1.f;
   const float R = scale * 0.42f;
-  switch (((artId % 6) + 6) % 6)
+  switch (((artId % volumart::kCustomArtCount) + volumart::kCustomArtCount) % volumart::kCustomArtCount)
   {
     case 0: // concentric hexagon rings
     {
@@ -886,6 +887,12 @@ inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const I
       }
       break;
     }
+    case 6: // Apollonian Orbit (warm gold-and-brass nested tangent-circle fractal)
+      volumart::art::DrawApollonianOrbitCustom(g, rect, bright, dim);
+      break;
+    case 7: // Penrose Prism (teal-and-gold aperiodic star crystal)
+      volumart::art::DrawPenrosePrismCustom(g, rect, bright, dim);
+      break;
     default: break;
   }
 }
