@@ -58,8 +58,8 @@ TEST_CASE("PLAY face study: only the eight supplied prints opt in, in pair order
   CHECK_FALSE(Select(""));
   CHECK_FALSE(Select("custom.png"));
   CHECK_FALSE(Select("not-01-Gilded-Bough.png"));
-  const char* titles[] = {"Gilded Bough", "Harlequin", "Silk Strings", "Rose Glass",
-                          "Reed Bank", "Moon Dial", "Gold Dust", "Echo Lace"};
+  const char* titles[] = {
+    "Gilded Bough", "Harlequin", "Silk Strings", "Rose Glass", "Reed Bank", "Moon Dial", "Gold Dust", "Echo Lace"};
   const char* originals[] = {
     "6df399b454a66e667240c955834e47b1a7d0c8d3313a628be85d2a36599a3502",
     "81560ce96218a44e66209c3218140113f17964a167c0128ace47a77b43f74dbb",
