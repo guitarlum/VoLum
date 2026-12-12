@@ -2,13 +2,14 @@
 
 // Pure geometry and motion math for the Maple custom-amp faces:
 //   - Style 6: Apollonian Orbit (asymmetric Complex Descartes circle packing +
-//              tangency-preserving Mobius hyperbolic drift)
+//              singularity-free tangency-preserving Mobius hyperbolic drift)
 //   - Style 7: Penrose Prism (10-fold Robinson-triangle P3 rhombus deflation +
-//              Ammann-bar segments + {10/3} decagram core)
+//              continuous 5-fold Fibonacci-spaced Ammann bars + {10/3} core)
 //
 // No IGraphics dependency so test_volum_art_anim.cpp can verify every invariant
-// directly (tangency preservation, exact rest-pose return, golden-ratio tiling,
-// and bounded specular/aurora budgets).
+// directly (tangency preservation, smooth drift without singularities, exact
+// rest-pose return, continuous collinear Ammann bars, smooth pick fadeout, and
+// bounded specular/aurora budgets).
 
 #include "VoLumArtMotion.h"
 
@@ -25,6 +26,27 @@ inline constexpr float kPi = 3.14159265358979323846f;
 inline constexpr float kTau = 2.f * kPi;
 inline constexpr float kPhi = 1.6180339887498948482f;
 inline constexpr float kInvPhi = 0.6180339887498948482f;
+
+inline constexpr float kApollonianSparkDur = 0.78f;
+inline constexpr float kPenroseWaveDur = 0.86f;
+
+// Smooth pick envelopes (0 at age >= dur, rising rapidly on attack, easing
+// smoothly all the way to 0 before expiration so pick effects never blink out).
+inline float ApollonianPickEnv(float age)
+{
+  if (age < 0.f || age >= kApollonianSparkDur)
+    return 0.f;
+  const float u = age / kApollonianSparkDur;
+  return Smoothstep(0.f, 0.035f, age) * (1.f - u) * (1.f - u);
+}
+
+inline float PenroseWaveEnv(float age)
+{
+  if (age < 0.f || age >= kPenroseWaveDur)
+    return 0.f;
+  const float u = age / kPenroseWaveDur;
+  return Smoothstep(0.f, 0.025f, age) * (1.f - u) * (1.f - u);
+}
 
 // ============================================================================
 // Style 6: Apollonian Orbit (unit-disk Complex Descartes packing + Mobius)
@@ -107,26 +129,36 @@ inline DiskCircle MobiusCircle(const DiskCircle& c, float ax, float ay)
   return out;
 }
 
-// Hyperbolic Mobius drift parameter for Apollonian Orbit.
+// Smooth, singularity-free polar hyperbolic drift for Apollonian Orbit.
 // Strictly (0, 0) whenever m.IsRest() or m.Wake() <= 0, for ANY m.clock value,
 // so the fractal returns to the exact same rest pose it started from.
+// Angular velocity |dtheta/dt| <= 0.75 rad/s and radial modulation stays in
+// [0.44, 1.0], so adjacent-frame displacement is globally smooth and bounded.
 inline Complex2 ApollonianDrift(const ArtMotion& m)
 {
   const float wake = m.Wake();
   if (m.IsRest() || wake <= 0.f)
     return {0.f, 0.f};
   const float t = static_cast<float>(m.clock);
-  const float mag = std::min(0.185f, wake * (0.045f + 0.105f * m.energy + 0.035f * m.pick));
-  const float px = std::cos(t * 0.78f + 0.35f * std::sin(t * 0.33f));
-  const float py = std::sin(t * 0.64f - 0.28f * std::cos(t * 0.45f));
-  const float norm = std::sqrt(px * px + py * py);
-  if (norm <= 1e-6f)
-    return {0.f, 0.f};
-  return {mag * (px / norm), mag * (py / norm)};
+  const float theta = t * 0.62f + 0.45f * std::sin(t * 0.29f);
+  const float radMod = 0.72f + 0.28f * std::cos(t * 0.41f);
+  const float mag = std::min(0.185f, wake * (0.045f + 0.105f * m.energy + 0.035f * m.pick)) * radMod;
+  return {mag * std::cos(theta), mag * std::sin(theta)};
+}
+
+// Bounded angular excursion for the primary chamber's tube-filament iris:
+// never multiplies an unbounded accumulated phase by a changing wake envelope.
+inline float ApollonianIrisSpin(const ArtMotion& m)
+{
+  const float wake = m.Wake();
+  if (m.IsRest() || wake <= 0.f)
+    return 0.f;
+  const float t = static_cast<float>(m.clock);
+  return 0.38f * std::sin(t * 0.52f) * wake;
 }
 
 // Generates the deterministic asymmetric Apollonian gasket inside the unit disk.
-// minRadius controls detail (e.g. 0.022f for hero, 0.055f for swatch, 0.14f for mini).
+// minRadius controls detail (e.g. 0.024f for hero, 0.055f for swatch, 0.14f for mini).
 inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 96)
 {
   ApollonianGasket out;
@@ -149,16 +181,13 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
   const double a2 = a1 + delta; // lower-left secondary brass chamber
 
   using Cplx = std::complex<double>;
-  const Cplx z0(0.0, 0.0);
   const Cplx z1(d1 * std::cos(a1), d1 * std::sin(a1));
   const Cplx z2(d2 * std::cos(a2), d2 * std::sin(a2));
   const double k0 = -1.0;
   const double k1 = 1.0 / r1;
   const double k2 = 1.0 / r2;
 
-  // Complex Descartes theorem for the two Soddy circles tangent to (C0, C1, C2):
-  //   k3 = k0 + k1 + k2 +/- 2*sqrt(k0*k1 + k1*k2 + k2*k0)
-  //   k3*z3 = k0*z0 + k1*z1 + k2*z2 +/- 2*sqrt(k0*z0*k1*z1 + k1*z1*k2*z2 + k2*z2*k0*z0)
+  // Complex Descartes theorem for the two Soddy circles tangent to (C0, C1, C2).
   const double kDisc = std::max(0.0, k0 * k1 + k1 * k2 + k2 * k0);
   const double k3Minus = k0 + k1 + k2 - 2.0 * std::sqrt(kDisc); // larger 3rd chamber (~0.458)
   const double k3Plus = k0 + k1 + k2 + 2.0 * std::sqrt(kDisc); // jewel 4th chamber (~0.214)
@@ -203,8 +232,6 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
   std::vector<Quad> queue;
   queue.reserve(256);
 
-  // Seed all 4 curvilinear gaps around the initial quadruple (0, 1, 2, 3), plus
-  // the 3 sub-gaps around c4 (index 4).
   if (out.circles.size() >= 5)
   {
     queue.push_back({0, 1, 3, 2, 2});
@@ -226,7 +253,6 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
     return false;
   };
 
-  // Breadth-first expansion prioritizes larger, higher-impact chambers first.
   size_t head = 0;
   while (head < queue.size() && static_cast<int>(out.circles.size()) < maxCircles)
   {
@@ -252,7 +278,6 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
     const float ny = static_cast<float>(kzy / kn);
     const float nr = static_cast<float>(rn);
 
-    // Must lie strictly inside the unit disk and not duplicate an existing chamber.
     if (std::hypot(nx, ny) + nr > 1.005f)
       continue;
     if (exists(nx, ny, nr))
@@ -268,13 +293,13 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
     queue.push_back({q.b, q.c, newIdx, q.a, q.depth + 1});
   }
 
-  // Collect exact tangent kiss points between mutually tangent circles (for pick sparks).
+  // Collect exact tangent kiss points between mutually tangent circles.
   auto addKiss = [&](float x, float y, float w) {
     for (const auto& p : out.kisses)
     {
       const float dx = p.x - x;
       const float dy = p.y - y;
-      if (dx * dx + dy * dy < 0.0016f) // deduplicate within ~0.04 unit radius
+      if (dx * dx + dy * dy < 0.0016f)
         return;
     }
     out.kisses.push_back({x, y, w});
@@ -284,7 +309,6 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
   for (size_t i = 1; i < n; ++i)
   {
     const DiskCircle& a = out.circles[i];
-    // Kiss with outer enclosing unit circle C0: |z_a| + r_a == 1
     const float dist0 = std::hypot(a.x, a.y);
     if (dist0 > 1e-4f && std::abs((dist0 + a.r) - 1.f) < 0.012f && a.r >= 0.045f)
       addKiss(a.x / dist0, a.y / dist0, std::min(1.f, a.r * 1.9f));
@@ -306,7 +330,7 @@ inline ApollonianGasket BuildApollonianGasket(float minRadius, int maxCircles = 
 }
 
 // ============================================================================
-// Style 7: Penrose Prism (10-fold P3 Robinson-triangle deflation)
+// Style 7: Penrose Prism (10-fold P3 Robinson-triangle deflation + Ammann bars)
 // ============================================================================
 
 struct PenroseRhombus
@@ -318,17 +342,29 @@ struct PenroseRhombus
   float cy = 0.f;
   float radius = 0.f; // distance from origin (0..1)
   float angle = 0.f; // orientation angle of long diagonal (radians)
-  // Ammann-bar chord across this rhombus (unit-disk coords).
-  float amX1 = 0.f, amY1 = 0.f, amX2 = 0.f, amY2 = 0.f;
+};
+
+// A continuous straight Ammann bar belonging to one of the 5 pentagrid families
+// (angles 0, 36, 72, 108, 144 deg), clipped cleanly to the Penrose rhombus union
+// and merged across shared internal tile edges.
+struct PenroseAmmannBar
+{
+  int family = 0; // 0..4 (direction family * pi / 5)
+  float offset = 0.f; // signed normal distance from origin (Fibonacci-spaced)
+  float x1 = 0.f, y1 = 0.f;
+  float x2 = 0.f, y2 = 0.f;
+  float length = 0.f;
 };
 
 struct PenroseTiling
 {
   std::vector<PenroseRhombus> rhombuses;
+  std::vector<PenroseAmmannBar> ammannBars;
 };
 
-// Deflates a 10-fold wheel of acute Robinson triangles `generations` times and
-// pairs shared bases into complete P3 thick & thin rhombuses.
+// Deflates a 10-fold wheel of acute Robinson triangles `generations` times,
+// pairs shared bases into complete P3 thick & thin rhombuses, and derives the
+// continuous 5-fold Fibonacci-spaced Ammann bars clipped to the tiling union.
 inline PenroseTiling BuildPenroseP3Tiling(int generations)
 {
   struct RobTri
@@ -361,7 +397,6 @@ inline PenroseTiling BuildPenroseP3Tiling(int generations)
     {
       if (t.type == 0)
       {
-        // Acute (A, B, C): P = A + (B - A) / phi
         const float px = t.ax + (t.bx - t.ax) * kInvPhi;
         const float py = t.ay + (t.by - t.ay) * kInvPhi;
         next.push_back({0, t.cx, t.cy, px, py, t.bx, t.by});
@@ -369,7 +404,6 @@ inline PenroseTiling BuildPenroseP3Tiling(int generations)
       }
       else
       {
-        // Obtuse (A, B, C): Q = B + (A - B) / phi, R = B + (C - B) / phi
         const float qx = t.bx + (t.ax - t.bx) * kInvPhi;
         const float qy = t.by + (t.ay - t.by) * kInvPhi;
         const float rx = t.bx + (t.cx - t.bx) * kInvPhi;
@@ -382,9 +416,6 @@ inline PenroseTiling BuildPenroseP3Tiling(int generations)
     tris = std::move(next);
   }
 
-  // Pair triangles sharing the same base BC (same type + same base midpoint)
-  // into complete P3 rhombuses (A, B, A', C). Unpaired rim triangles stay out
-  // so the silhouette forms a crisp 10-fold crystalline star.
   PenroseTiling out;
   out.rhombuses.reserve(tris.size() / 2);
   std::vector<uint8_t> used(tris.size(), 0);
@@ -425,20 +456,116 @@ inline PenroseTiling BuildPenroseP3Tiling(int generations)
     r.cx = 0.25f * (r.vx[0] + r.vx[1] + r.vx[2] + r.vx[3]);
     r.cy = 0.25f * (r.vy[0] + r.vy[1] + r.vy[2] + r.vy[3]);
     r.radius = std::hypot(r.cx, r.cy);
-    // Long diagonal: A-A' for thin (36 deg apexes), B-C for thick (72 deg corners).
     if (r.thick)
       r.angle = std::atan2(r.vy[3] - r.vy[1], r.vx[3] - r.vx[1]);
     else
       r.angle = std::atan2(r.vy[2] - r.vy[0], r.vx[2] - r.vx[0]);
 
-    // Ammann-bar decoration chord linking two opposite golden-ratio edge points.
-    const float u = r.thick ? kInvPhi : (1.f - kInvPhi);
-    r.amX1 = r.vx[0] + (r.vx[1] - r.vx[0]) * u;
-    r.amY1 = r.vy[0] + (r.vy[1] - r.vy[0]) * u;
-    r.amX2 = r.vx[2] + (r.vx[3] - r.vx[2]) * u;
-    r.amY2 = r.vy[2] + (r.vy[3] - r.vy[2]) * u;
-
     out.rhombuses.push_back(r);
+  }
+
+  // Build the 5 continuous Fibonacci-spaced Ammann-bar families clipped cleanly
+  // to the union of the paired rhombuses (exact 1:phi spacing S = L*sin(36 deg),
+  // B = L*sin(72 deg) = S*phi, symmetric about the origin for 10-fold symmetry).
+  const float edgeL = std::pow(kInvPhi, static_cast<float>(generations));
+  const float stepS = edgeL * std::sin(kPi / 5.f);
+  const float stepB = stepS * kPhi;
+  const float fibSteps[] = {stepB, stepS, stepB, stepB, stepS, stepB, stepS};
+  std::vector<float> offsets;
+  {
+    std::vector<float> pos;
+    pos.push_back(0.5f * stepB);
+    for (float st : fibSteps)
+    {
+      if (pos.back() + st < 0.96f)
+        pos.push_back(pos.back() + st);
+    }
+    offsets.reserve(pos.size() * 2);
+    for (auto it = pos.rbegin(); it != pos.rend(); ++it)
+      offsets.push_back(-*it);
+    for (float v : pos)
+      offsets.push_back(v);
+  }
+
+  struct Interval
+  {
+    float lo, hi;
+  };
+  std::vector<Interval> spans;
+  spans.reserve(32);
+
+  for (int fam = 0; fam < 5; ++fam)
+  {
+    const float ang = static_cast<float>(fam) * (kPi / 5.f);
+    const float dx = std::cos(ang), dy = std::sin(ang);
+    const float nx = -dy, ny = dx;
+
+    for (float c : offsets)
+    {
+      spans.clear();
+      for (const auto& rh : out.rhombuses)
+      {
+        float lo = 1e9f, hi = -1e9f;
+        int hits = 0;
+        for (int e = 0; e < 4; ++e)
+        {
+          const size_t i0 = static_cast<size_t>(e);
+          const size_t i1 = static_cast<size_t>((e + 1) & 3);
+          const float x0 = rh.vx[i0], y0 = rh.vy[i0];
+          const float x1 = rh.vx[i1], y1 = rh.vy[i1];
+          const float d0 = x0 * nx + y0 * ny - c;
+          const float d1 = x1 * nx + y1 * ny - c;
+          if ((d0 <= 0.f && d1 >= 0.f) || (d0 >= 0.f && d1 <= 0.f))
+          {
+            const float diff = d1 - d0;
+            if (std::abs(diff) > 1e-6f)
+            {
+              const float u = std::clamp(-d0 / diff, 0.f, 1.f);
+              const float px = x0 + (x1 - x0) * u;
+              const float py = y0 + (y1 - y0) * u;
+              const float s = px * dx + py * dy;
+              lo = std::min(lo, s);
+              hi = std::max(hi, s);
+              ++hits;
+            }
+          }
+        }
+        if (hits >= 2 && hi - lo > 1e-4f)
+          spans.push_back({lo, hi});
+      }
+      if (spans.empty())
+        continue;
+      std::sort(spans.begin(), spans.end(), [](const Interval& a, const Interval& b) { return a.lo < b.lo; });
+
+      // Merge contiguous intervals across shared internal rhombus edges.
+      float curLo = spans[0].lo;
+      float curHi = spans[0].hi;
+      auto emit = [&](float s0, float s1) {
+        if (s1 - s0 < 0.04f)
+          return;
+        PenroseAmmannBar bar;
+        bar.family = fam;
+        bar.offset = c;
+        bar.x1 = c * nx + s0 * dx;
+        bar.y1 = c * ny + s0 * dy;
+        bar.x2 = c * nx + s1 * dx;
+        bar.y2 = c * ny + s1 * dy;
+        bar.length = s1 - s0;
+        out.ammannBars.push_back(bar);
+      };
+      for (size_t k = 1; k < spans.size(); ++k)
+      {
+        if (spans[k].lo <= curHi + 1.5e-3f)
+          curHi = std::max(curHi, spans[k].hi);
+        else
+        {
+          emit(curLo, curHi);
+          curLo = spans[k].lo;
+          curHi = spans[k].hi;
+        }
+      }
+      emit(curLo, curHi);
+    }
   }
 
   return out;

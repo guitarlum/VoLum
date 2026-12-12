@@ -566,6 +566,40 @@ TEST_CASE("Art anim: Apollonian Orbit preserves tangency, glides while sounding,
   quiet.clock = 7.3;
   const auto quietDrift = volumart::maple::ApollonianDrift(quiet);
   CHECK(std::hypot(quietDrift.re, quietDrift.im) < 0.005f);
+
+  // Adjacent-frame continuity across 1,000 seconds at 60 Hz (60,000 frames):
+  // no polar singularity or chamber flinging anywhere in the cycle.
+  volumart::ArtMotion sustained = volumart::RestMotion(106u);
+  sustained.energy = 1.f;
+  sustained.clock = 0.0;
+  auto prevDrift = volumart::maple::ApollonianDrift(sustained);
+  auto prevC1 = volumart::maple::MobiusCircle(c1, prevDrift.re, prevDrift.im);
+  float maxStepPx = 0.f;
+  for (int f = 1; f <= 60000; ++f)
+  {
+    sustained.clock = static_cast<double>(f) / 60.0;
+    const auto d = volumart::maple::ApollonianDrift(sustained);
+    const auto curC1 = volumart::maple::MobiusCircle(c1, d.re, d.im);
+    const float stepPx = std::hypot(curC1.x - prevC1.x, curC1.y - prevC1.y) * 132.f;
+    maxStepPx = std::max(maxStepPx, stepPx);
+    prevC1 = curC1;
+  }
+  CHECK(maxStepPx < 2.5f);
+
+  // Bounded iris spin even at large clock during release (no fast unwind).
+  volumart::ArtMotion late = volumart::RestMotion(106u);
+  late.clock = 1800.0;
+  late.energy = 0.25f;
+  const float spinFull = volumart::maple::ApollonianIrisSpin(late);
+  late.energy = 0.05f;
+  const float spinRelease = volumart::maple::ApollonianIrisSpin(late);
+  CHECK(std::abs(spinFull) <= 0.40f);
+  CHECK(std::abs(spinFull - spinRelease) <= 0.40f);
+
+  // Short isolated pick envelope decays smoothly to 0 before expiration.
+  CHECK(volumart::maple::ApollonianPickEnv(0.05f) > 0.7f);
+  CHECK(volumart::maple::ApollonianPickEnv(volumart::maple::kApollonianSparkDur - 0.02f) < 0.01f);
+  CHECK(volumart::maple::ApollonianPickEnv(volumart::maple::kApollonianSparkDur) == 0.f);
 }
 
 TEST_CASE("Art anim: Penrose Prism builds 10-fold P3 rhombuses and keeps selective dark-ground shimmer")
@@ -586,11 +620,36 @@ TEST_CASE("Art anim: Penrose Prism builds 10-fold P3 rhombuses and keeps selecti
       CHECK(std::isfinite(rh.vy[static_cast<size_t>(v)]));
       CHECK(std::hypot(rh.vx[static_cast<size_t>(v)], rh.vy[static_cast<size_t>(v)]) <= 1.02f);
     }
-    const float chordLen = std::hypot(rh.amX2 - rh.amX1, rh.amY2 - rh.amY1);
-    CHECK(chordLen > 0.01f);
   }
   CHECK(thickCount >= 40);
   CHECK(thinCount >= 30);
+
+  // Continuous 5-fold Fibonacci-spaced Ammann bars spanning across internal tiles.
+  REQUIRE(tiling.ammannBars.size() >= 60);
+  std::array<int, 5> famCounts{};
+  int longBars = 0;
+  for (const auto& bar : tiling.ammannBars)
+  {
+    REQUIRE(bar.family >= 0);
+    REQUIRE(bar.family < 5);
+    ++famCounts[static_cast<size_t>(bar.family)];
+    const float ang = static_cast<float>(bar.family) * (volumart::maple::kPi / 5.f);
+    const float nx = -std::sin(ang), ny = std::cos(ang);
+    // Both endpoints lie strictly on the straight Ammann line n . p == offset.
+    CHECK((bar.x1 * nx + bar.y1 * ny) == doctest::Approx(bar.offset).epsilon(0.002));
+    CHECK((bar.x2 * nx + bar.y2 * ny) == doctest::Approx(bar.offset).epsilon(0.002));
+    CHECK(std::hypot(bar.x2 - bar.x1, bar.y2 - bar.y1) == doctest::Approx(bar.length).epsilon(0.002));
+    if (bar.length > 0.5f)
+      ++longBars;
+  }
+  for (int f = 0; f < 5; ++f)
+    CHECK(famCounts[static_cast<size_t>(f)] >= 10);
+  CHECK(longBars >= 40);
+
+  // Pick shockwave envelope decays smoothly to 0 before expiration.
+  CHECK(volumart::maple::PenroseWaveEnv(0.05f) > 0.7f);
+  CHECK(volumart::maple::PenroseWaveEnv(volumart::maple::kPenroseWaveDur - 0.02f) < 0.01f);
+  CHECK(volumart::maple::PenroseWaveEnv(volumart::maple::kPenroseWaveDur) == 0.f);
 
   // At rest, shimmer is identically zero at any clock.
   volumart::ArtMotion rest = volumart::RestMotion(107u);

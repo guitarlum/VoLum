@@ -923,6 +923,19 @@ TEST_CASE("kNumCustomArts exposes eight selectable styles including Maple faces"
   edit.art = 7;
   REQUIRE(UpdateCustomAmp(starIdx, edit) == starIdx);
   REQUIRE(CustomAmpArt(starIdx) == 7);
+
+  // Content-store JSON round-trip preserves 6, 7, and unknown future IDs (> 7).
+  for (int id : {6, 7, 9})
+  {
+    CustomAmp src;
+    src.id = "amp_roundtrip_" + std::to_string(id);
+    src.name = "Art " + std::to_string(id);
+    src.art = id;
+    const auto j = volum::content::CustomAmpToJson(src);
+    CustomAmp dst;
+    REQUIRE(volum::content::CustomAmpFromJson(j, dst));
+    CHECK(dst.art == id);
+  }
 }
 
 // ---- F5 preset capture/recall hooks + owner routing -------------------------

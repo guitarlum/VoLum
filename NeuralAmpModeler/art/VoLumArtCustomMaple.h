@@ -2,14 +2,14 @@
 
 // Maple custom-amp faces (styles 6 and 7) and their PLAY animators:
 //   - Style 6: Apollonian Orbit — warm gold-and-brass nested tangent-circle
-//              fractal with tangency-preserving Mobius hyperbolic drift,
-//              tube-filament iris, and tangent-kiss pick flares. Returns to
-//              the exact initial rest pose when the note ends.
+//              fractal with smooth singularity-free tangency-preserving Mobius
+//              hyperbolic drift, tube-filament iris, and tangent-kiss pick
+//              flares. Returns to the exact initial rest pose when the note ends.
 //   - Style 7: Penrose Prism — teal-and-gold 10-fold aperiodic P3 rhombus
-//              quasicrystal with rotating selective specular shimmer,
-//              Ammann-bar energy trails, outer crystallization, sculpted dark
-//              {10/3} decagram core, and 10-point geodesic pick shockwaves.
-//              Preserves the dark noir ground even at peak sustain + pick.
+//              quasicrystal with rotating selective specular shimmer, continuous
+//              Fibonacci-spaced Ammann-bar energy trails, outer crystallization,
+//              sculpted dark {10/3} decagram core, and 10-point geodesic pick
+//              shockwaves. Preserves the dark noir ground even at peak level.
 
 #include "VoLumArtAnimator.h"
 #include "VoLumArtCommon.h"
@@ -42,9 +42,23 @@ inline float CustomAlphaScale(const IColor& bright)
   return (bright.A >= 200) ? 1.f : std::clamp(static_cast<float>(bright.A) / 215.f, 0.35f, 1.f);
 }
 
+struct ApollonianScratch
+{
+  std::vector<maple::DiskCircle> live;
+  std::vector<float> starSegs;
+  std::vector<float> coreDots;
+
+  void Reserve()
+  {
+    live.reserve(96);
+    starSegs.reserve(64 * 4);
+    coreDots.reserve(16 * 3);
+  }
+};
+
 inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::ApollonianGasket& gasket,
                                 maple::Complex2 drift, float wake, float energy, float pick, float bloom,
-                                float alphaScale, const ArtMotion* liveMotion)
+                                float alphaScale, const ArtMotion* liveMotion, ApollonianScratch& scratch)
 {
   const float cx = rect.MW(), cy = rect.MH();
   const float scale = std::min(rect.W(), rect.H());
@@ -61,7 +75,6 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
   if (hero)
   {
     Bloom(g, cx, cy, R * 1.16f, kApolBrass, (0.11f + 0.05f * wake * energy + 0.04f * pick) * a);
-    // Warm golden dust motes orbiting outside the main bezel.
     unsigned ds = 407u;
     for (int i = 0; i < 28; ++i)
     {
@@ -78,10 +91,10 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
   }
 
   // Transform circles once under the exact Mobius disk automorphism M_drift.
-  std::vector<maple::DiskCircle> live;
-  live.reserve(gasket.circles.size());
+  scratch.live.clear();
   for (const auto& c : gasket.circles)
-    live.push_back(maple::MobiusCircle(c, drift.re, drift.im));
+    scratch.live.push_back(maple::MobiusCircle(c, drift.re, drift.im));
+  const auto& live = scratch.live;
 
   // Recessed dark warm-obsidian chamber fills (batched in two depth tiers).
   if (hero || swatch)
@@ -115,7 +128,6 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
 
     Bloom(g, px, py, pr * 0.90f, kApolFilament, (0.14f + 0.14f * heat) * a);
 
-    // Concentric Art Deco aperture iris rings inside the primary chamber.
     const float breathe = 1.f + 0.045f * wake * energy + 0.04f * pick;
     const float rOuter = pr * std::min(0.84f, 0.72f * breathe);
     const float rMid = pr * std::min(0.56f, 0.44f * breathe);
@@ -124,9 +136,8 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     g.DrawCircle(WithA(kApolGold, (0.55f + 0.28f * heat) * a), px, py, rMid, nullptr, hero ? 1.25f : 0.85f);
     if (hero)
     {
-      // Delicate radial filament hairlines inside the iris.
       g.PathClear();
-      const float spin = liveMotion ? static_cast<float>(liveMotion->clock) * 0.22f * wake : 0.f;
+      const float spin = liveMotion ? maple::ApollonianIrisSpin(*liveMotion) : 0.f;
       for (int k = 0; k < 8; ++k)
       {
         const float ang = spin + static_cast<float>(k) * (maple::kTau / 8.f);
@@ -138,7 +149,6 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     }
     GlowDot(g, kApolFilament, kApolChamp, px, py, hero ? (2.2f + 1.2f * heat) : 1.5f, hero ? (6.f + 4.f * heat) : 3.f);
 
-    // Subtle brass iris rings inside chambers 2 and 3 (hero only).
     if (hero && live.size() >= 4)
     {
       for (size_t idx = 2; idx <= 3; ++idx)
@@ -154,10 +164,10 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     }
   }
 
-  // Batched tangent-circle rims by depth tier (4 strokes total -> very fast).
+  // Batched tangent-circle rims by depth tier.
   const float baseLw = hero ? 1.85f : (swatch ? 1.25f : 1.05f);
 
-  // Tier 1: Primary chambers (depth 1) — soft warm glow + crisp burnished gold.
+  // Tier 1: Primary chambers (depth 1) — preserve path across glow + core stroke.
   g.PathClear();
   for (size_t i = 1; i < live.size(); ++i)
   {
@@ -165,7 +175,11 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
       g.PathCircle(cx + live[i].x * R, cy + live[i].y * R, live[i].r * R);
   }
   if (hero)
-    g.PathStroke(WithA(kApolBrass, (0.24f + glowLift * 0.45f) * a), baseLw + 3.2f);
+  {
+    IStrokeOptions keepPath;
+    keepPath.mPreserve = true;
+    g.PathStroke(WithA(kApolBrass, (0.24f + glowLift * 0.45f) * a), baseLw + 3.2f, keepPath);
+  }
   g.PathStroke(WithA(kApolGold, std::min(1.f, (0.86f + glowLift * 0.35f) * a)), baseLw);
 
   // Tier 2: Secondary chambers (depth 2) — antique brass.
@@ -207,7 +221,6 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     g.DrawCircle(WithA(kApolBrass, (0.24f + glowLift * 0.35f) * a), cx, cy, R, nullptr, 5.2f);
     g.DrawCircle(WithA(kApolGold, std::min(1.f, (0.92f + glowLift * 0.2f) * a)), cx, cy, R, nullptr, 2.0f);
     g.DrawCircle(WithA(kApolBronze, 0.45f * a), cx, cy, R * 1.032f, nullptr, 0.9f);
-    // 12 Art Deco astrolabe dial ticks around the outer brass rim.
     g.PathClear();
     for (int i = 0; i < 12; ++i)
     {
@@ -225,8 +238,7 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     g.DrawCircle(WithA(kApolGold, 0.90f * a), cx, cy, R, nullptr, swatch ? 1.5f : 1.15f);
   }
 
-  // Static golden pin-glints at the top major tangent kisses so even at rest the
-  // tangent intersections read as watchmaker jewels; in PLAY they warm gently.
+  // Subtle watchmaker pin-glints at major tangent kisses.
   if (hero && !gasket.kisses.empty())
   {
     const float t = liveMotion ? static_cast<float>(liveMotion->clock) : 0.f;
@@ -242,29 +254,23 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
     g.PathFill(WithA(kApolChamp, std::min(1.f, (0.48f + 0.42f * wake * energy) * a)));
   }
 
-  // PLAY-only tangent-kiss pick flares: crisp champagne-gold sparks pinned to
-  // exact moving tangent points where circles meet on each pick onset.
+  // PLAY-only tangent-kiss pick flares: drawn per onset slot with its own
+  // envelope-weighted blend and dot radius so each pick fades smoothly to 0
+  // and overlapping picks keep independent brightnesses.
   if (hero && liveMotion && !gasket.kisses.empty())
   {
-    const float kSparkDur = 0.78f;
     const size_t nk = gasket.kisses.size();
-    std::vector<float> starSegs;
-    starSegs.reserve(64 * 4);
-    std::vector<float> coreDots;
-    coreDots.reserve(32 * 3);
-
     for (int slot = 0; slot < kOnsetSlots; ++slot)
     {
-      const float age = liveMotion->onsetAge[slot];
-      if (age >= kSparkDur)
-        continue;
-      const float u = age / kSparkDur;
-      const float env = Smoothstep(0.f, 0.035f, age) * (1.f - u) * (1.f - u);
-      if (env <= 0.01f)
+      const float env = maple::ApollonianPickEnv(liveMotion->onsetAge[slot]);
+      if (env <= 0.002f)
         continue;
 
+      scratch.starSegs.clear();
+      scratch.coreDots.clear();
       const uint32_t onsetId = liveMotion->onsets - static_cast<uint32_t>(slot);
       const int sparksPerPick = static_cast<int>(std::min<size_t>(nk, 9));
+      const float dotScale = Smoothstep(0.f, 0.25f, env);
       for (int s = 0; s < sparksPerPick; ++s)
       {
         const uint32_t h = onsetId * 747796405u + liveMotion->seed * 97u + static_cast<uint32_t>(s) * 2654435761u;
@@ -274,41 +280,42 @@ inline void DrawApollonianScene(IGraphics& g, const IRECT& rect, const maple::Ap
         const float ky = cy + kp.im * R;
         const float ray = (4.5f + 7.5f * gasket.kisses[idx].weight) * env;
 
-        // Soft local warm halo (small radius, never washes the frame).
         BloomAdd(g, kx, ky, ray * 1.9f, kApolFilament, 0.36f, env);
 
-        // 4-point diamond star flare at the kiss point.
-        starSegs.push_back(kx - ray);
-        starSegs.push_back(ky);
-        starSegs.push_back(kx + ray);
-        starSegs.push_back(ky);
-        starSegs.push_back(kx);
-        starSegs.push_back(ky - ray);
-        starSegs.push_back(kx);
-        starSegs.push_back(ky + ray);
+        scratch.starSegs.push_back(kx - ray);
+        scratch.starSegs.push_back(ky);
+        scratch.starSegs.push_back(kx + ray);
+        scratch.starSegs.push_back(ky);
+        scratch.starSegs.push_back(kx);
+        scratch.starSegs.push_back(ky - ray);
+        scratch.starSegs.push_back(kx);
+        scratch.starSegs.push_back(ky + ray);
 
         const float dRay = ray * 0.48f;
-        starSegs.push_back(kx - dRay);
-        starSegs.push_back(ky - dRay);
-        starSegs.push_back(kx + dRay);
-        starSegs.push_back(ky + dRay);
-        starSegs.push_back(kx - dRay);
-        starSegs.push_back(ky + dRay);
-        starSegs.push_back(kx + dRay);
-        starSegs.push_back(ky - dRay);
+        scratch.starSegs.push_back(kx - dRay);
+        scratch.starSegs.push_back(ky - dRay);
+        scratch.starSegs.push_back(kx + dRay);
+        scratch.starSegs.push_back(ky + dRay);
+        scratch.starSegs.push_back(kx - dRay);
+        scratch.starSegs.push_back(ky + dRay);
+        scratch.starSegs.push_back(kx + dRay);
+        scratch.starSegs.push_back(ky - dRay);
 
-        coreDots.push_back(kx);
-        coreDots.push_back(ky);
-        coreDots.push_back(1.5f + 1.8f * env);
+        scratch.coreDots.push_back(kx);
+        scratch.coreDots.push_back(ky);
+        scratch.coreDots.push_back((1.5f + 1.8f * env) * dotScale);
       }
-    }
 
-    if (!starSegs.empty())
-    {
-      const IBlend add(EBlend::Add, 0.85f);
-      BatchLines(g, WithA(kApolGold, 0.55f), 2.4f, starSegs.data(), static_cast<int>(starSegs.size() / 4), &add);
-      BatchLines(g, WithA(kApolChamp, 0.92f), 1.15f, starSegs.data(), static_cast<int>(starSegs.size() / 4), &add);
-      BatchDots(g, WithA(kApolChamp, 0.95f), coreDots.data(), static_cast<int>(coreDots.size() / 3), &add);
+      if (!scratch.starSegs.empty())
+      {
+        const IBlend add(EBlend::Add, std::min(0.90f, 0.90f * env));
+        BatchLines(g, WithA(kApolGold, 0.55f), 2.4f, scratch.starSegs.data(),
+                   static_cast<int>(scratch.starSegs.size() / 4), &add);
+        BatchLines(g, WithA(kApolChamp, 0.92f), 1.15f, scratch.starSegs.data(),
+                   static_cast<int>(scratch.starSegs.size() / 4), &add);
+        BatchDots(
+          g, WithA(kApolChamp, 0.95f), scratch.coreDots.data(), static_cast<int>(scratch.coreDots.size() / 3), &add);
+      }
     }
   }
 }
@@ -340,7 +347,9 @@ inline void DrawApollonianOrbitCustom(IGraphics& g, const IRECT& rect, const ICo
                          ? detail::CachedApollonianHero()
                          : ((scale > 32.f) ? detail::CachedApollonianSwatch() : detail::CachedApollonianMini());
   const float alphaScale = detail::CustomAlphaScale(bright);
-  detail::DrawApollonianScene(g, rect, gasket, {0.f, 0.f}, 0.f, 0.f, 0.f, 0.f, alphaScale, nullptr);
+  detail::ApollonianScratch scratch;
+  scratch.Reserve();
+  detail::DrawApollonianScene(g, rect, gasket, {0.f, 0.f}, 0.f, 0.f, 0.f, 0.f, alphaScale, nullptr, scratch);
 }
 
 class ApollonianOrbitAnimator final : public ArtAnimator
@@ -349,6 +358,7 @@ public:
   explicit ApollonianOrbitAnimator(CustomArtPaint paint)
   : mPaint(std::move(paint))
   {
+    mScratch.Reserve();
   }
 
   bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
@@ -369,7 +379,7 @@ public:
     const maple::Complex2 drift = maple::ApollonianDrift(m);
     const float scale = std::min(r.W(), r.H());
     const auto& gasket = (scale > 85.f) ? detail::CachedApollonianHero() : detail::CachedApollonianSwatch();
-    detail::DrawApollonianScene(g, r, gasket, drift, wake, m.energy, m.pick, m.bloom, 1.f, &m);
+    detail::DrawApollonianScene(g, r, gasket, drift, wake, m.energy, m.pick, m.bloom, 1.f, &m, mScratch);
   }
 
   void DropLayers() override { mFull.Reset(); }
@@ -377,6 +387,7 @@ public:
 private:
   CustomArtPaint mPaint;
   ArtLayer mFull;
+  detail::ApollonianScratch mScratch;
 };
 
 // ============================================================================
@@ -392,6 +403,22 @@ static const IColor kPenTealBright(255, 148, 236, 244);
 static const IColor kPenGoldEdge(255, 212, 174, 96);
 static const IColor kPenGoldStar(255, 246, 214, 134);
 static const IColor kPenCoreObsidian(255, 9, 12, 17);
+
+struct PenroseScratch
+{
+  std::vector<float> tealTrainSegs;
+  std::vector<float> goldTrainSegs;
+  std::vector<float> waveSegs;
+  std::vector<float> waveDots;
+
+  void Reserve()
+  {
+    tealTrainSegs.reserve(128 * 4);
+    goldTrainSegs.reserve(128 * 4);
+    waveSegs.reserve(24 * 4);
+    waveDots.reserve(16 * 3);
+  }
+};
 
 inline const maple::PenroseTiling& CachedPenroseHero()
 {
@@ -414,8 +441,6 @@ inline const maple::PenroseTiling& CachedPenroseMini()
 inline void DrawDecagramStar(IGraphics& g, float cx, float cy, float radius, float rotRad, const IColor& col, float lw,
                              const IBlend* blend = nullptr)
 {
-  // {10/3} regular star polygon: step 3 around 10 vertices visits all 10 vertices
-  // in one closed crisp decagram loop.
   g.PathClear();
   for (int step = 0; step <= 10; ++step)
   {
@@ -455,11 +480,12 @@ inline void DrawPenroseDecagramCore(IGraphics& g, float cx, float cy, float R, b
   g.FillCircle(WithA(kPenGoldEdge, 0.35f * a), cx, cy, hero ? (3.8f + 1.2f * heat) : 2.1f);
   g.FillCircle(WithA(kPenGoldStar, 0.94f * a), cx, cy, hero ? (2.1f + 0.7f * heat) : 1.2f);
 }
-} // namespace detail
 
-inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor& bright, const IColor& dim)
+// Draws the entire Penrose crystal WITHOUT the central {10/3} decagram core.
+// Shared by static DrawPenrosePrismCustom and PenrosePrismAnimator's cached body
+// layer so live frames draw the core exactly once (no double-draw boundary jump).
+inline void DrawPenroseBody(IGraphics& g, const IRECT& rect, float a)
 {
-  (void)dim;
   const float cx = rect.MW(), cy = rect.MH();
   const float scale = std::min(rect.W(), rect.H());
   const float R = scale * 0.43f;
@@ -468,19 +494,17 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
 
   const bool hero = scale > 85.f;
   const bool swatch = scale > 32.f && !hero;
-  const float a = detail::CustomAlphaScale(bright);
-  const auto& tiling =
-    hero ? detail::CachedPenroseHero() : (swatch ? detail::CachedPenroseSwatch() : detail::CachedPenroseMini());
+  const auto& tiling = hero ? CachedPenroseHero() : (swatch ? CachedPenroseSwatch() : CachedPenroseMini());
 
   // Subtle dark-noir teal backing (strictly low alpha so dark ground dominates).
   if (hero)
   {
-    Bloom(g, cx, cy, R * 1.12f, detail::kPenTealRim, 0.10f * a);
+    Bloom(g, cx, cy, R * 1.12f, kPenTealRim, 0.10f * a);
     Dust(g, 913u, cx, cy, R * 1.08f, 34);
   }
   else if (swatch)
   {
-    Bloom(g, cx, cy, R * 1.08f, detail::kPenTealRim, 0.09f * a);
+    Bloom(g, cx, cy, R * 1.08f, kPenTealRim, 0.09f * a);
   }
 
   // Batched dark jewel fills for thick (midnight teal) and thin (obsidian-slate) rhombuses.
@@ -497,7 +521,7 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
       g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
       g.PathClose();
     }
-    g.PathFill(WithA(detail::kPenTealDeep, 0.48f * a));
+    g.PathFill(WithA(kPenTealDeep, 0.48f * a));
 
     g.PathClear();
     for (const auto& rh : tiling.rhombuses)
@@ -510,7 +534,7 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
       g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
       g.PathClose();
     }
-    g.PathFill(WithA(detail::kPenThinDark, 0.42f * a));
+    g.PathFill(WithA(kPenThinDark, 0.42f * a));
   }
 
   // Batched rhombus crystal edges: luminous teal on thick, warm antique gold on thin.
@@ -527,7 +551,7 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
     g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
     g.PathClose();
   }
-  g.PathStroke(WithA(detail::kPenTealRim, 0.68f * a), edgeLw);
+  g.PathStroke(WithA(kPenTealRim, 0.68f * a), edgeLw);
 
   g.PathClear();
   for (const auto& rh : tiling.rhombuses)
@@ -540,18 +564,18 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
     g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
     g.PathClose();
   }
-  g.PathStroke(WithA(detail::kPenGoldEdge, 0.56f * a), edgeLw * 0.92f);
+  g.PathStroke(WithA(kPenGoldEdge, 0.56f * a), edgeLw * 0.92f);
 
-  // Subtle Ammann-bar crystalline veins (hero only).
-  if (hero)
+  // Continuous 5-fold Fibonacci-spaced Ammann bars etched across the crystal (hero only).
+  if (hero && !tiling.ammannBars.empty())
   {
     g.PathClear();
-    for (const auto& rh : tiling.rhombuses)
+    for (const auto& bar : tiling.ammannBars)
     {
-      g.PathMoveTo(cx + rh.amX1 * R, cy + rh.amY1 * R);
-      g.PathLineTo(cx + rh.amX2 * R, cy + rh.amY2 * R);
+      g.PathMoveTo(cx + bar.x1 * R, cy + bar.y1 * R);
+      g.PathLineTo(cx + bar.x2 * R, cy + bar.y2 * R);
     }
-    g.PathStroke(WithA(detail::kPenTealBright, 0.16f * a), 0.75f);
+    g.PathStroke(WithA(kPenTealBright, 0.14f * a), 0.70f);
 
     // Crisp 10-fold outer crystallization crown vertices.
     g.PathClear();
@@ -569,10 +593,25 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
       g.PathLineTo(tx, ty);
       g.PathLineTo(rx, ry);
     }
-    g.PathStroke(WithA(detail::kPenTealRim, 0.44f * a), 1.0f);
+    g.PathStroke(WithA(kPenTealRim, 0.44f * a), 1.0f);
   }
+}
+} // namespace detail
 
-  // Sculpted {10/3} decagram core at the center.
+inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor& bright, const IColor& dim)
+{
+  (void)dim;
+  const float cx = rect.MW(), cy = rect.MH();
+  const float scale = std::min(rect.W(), rect.H());
+  const float R = scale * 0.43f;
+  if (R <= 1.f)
+    return;
+
+  const bool hero = scale > 85.f;
+  const bool swatch = scale > 32.f && !hero;
+  const float a = detail::CustomAlphaScale(bright);
+
+  detail::DrawPenroseBody(g, rect, a);
   detail::DrawPenroseDecagramCore(g, cx, cy, R, hero, swatch, a, 1.f, 0.f, 0.f);
 }
 
@@ -582,12 +621,15 @@ public:
   explicit PenrosePrismAnimator(CustomArtPaint paint)
   : mPaint(std::move(paint))
   {
+    mScratch.Reserve();
   }
 
   bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
   {
     if (!mFull.Ok(g))
       mFull.Build(g, owner, r, [&] { mPaint(g, r); });
+    if (!mBody.Ok(g))
+      mBody.Build(g, owner, r, [&] { detail::DrawPenroseBody(g, r, 1.f); });
     return true;
   }
 
@@ -609,101 +651,107 @@ public:
     const bool hero = scale > 85.f;
     const auto& tiling = hero ? detail::CachedPenroseHero() : detail::CachedPenroseSwatch();
 
-    // Base static crystal + strictly capped bloom lift so dark ground never washes out.
-    mFull.Draw(g, r);
+    // Draw the coreless cached crystal body + restrained bloom lift so the core
+    // is painted exactly once below and the dark ground never washes out.
+    mBody.Draw(g, r);
     const float baseBloom = std::min(0.16f, m.bloom * 0.36f);
     if (baseBloom > 0.005f)
-      mFull.DrawAdd(g, r, baseBloom);
+      mBody.DrawAdd(g, r, baseBloom);
 
     if (R <= 1.f)
       return;
 
-    // 1. Rotating selective faceted specular shimmer (normal blend, capped alpha).
-    // High cos^5 selectivity keeps ~75% of facets dark even at energy == 1.0.
-    g.PathClear();
-    bool hasTealFacet = false;
-    for (const auto& rh : tiling.rhombuses)
+    // 1. Rotating selective faceted specular shimmer (preserve path across fill + edge stroke).
+    if (wake > 0.002f)
     {
-      if (!rh.thick)
-        continue;
-      const float s = maple::PenroseFacetShimmer(rh, m);
-      if (s < 0.24f)
-        continue;
-      hasTealFacet = true;
-      g.PathMoveTo(cx + rh.vx[0] * R, cy + rh.vy[0] * R);
-      g.PathLineTo(cx + rh.vx[1] * R, cy + rh.vy[1] * R);
-      g.PathLineTo(cx + rh.vx[2] * R, cy + rh.vy[2] * R);
-      g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
-      g.PathClose();
-    }
-    if (hasTealFacet)
-    {
-      const float fAlpha = std::min(0.24f, (0.10f + 0.14f * E) * wake);
-      g.PathFill(WithA(detail::kPenTealBright, fAlpha));
-      g.PathStroke(WithA(detail::kPenTealBright, std::min(0.58f, (0.24f + 0.34f * E) * wake)), 1.25f);
+      g.PathClear();
+      bool hasTealFacet = false;
+      for (const auto& rh : tiling.rhombuses)
+      {
+        if (!rh.thick)
+          continue;
+        const float s = maple::PenroseFacetShimmer(rh, m);
+        if (s < 0.24f)
+          continue;
+        hasTealFacet = true;
+        g.PathMoveTo(cx + rh.vx[0] * R, cy + rh.vy[0] * R);
+        g.PathLineTo(cx + rh.vx[1] * R, cy + rh.vy[1] * R);
+        g.PathLineTo(cx + rh.vx[2] * R, cy + rh.vy[2] * R);
+        g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
+        g.PathClose();
+      }
+      if (hasTealFacet)
+      {
+        const float fAlpha = std::min(0.24f, (0.10f + 0.14f * E) * wake);
+        g.PathFill(WithA(detail::kPenTealBright, fAlpha), IFillOptions(true));
+        g.PathStroke(WithA(detail::kPenTealBright, std::min(0.56f, (0.22f + 0.34f * E) * wake)), 1.25f);
+      }
+
+      g.PathClear();
+      bool hasGoldFacet = false;
+      for (const auto& rh : tiling.rhombuses)
+      {
+        if (rh.thick)
+          continue;
+        const float s = maple::PenroseFacetShimmer(rh, m);
+        if (s < 0.24f)
+          continue;
+        hasGoldFacet = true;
+        g.PathMoveTo(cx + rh.vx[0] * R, cy + rh.vy[0] * R);
+        g.PathLineTo(cx + rh.vx[1] * R, cy + rh.vy[1] * R);
+        g.PathLineTo(cx + rh.vx[2] * R, cy + rh.vy[2] * R);
+        g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
+        g.PathClose();
+      }
+      if (hasGoldFacet)
+      {
+        const float fAlpha = std::min(0.22f, (0.09f + 0.13f * E) * wake);
+        g.PathFill(WithA(detail::kPenGoldStar, fAlpha), IFillOptions(true));
+        g.PathStroke(WithA(detail::kPenGoldStar, std::min(0.52f, (0.20f + 0.32f * E) * wake)), 1.15f);
+      }
     }
 
-    g.PathClear();
-    bool hasGoldFacet = false;
-    for (const auto& rh : tiling.rhombuses)
-    {
-      if (rh.thick)
-        continue;
-      const float s = maple::PenroseFacetShimmer(rh, m);
-      if (s < 0.24f)
-        continue;
-      hasGoldFacet = true;
-      g.PathMoveTo(cx + rh.vx[0] * R, cy + rh.vy[0] * R);
-      g.PathLineTo(cx + rh.vx[1] * R, cy + rh.vy[1] * R);
-      g.PathLineTo(cx + rh.vx[2] * R, cy + rh.vy[2] * R);
-      g.PathLineTo(cx + rh.vx[3] * R, cy + rh.vy[3] * R);
-      g.PathClose();
-    }
-    if (hasGoldFacet)
-    {
-      const float fAlpha = std::min(0.22f, (0.09f + 0.13f * E) * wake);
-      g.PathFill(WithA(detail::kPenGoldStar, fAlpha));
-      g.PathStroke(WithA(detail::kPenGoldStar, std::min(0.54f, (0.22f + 0.32f * E) * wake)), 1.15f);
-    }
-
-    // 2. Ammann-bar energy trains gliding along the 5 golden-ratio grid families.
-    std::vector<float> tealTrainSegs;
-    std::vector<float> goldTrainSegs;
-    tealTrainSegs.reserve(96 * 4);
-    goldTrainSegs.reserve(64 * 4);
+    // 2. Continuous Ammann-bar energy trains gliding straight along the 5-fold bars.
     const float trainAmp = wake * (0.28f + 0.72f * E);
-    if (trainAmp > 0.01f)
+    if (trainAmp > 0.01f && !tiling.ammannBars.empty())
     {
-      // Two traveling wave fronts along rotating 5-fold Ammann projections.
-      for (int fam = 0; fam < 5; ++fam)
+      mScratch.tealTrainSegs.clear();
+      mScratch.goldTrainSegs.clear();
+      for (size_t bi = 0; bi < tiling.ammannBars.size(); ++bi)
       {
-        const float axisAng = static_cast<float>(fam) * (maple::kPi / 5.f);
-        const float ax = std::cos(axisAng), ay = std::sin(axisAng);
-        const float wave = std::fmod(t * 0.58f + static_cast<float>(fam) * 0.37f, 2.2f) - 1.1f;
-        for (const auto& rh : tiling.rhombuses)
-        {
-          const float proj = rh.cx * ax + rh.cy * ay;
-          if (std::abs(proj - wave) < 0.085f)
-          {
-            auto& dst = rh.thick ? tealTrainSegs : goldTrainSegs;
-            dst.push_back(cx + rh.amX1 * R);
-            dst.push_back(cy + rh.amY1 * R);
-            dst.push_back(cx + rh.amX2 * R);
-            dst.push_back(cy + rh.amY2 * R);
-          }
-        }
+        const auto& bar = tiling.ammannBars[bi];
+        if (bar.length < 0.12f)
+          continue;
+        const float phase =
+          std::fmod(
+            t * (0.48f + 0.06f * static_cast<float>(bar.family)) + Hash01(static_cast<uint32_t>(bi) * 97u + 19u), 1.32f)
+          - 0.16f;
+        const float halfLen = 0.09f + 0.08f * E;
+        const float u0 = std::clamp(phase - halfLen, 0.f, 1.f);
+        const float u1 = std::clamp(phase + halfLen, 0.f, 1.f);
+        if (u1 - u0 <= 0.01f)
+          continue;
+        const float sx0 = cx + (bar.x1 + (bar.x2 - bar.x1) * u0) * R;
+        const float sy0 = cy + (bar.y1 + (bar.y2 - bar.y1) * u0) * R;
+        const float sx1 = cx + (bar.x1 + (bar.x2 - bar.x1) * u1) * R;
+        const float sy1 = cy + (bar.y1 + (bar.y2 - bar.y1) * u1) * R;
+        auto& dst = ((bar.family & 1) == 0) ? mScratch.tealTrainSegs : mScratch.goldTrainSegs;
+        dst.push_back(sx0);
+        dst.push_back(sy0);
+        dst.push_back(sx1);
+        dst.push_back(sy1);
       }
-      if (!tealTrainSegs.empty())
+      if (!mScratch.tealTrainSegs.empty())
       {
-        const IBlend add(EBlend::Add, std::min(0.52f, 0.52f * trainAmp));
-        BatchLines(g, WithA(detail::kPenTealBright, 0.85f), 1.6f, tealTrainSegs.data(),
-                   static_cast<int>(tealTrainSegs.size() / 4), &add);
+        const IBlend add(EBlend::Add, std::min(0.50f, 0.50f * trainAmp));
+        BatchLines(g, WithA(detail::kPenTealBright, 0.85f), 1.55f, mScratch.tealTrainSegs.data(),
+                   static_cast<int>(mScratch.tealTrainSegs.size() / 4), &add);
       }
-      if (!goldTrainSegs.empty())
+      if (!mScratch.goldTrainSegs.empty())
       {
-        const IBlend add(EBlend::Add, std::min(0.48f, 0.48f * trainAmp));
-        BatchLines(g, WithA(detail::kPenGoldStar, 0.82f), 1.45f, goldTrainSegs.data(),
-                   static_cast<int>(goldTrainSegs.size() / 4), &add);
+        const IBlend add(EBlend::Add, std::min(0.46f, 0.46f * trainAmp));
+        BatchLines(g, WithA(detail::kPenGoldStar, 0.82f), 1.40f, mScratch.goldTrainSegs.data(),
+                   static_cast<int>(mScratch.goldTrainSegs.size() / 4), &add);
       }
     }
 
@@ -726,38 +774,34 @@ public:
         g.PathLineTo(tx, ty);
         g.PathLineTo(rx, ry);
       }
-      const IBlend add(EBlend::Add, std::min(0.55f, (0.25f + 0.30f * E + 0.25f * P) * wake));
+      const IBlend add(EBlend::Add, std::min(0.52f, (0.24f + 0.28f * E + 0.22f * P) * wake));
       g.PathStroke(WithA(detail::kPenTealBright, 0.85f), 1.35f, RoundStroke(), &add);
     }
 
-    // 4. 10-point geodesic pick shockwaves + soft hollow radial aurora.
-    // Never fills the interior solid so the dark ground stays crisp on loud picks.
-    const float kWaveDur = 0.86f;
-    std::vector<float> waveSegs;
-    waveSegs.reserve(40 * 4);
-    std::vector<float> waveDots;
-    waveDots.reserve(40 * 3);
-
+    // 4. 10-point geodesic pick shockwaves + soft hollow radial aurora,
+    // rendered per onset slot so each pick fades smoothly to 0 and overlapping
+    // picks keep independent ages and brightnesses.
     for (int slot = 0; slot < kOnsetSlots; ++slot)
     {
       const float age = m.onsetAge[slot];
-      if (age >= kWaveDur)
-        continue;
-      const float u = age / kWaveDur;
-      const float uEase = 1.f - (1.f - u) * (1.f - u);
-      const float fade = Smoothstep(0.f, 0.025f, age) * (1.f - u) * (1.f - u);
-      if (fade <= 0.01f)
+      const float fade = maple::PenroseWaveEnv(age);
+      if (fade <= 0.002f)
         continue;
 
+      const float u = age / maple::kPenroseWaveDur;
+      const float uEase = 1.f - (1.f - u) * (1.f - u);
       const float rWave = R * (0.23f + 0.83f * uEase);
-      // Soft hollow teal aurora band (bounded alpha <= 0.20, stroked ring only).
+
       const IBlend auroraAdd(EBlend::Add, std::min(0.45f, 0.45f * fade));
       g.DrawCircle(WithA(detail::kPenTealRim, 0.22f * fade), cx, cy, rWave, &auroraAdd, 8.f);
       g.DrawCircle(WithA(detail::kPenTealBright, 0.44f * fade), cx, cy, rWave, &auroraAdd, 1.4f);
 
-      // 10 geodesic crystal bolts traveling outward along the 10-fold star rays.
-      const float rTail = std::max(R * 0.22f, rWave - R * 0.16f);
+      mScratch.waveSegs.clear();
+      mScratch.waveDots.clear();
+      const float boltLen = R * 0.16f * Smoothstep(0.f, 0.25f, fade);
+      const float rTail = std::max(R * 0.22f, rWave - boltLen);
       const float rMid = 0.5f * (rTail + rWave);
+      const float dotRad = (1.8f + 1.6f * fade) * Smoothstep(0.f, 0.25f, fade);
       for (int i = 0; i < 10; ++i)
       {
         const float ang = static_cast<float>(i) * (maple::kTau / 10.f) - maple::kPi * 0.5f;
@@ -768,42 +812,46 @@ public:
         const float ym = cy + rMid * std::sin(ang + zig);
         const float x1 = cx + rWave * std::cos(ang);
         const float y1 = cy + rWave * std::sin(ang);
-        waveSegs.push_back(x0);
-        waveSegs.push_back(y0);
-        waveSegs.push_back(xm);
-        waveSegs.push_back(ym);
-        waveSegs.push_back(xm);
-        waveSegs.push_back(ym);
-        waveSegs.push_back(x1);
-        waveSegs.push_back(y1);
-        waveDots.push_back(x1);
-        waveDots.push_back(y1);
-        waveDots.push_back(1.8f + 1.6f * fade);
+        mScratch.waveSegs.push_back(x0);
+        mScratch.waveSegs.push_back(y0);
+        mScratch.waveSegs.push_back(xm);
+        mScratch.waveSegs.push_back(ym);
+        mScratch.waveSegs.push_back(xm);
+        mScratch.waveSegs.push_back(ym);
+        mScratch.waveSegs.push_back(x1);
+        mScratch.waveSegs.push_back(y1);
+        mScratch.waveDots.push_back(x1);
+        mScratch.waveDots.push_back(y1);
+        mScratch.waveDots.push_back(dotRad);
       }
+
+      const IBlend boltAdd(EBlend::Add, std::min(0.70f, 0.70f * fade));
+      BatchLines(g, WithA(detail::kPenTealBright, 0.50f), 2.4f, mScratch.waveSegs.data(),
+                 static_cast<int>(mScratch.waveSegs.size() / 4), &boltAdd);
+      BatchLines(g, WithA(detail::kPenGoldStar, 0.88f), 1.25f, mScratch.waveSegs.data(),
+                 static_cast<int>(mScratch.waveSegs.size() / 4), &boltAdd);
+      BatchDots(g, WithA(detail::kPenGoldStar, 0.90f), mScratch.waveDots.data(),
+                static_cast<int>(mScratch.waveDots.size() / 3), &boltAdd);
     }
 
-    if (!waveSegs.empty())
-    {
-      const IBlend add(EBlend::Add, 0.68f);
-      BatchLines(
-        g, WithA(detail::kPenTealBright, 0.50f), 2.4f, waveSegs.data(), static_cast<int>(waveSegs.size() / 4), &add);
-      BatchLines(
-        g, WithA(detail::kPenGoldStar, 0.88f), 1.25f, waveSegs.data(), static_cast<int>(waveSegs.size() / 4), &add);
-      BatchDots(g, WithA(detail::kPenGoldStar, 0.90f), waveDots.data(), static_cast<int>(waveDots.size() / 3), &add);
-    }
-
-    // 5. Re-sculpt the dark-grounded {10/3} decagram core on top so the heart
-    // always retains deep obsidian contrast and razor-sharp golden geometry.
+    // 5. Draw the sculpted dark-grounded {10/3} decagram core ONCE on top.
+    // Converges smoothly to the exact static core as wake -> 0 (zero jump at silence).
     const float coreBreath = 1.f + (0.04f * E + 0.05f * P) * wake;
-    const float coreHeat = std::min(1.f, (0.35f + 0.65f * E) * wake + 0.45f * P);
+    const float coreHeat = std::min(1.f, (0.35f + 0.65f * E) * wake + 0.45f * P * wake);
     const float coreRot = 0.14f * std::sin(t * 0.72f) * wake;
     detail::DrawPenroseDecagramCore(g, cx, cy, R, hero, !hero, 1.f, coreBreath, coreHeat, coreRot);
   }
 
-  void DropLayers() override { mFull.Reset(); }
+  void DropLayers() override
+  {
+    mFull.Reset();
+    mBody.Reset();
+  }
 
 private:
   CustomArtPaint mPaint;
   ArtLayer mFull;
+  ArtLayer mBody;
+  detail::PenroseScratch mScratch;
 };
 } // namespace volumart::art
