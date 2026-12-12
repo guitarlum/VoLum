@@ -11,6 +11,7 @@
 #
 # Scenario names match the Windows harness where that scenario exists:
 #   fresh        first launch, PLAY, Factory Sound, program 0, cleared board
+#   custom-art   Undertow and Firebird at rest and under the same PLAY input
 #   presets      per-amp preset memory, then a PLAY Sound switch and a sidebar amp switch
 #   pack         Everything export/open through VOLUM_PACK_SAVE_PATH / VOLUM_PACK_OPEN_PATH
 #   import       Manage > Add for IRs and pedals through VOLUM_IMPORT_OPEN_PATHS
@@ -515,6 +516,61 @@ PY
   empty=$(printf '%s\n' "$cleared" | sed -n '2p')
   check_eq "cleared board keeps its midiSoundMap key" yes "$has"
   check_eq "cleared board is not pre-filled again" "" "$empty"
+  end_session
+}
+
+scenario_custom_art() {
+  LEG=custom-art
+  begin_session custom-art || { check "session started" 0; return; }
+  local style frame
+  for style in c6 c7; do
+    for frame in off 0:7.3 0.01:7.3 1:2.5:0.8; do
+      LAUNCH_ENV=("VOLUM_ART_ANIM_DEBUG=$style:$frame")
+      launch
+      if wait_gfx >/dev/null; then
+        sleep 2
+        shot "$SESS/$style-${frame//:/-}.png"
+      fi
+      quit_app term
+      check_eq "$style $frame exited cleanly" 0 "$APP_RC"
+    done
+    # The first Factory Sound is dual. Inspect the main lane inside its frame.
+    # Track the upper edge of substantial coloured rows, not a glow/brightness
+    # difference: the curl and the wings must actually rise with the input.
+    if python3 - "$SESS" "$style" <<'PY'
+import subprocess
+import sys
+
+folder, style = sys.argv[1:]
+def pixels(frame):
+    return subprocess.check_output(["convert", f"{folder}/{style}-{frame}.png",
+                                    "-crop", "308x310+28+73", "-depth", "8", "rgb:-"])
+
+def top(image):
+    rows = []
+    for y in range(310):
+        row = image[y*924:(y+1)*924]
+        count = sum((b-r > 40 and b > 125) if style == "c6" else (r-b > 55 and r > 150)
+                    for r,g,b in zip(row[::3],row[1::3],row[2::3]))
+        rows.append(count)
+    assert sum(rows) > 2500, (style, "missing surf or feathers", sum(rows))
+    if style == "c6":
+        moon = [3*(y*308+x) for y in range(146,182) for x in range(147,185)]
+        assert sum(image[i] > 160 and image[i]-image[i+2] > 55 for i in moon) > 130, "missing crescent"
+    return next(y for y,n in enumerate(rows) if n > 18)
+
+rest, still, quiet, live = map(pixels, ("0-7.3", "off", "0.01-7.3", "1-2.5-0.8"))
+assert max(abs(a-b) for a,b in zip(rest,still)) <= 2, "silence must match static art"
+# A previous note can leave the motion clock anywhere. A barely audible
+# signal must not jump straight to the full moving silhouette.
+assert sum(abs(a-b) for a,b in zip(quiet,still)) / len(still) < 1.5, "jump at the edge of silence"
+low, high = top(rest), top(live)
+assert low-high > 12, (style, "no lift", low, high)
+PY
+    then check "$style draws, rests and lifts in PLAY" 1
+    else check "$style draws, rests and lifts in PLAY" 0; fi
+  done
+  LAUNCH_ENV=()
   end_session
 }
 
@@ -1484,6 +1540,7 @@ echo "  out: $OUT"
 echo "  scenario: $SCENARIO"
 
 want fresh && scenario_fresh
+want custom-art && scenario_custom_art
 want presets && scenario_presets
 want pack && scenario_pack
 want import && scenario_import

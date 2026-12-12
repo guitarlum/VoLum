@@ -313,7 +313,7 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 1. Click **+** in the **CUSTOM** part of the amp list.
 2. Name the amp and click **+ Add .nam files**.
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
-4. Click **Save amp**.
+4. Choose one of eight designs under **ART** and click **Save amp**. The last two are **Undertow** and **Firebird**. In PLAY, stronger notes lift the wave around the crescent moon or open the bird’s wings.
 
 Use the pen and bin icons in the amp list to edit or delete a custom amp.
 

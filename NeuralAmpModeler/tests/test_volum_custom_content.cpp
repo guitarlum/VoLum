@@ -898,11 +898,22 @@ TEST_CASE("UpdateCustomAmp edits an entry in place instead of appending a duplic
   REQUIRE(UpdateCustomAmp(-1, draft) == -1); // out of range is a no-op
 }
 
-TEST_CASE("kNumCustomArts exposes six selectable styles")
+TEST_CASE("kNumCustomArts preserves the first six styles and wraps through Undertow and Firebird")
 {
-  REQUIRE(volum::custom::kNumCustomArts == 6);
-  const int idx = volum::custom::AddCustomAmp("Star amp", 5);
-  REQUIRE(volum::custom::CustomAmpArt(idx) == 5);
+  using namespace volum::custom;
+  CHECK(kNumCustomArts == 8);
+  const int idx = AddCustomAmp("Star amp", 5);
+  REQUIRE(CustomAmpArt(idx) == 5);
+  CustomAmp draft = CustomAmpAt(idx);
+  for (int id : {0, 1, 2, 3, 4, 5, 6, 7, -2, -1, 8, 14, 15})
+  {
+    CAPTURE(id);
+    draft.art = id;
+    REQUIRE(UpdateCustomAmp(idx, draft) == idx);
+    CHECK(CustomAmpArt(idx) == (id + 8) % 8);
+  }
+  CHECK(CustomAmpArt(AddCustomAmp("Undertow", 6)) == 6);
+  CHECK(CustomAmpArt(AddCustomAmp("Firebird", -1)) == 7);
 }
 
 // ---- F5 preset capture/recall hooks + owner routing -------------------------

@@ -342,7 +342,9 @@ TEST_CASE("Art anim: VOLUM_ART_ANIM_DEBUG grammar")
 
   // Out of range clamps; malformed stays off.
   CHECK(p("20").art == 14);
-  CHECK(p("c9").art == 5);
+  CHECK(p("c6").art == 6);
+  CHECK(p("c7").art == 7);
+  CHECK(p("c9").art == 7);
   CHECK(p("5:2").energy == 1.f);
   CHECK(p("5:0.5:1:7").pick == 1.f);
   for (const char* bad : {"x", "-1", "5.5", "5:abc", "5:1:soon", "5:1:-2", "5:1:2:3:4", "c", ":1", "5:1:2:x"})

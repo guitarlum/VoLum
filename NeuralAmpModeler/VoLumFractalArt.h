@@ -11,6 +11,8 @@
 #include <unordered_set>
 #include "art/VoLumArtCommon.h"
 #include "art/VoLumArtDispatch.h"
+#include "art/VoLumArtFirebird.h"
+#include "art/VoLumArtUndertow.h"
 
 using namespace iplug;
 using namespace igraphics;
@@ -765,18 +767,19 @@ inline void DrawSidebarMiniFractal(IGraphics& g, const IRECT& r, int idx, const 
   }
 }
 
-// Custom-amp art: 4 distinct, instantly-recognizable procedural styles the user
-// assigns in the builder. Scales to the rect, so one generator serves the hero,
-// the sidebar thumbnail, and the builder swatch. artId is taken mod 4.
-inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const IColor& bright, const IColor& dim)
+// All surfaces share the rest drawing. Only PLAY supplies live motion.
+inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const IColor& bright, const IColor& dim,
+                             const volumart::ArtMotion& motion = {})
 {
   const float cx = rect.MW(), cy = rect.MH();
   const float scale = std::min(rect.W(), rect.H());
   const bool big = scale > 40.f;
   const float tk = big ? 2.f : 1.f;
   const float R = scale * 0.42f;
-  switch (((artId % 6) + 6) % 6)
+  switch (volum::custom::CustomArtId(artId))
   {
+    case volum::custom::kUndertow: volumart::art::DrawUndertow(g, rect, bright, dim, motion); break;
+    case volum::custom::kFirebird: volumart::art::DrawFirebird(g, rect, motion); break;
     case 0: // concentric hexagon rings
     {
       const int rings = big ? 6 : 3;
