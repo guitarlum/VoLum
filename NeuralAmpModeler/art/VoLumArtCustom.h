@@ -1,7 +1,6 @@
 #pragma once
 
-// Generic PLAY motion for custom-amp arts (all six DrawCustomAmpArt styles).
-// Every style is centred and stays inside the inscribed circle (spirograph peak
+// The six geometric styles stay inside the inscribed circle (spirograph peak
 // 1.1 * 0.42 * min(w, h)), so the whole art can turn about its centre without
 // clipping. Class C: while sounding the art turns slowly (neighbouring styles in
 // opposite directions) and breathes with the level; a pick flashes it.
@@ -15,13 +14,13 @@
 
 namespace volumart::art
 {
-using CustomArtPaint = std::function<void(IGraphics&, const IRECT&)>;
+using CustomArtPaint = std::function<void(IGraphics&, const IRECT&, const ArtMotion&)>;
 
 class CustomArtAnimator final : public ArtAnimator
 {
 public:
   CustomArtAnimator(int style, CustomArtPaint paint)
-  : mDir((((style % 6) + 6) % 6) % 2 == 0 ? 1.f : -1.f)
+  : mStyle(volum::custom::CustomArtId(style))
   , mPaint(std::move(paint))
   {
   }
@@ -29,7 +28,7 @@ public:
   bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
   {
     if (!mFull.Ok(g))
-      mFull.Build(g, owner, r, [&] { mPaint(g, r); });
+      mFull.Build(g, owner, r, [&] { mPaint(g, r, {}); });
     return true;
   }
 
@@ -41,8 +40,13 @@ public:
       mFull.DrawLit(g, r, m.bloom);
       return;
     }
+    if (mStyle == volum::custom::kUndertow || mStyle == volum::custom::kFirebird)
+    {
+      mPaint(g, r, m);
+      return;
+    }
     const float t = static_cast<float>(m.clock);
-    const float turn = mDir * 6.f * t;
+    const float turn = (mStyle % 2 == 0 ? 6.f : -6.f) * t;
     const float s = 1.f + 0.012f * m.energy * std::sin(1.6f * t) + 0.03f * m.pick;
     const IMatrix live = AboutPoint(r.MW(), r.MH(), turn, s, s);
     mFull.Draw(g, r, 1.f - wake);
@@ -53,7 +57,7 @@ public:
   void DropLayers() override { mFull.Reset(); }
 
 private:
-  float mDir;
+  int mStyle;
   CustomArtPaint mPaint;
   ArtLayer mFull;
 };

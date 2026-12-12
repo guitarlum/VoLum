@@ -313,7 +313,7 @@ VoLum lädt deine eigenen NAM-Captures und Impulsantworten. Importe werden in Vo
 1. Klicke **+** im **CUSTOM**-Teil der Amp-Liste.
 2. Gib dem Amp einen Namen und klicke **+ Add .nam files**.
 3. Gib jeder Datei einen Cab-Slot und einen Kanal. Dateien mit Namen wie `V30-MeinAmp-2.nam` füllen das selbst aus: vorne das Cab (`AMP`, `DI` oder `DIRECT` heißt kein Cab), hinten die Kanalnummer.
-4. Klicke **Save amp**.
+4. Wähle unter **ART** eines von acht Motiven und klicke **Save amp**. Die letzten beiden sind **Undertow** und **Firebird**. Je kräftiger du in PLAY anschlägst, desto höher steigt die Welle um die Mondsichel oder desto weiter breitet der Vogel die Flügel aus.
 
 Mit dem Stift- und dem Papierkorb-Symbol in der Amp-Liste bearbeitest oder löschst du einen eigenen Amp.
 

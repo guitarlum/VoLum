@@ -1042,13 +1042,13 @@ private:
       slot = {};
       slot.key = want;
       const int style = want.art;
-      slot.anim = want.custom
-                    ? volumart::MakeCustomArtAnimator(
-                        style, mArtDebug.on,
-                        [style](IGraphics& gg, const IRECT& r) {
-                          DrawCustomAmpArt(gg, r, style, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
-                        })
-                    : volumart::MakeFactoryArtAnimator(FractalCaseForAmp(want.art), mArtDebug.on);
+      slot.anim = want.custom ? volumart::MakeCustomArtAnimator(
+                                  style, mArtDebug.on,
+                                  [style](IGraphics& gg, const IRECT& r, const volumart::ArtMotion& motion) {
+                                    DrawCustomAmpArt(gg, r, style, VoLumColors::CUSTOM_ART_BRIGHT,
+                                                     VoLumColors::CUSTOM_ART_DIM, motion);
+                                  })
+                              : volumart::MakeFactoryArtAnimator(FractalCaseForAmp(want.art), mArtDebug.on);
       slot.none = !slot.anim;
     }
     if (!slot.anim)

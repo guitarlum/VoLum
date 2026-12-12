@@ -55,8 +55,15 @@ struct CustomNamFile
   std::string sourcePath; // absolute source path (builder draft only; transient, not saved)
 };
 
-// Number of selectable custom-amp fractal-art styles (see DrawCustomAmpArt).
-inline constexpr int kNumCustomArts = 6;
+// Persisted art ids: the original six geometric styles stay at 0..5.
+inline constexpr int kUndertow = 6;
+inline constexpr int kFirebird = 7;
+inline constexpr int kNumCustomArts = 8;
+
+inline constexpr int CustomArtId(int id)
+{
+  return (id % kNumCustomArts + kNumCustomArts) % kNumCustomArts;
+}
 
 struct CustomAmp
 {

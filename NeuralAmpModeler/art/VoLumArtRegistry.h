@@ -51,7 +51,7 @@ inline constexpr ArtSpec kArtSpecs[kFactoryArtCount] = {
 };
 // clang-format on
 
-// Custom-amp arts share one generic slow turn + pulse (art/VoLumArtCustom.h).
+// Applies to geometric motion and to the live Undertow and Firebird drawings.
 inline constexpr bool kCustomArtAnimate = true;
 
 constexpr bool ArtAnimates(int fractalCase)

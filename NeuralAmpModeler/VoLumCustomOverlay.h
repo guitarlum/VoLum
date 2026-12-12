@@ -154,7 +154,9 @@ public:
     SetDirty(false);
   }
 
-  // Keyboard nav for the builder art picker (3-column grid). Called by the
+  static constexpr int kArtColumns = (volum::custom::kNumCustomArts + 1) / 2;
+
+  // Keyboard nav for the two-row builder art picker. Called by the
   // global key handler while this overlay is the focused surface so arrows move
   // the art selection here instead of the amp list behind the overlay. Returns
   // true when it consumed the key.
@@ -162,7 +164,7 @@ public:
   {
     if (mScreen != volum::custom::Screen::Builder)
       return false;
-    const int cols = 3;
+    const int cols = kArtColumns;
     const int n = volum::custom::kNumCustomArts;
     int a = std::clamp(mBuilderAmp.art, 0, n - 1);
     if (vk == kVK_LEFT)
@@ -1934,7 +1936,7 @@ private:
                  "Sparse coverage is fine. Stored as a per-amp manifest - your files are never renamed.");
     }
 
-    // ---- RIGHT (top): art picker as a 3x2 gallery -------------------------
+    // ---- RIGHT (top): art picker as a two-row gallery ---------------------
     {
       const IRECT artHdr(right.L, right.T, right.R, right.T + 13.f);
       g.DrawText(IText(10.f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "ART", artHdr);
@@ -1942,7 +1944,7 @@ private:
     }
     const float gTop = right.T + 20.f;
     const float gGap = 8.f;
-    const int artCols = 3;
+    const int artCols = kArtColumns;
     const float tileW = (right.W() - gGap * (artCols - 1)) / (float)artCols;
     const float artGridH = 150.f;
     const float tileH = (artGridH - gGap) / 2.f;
@@ -1973,7 +1975,10 @@ private:
         g.DrawLine(IColor(255, 22, 22, 30), bx - 2.6f, by + 0.2f, bx - 0.7f, by + 2.4f, nullptr, 1.6f);
         g.DrawLine(IColor(255, 22, 22, 30), bx - 0.7f, by + 2.4f, bx + 3.f, by - 2.4f, nullptr, 1.6f);
       }
-      AddHotspot(t, kArtBase + a, "Use this art for the amp");
+      AddHotspot(t, kArtBase + a,
+                 a == kUndertow   ? "Undertow"
+                 : a == kFirebird ? "Firebird"
+                                  : "Use this art for the amp");
     }
 
     // ---- RIGHT (bottom): fixed 4-row coverage grid (DIRECT + 3 cab slots) ---
