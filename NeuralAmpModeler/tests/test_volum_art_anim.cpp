@@ -1,4 +1,5 @@
 #include "third_party/doctest.h"
+#include "third_party/sha256.h"
 
 #include "../VoLumAmpeteCatalog.h"
 #include "../VoLumCustomModel.h"
@@ -7,6 +8,7 @@
 #include "../art/VoLumArtMapleMath.h"
 #include "../art/VoLumArtMotion.h"
 #include "../art/VoLumArtRegistry.h"
+#include "../art/VoLumFaceStudy.h"
 
 #include <cctype>
 #include <cmath>
@@ -49,6 +51,83 @@ void Step(volum::PlayLight& light, volumart::ArtMotionState& s, float inNorm, fl
   volumart::AdvanceArtMotion(s, light.energy, light.attack, volum::PlayBloomWeight(volum::PlayGlowAmount(light)), dt);
 }
 } // namespace
+
+TEST_CASE("PLAY face study: only the eight supplied prints opt in, in pair order")
+{
+  using namespace volumart::study;
+  CHECK_FALSE(Select(""));
+  CHECK_FALSE(Select("custom.png"));
+  CHECK_FALSE(Select("not-01-Gilded-Bough.png"));
+  const char* titles[] = {
+    "Gilded Bough", "Harlequin", "Silk Strings", "Rose Glass", "Reed Bank", "Moon Dial", "Gold Dust", "Echo Lace"};
+  const char* originals[] = {
+    "6df399b454a66e667240c955834e47b1a7d0c8d3313a628be85d2a36599a3502",
+    "81560ce96218a44e66209c3218140113f17964a167c0128ace47a77b43f74dbb",
+    "59ce2406375d5fa0238337944d8bfac001f9f6082e3ee0ea4566331bd2239daa",
+    "3a89f509a1ef035652ce8b248771a4bce35100bf14f9b9f7537d8f3ff6353ddb",
+    "3067691051324a8ddc36211f7cca1bc6775e156abde247c9ae6e10bb3e224b1d",
+    "0261c0e0d99d6ce57beb3f933e0257bb14d9a81bd769c4f9362ac32f4784f2cb",
+    "00688a289ce70807f7127feffbb70de0f9f27aef1c967b78bb919a95fe68f0be",
+    "d8ffe207ef45c8ef77e0bbd253be9ae6a450c4e1df12bca9d68c54e5b04688ef",
+  };
+  REQUIRE(prints.size() == std::size(titles));
+  REQUIRE(prints.size() == std::size(originals));
+  for (size_t i = 0; i < prints.size(); ++i)
+  {
+    const auto& p = prints[i];
+    CHECK(p.title == std::string(titles[i]));
+    CHECK(p.file[1] == '1' + static_cast<int>(i));
+    CHECK(Select(std::string("/study/") + p.file) == &p);
+    CHECK(Select(std::string("C:\\study\\") + p.file) == &p);
+    const auto png = ReadText(PluginRoot() / "art" / "study" / p.file);
+    CHECK(volum::test::Sha256Hex(png.data(), png.size()) == originals[i]);
+  }
+}
+
+TEST_CASE("PLAY face study: the stage uses the live preview and turns the entire Moon crescent")
+{
+  using namespace volumart::study;
+  // Original 3x artwork: outer crescent stroke centered at radius 339,
+  // fixed bezel starts at 363. The five horizontal ties meet that stroke.
+  CHECK(DialRadius(Face::Moon) * 3.f >= 339.f);
+  CHECK(DialRadius(Face::Moon) * 3.f <= 342.f);
+  CHECK(DialRadius(Face::Rose) == 159.f);
+
+  const auto play = ReadText(PluginRoot() / "VoLumPlaySurface.h");
+  const auto draw = ReadText(PluginRoot() / "art" / "VoLumFaceStudyDraw.h");
+  CHECK(play.find("mFaceStudy.Draw(g, art, mAnimateArt ? mArtMotion.m : volumart::ArtMotion{})") != std::string::npos);
+  CHECK(play.find("studyTitle ? studyTitle : title.c_str()") != std::string::npos);
+  CHECK(draw.find("nvgCircle(vg, 349, 174, DialRadius(face))") != std::string::npos);
+}
+
+TEST_CASE("PLAY face study: every print moves on a pick and sustain, then settles exactly")
+{
+  using namespace volumart::study;
+  volum::PlayLight light;
+  volumart::ArtMotionState state;
+  Step(light, state, volum::MeterNormFromDb(-12.f));
+  const auto pick = state.m;
+  for (int i = 0; i < 60; ++i)
+    Step(light, state, volum::MeterNormFromDb(-20.f));
+  const auto held = state.m;
+  for (int i = 0; i < 180; ++i)
+    Step(light, state, 0.f);
+  REQUIRE(state.m.IsRest());
+  for (const auto& p : prints)
+  {
+    INFO(std::string(p.title));
+    float attack = 0.f, sustain = 0.f;
+    for (int i = 0; i <= 100; ++i)
+    {
+      const float u = i / 100.f;
+      CHECK(Offset(p.face, u, state.m) == 0.f);
+      attack = std::max(attack, std::abs(Offset(p.face, u, pick)));
+      sustain = std::max(sustain, std::abs(Offset(p.face, u, held)));
+    }
+    CHECK(attack > 0.01f);
+    CHECK(sustain > 0.01f);
+  }
+}
 
 TEST_CASE("Art anim: Art registry has one row per fractal case, matching the amp catalog")
 {

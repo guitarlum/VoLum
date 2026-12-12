@@ -263,6 +263,8 @@ Many foot controllers count from 1, so on those they are presets 1 to 5. This ha
 
 The amp art moves while you play, more the harder you play, and stands still when you stop. To keep it still and save a little CPU, turn off **Animate art in PLAY** in [Settings](#signal-tab).
 
+In this preview build, set `VOLUM_PLAY_FACE` to the absolute path of one of the eight PNGs in `NeuralAmpModeler/art/study` before starting the standalone app. Single-amp PLAY shows that face and its name. Start without the variable to see the usual art. The preview changes no Sounds or saved artwork.
+
 ## MIDI Foot Controllers
 
 A foot controller recalls your PLAY Sounds:
