@@ -46,6 +46,13 @@ inline const Print* Select(std::string_view path)
   return nullptr;
 }
 
+inline constexpr float DialRadius(Face face)
+{
+  // Moon's rotating crescent ends with a 1.6-wide stroke at radius 113.
+  // Keep its stationary horizontal ties and the bezel at 121 outside.
+  return face == Face::Rose ? 159.f : 113.8f;
+}
+
 // A flat displacement field sampled across the print, in fractions of its
 // height (radians for the two dials). The clock may stop at any phase.
 inline float Offset(Face face, float u, const ArtMotion& m)

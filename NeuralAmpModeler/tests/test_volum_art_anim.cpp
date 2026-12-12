@@ -84,6 +84,22 @@ TEST_CASE("PLAY face study: only the eight supplied prints opt in, in pair order
   }
 }
 
+TEST_CASE("PLAY face study: the stage uses the live preview and turns the entire Moon crescent")
+{
+  using namespace volumart::study;
+  // Original 3x artwork: outer crescent stroke centered at radius 339,
+  // fixed bezel starts at 363. The five horizontal ties meet that stroke.
+  CHECK(DialRadius(Face::Moon) * 3.f >= 339.f);
+  CHECK(DialRadius(Face::Moon) * 3.f <= 342.f);
+  CHECK(DialRadius(Face::Rose) == 159.f);
+
+  const auto play = ReadText(PluginRoot() / "VoLumPlaySurface.h");
+  const auto draw = ReadText(PluginRoot() / "art" / "VoLumFaceStudyDraw.h");
+  CHECK(play.find("mFaceStudy.Draw(g, art, mAnimateArt ? mArtMotion.m : volumart::ArtMotion{})") != std::string::npos);
+  CHECK(play.find("studyTitle ? studyTitle : title.c_str()") != std::string::npos);
+  CHECK(draw.find("nvgCircle(vg, 349, 174, DialRadius(face))") != std::string::npos);
+}
+
 TEST_CASE("PLAY face study: every print moves on a pick and sustain, then settles exactly")
 {
   using namespace volumart::study;

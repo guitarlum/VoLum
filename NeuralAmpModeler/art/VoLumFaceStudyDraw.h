@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace volumart::study
 {
@@ -30,6 +31,9 @@ public:
         nvgImageSize(vg, mImage, &w, &h);
       if (w != 2094 || h != 1218)
       {
+        if (mImage)
+          nvgDeleteImage(vg, mImage);
+        mImage = 0;
         mPrint = nullptr;
         return nullptr;
       }
@@ -39,62 +43,28 @@ public:
     nvgTranslate(vg, r.L, r.T);
     nvgScale(vg, r.W() / 698.f, r.H() / 348.f);
     // Only the illustration. PLAY typesets the name in its own banner.
-    nvgShapeAntiAlias(vg, 0);
-    const float lift = 0.30f * motion.energy + 0.24f * motion.pick;
-    auto paint = [&](float dx, float dy, float height = 406.f) {
-      const auto ink = nvgImagePattern(vg, dx, dy, 698.f, height, 0.f, mImage, 1.f);
+    const float gain = 1.f + 0.30f * motion.energy + 0.24f * motion.pick;
+    auto ink = nvgImagePattern(vg, 0, 0, 698, 406, 0.f, mImage, 1.f);
+    ink.innerColor = ink.outerColor = nvgRGBAf(gain, gain, gain, 1.f);
+    const Face face = mPrint->face;
+    if (gain > 1.f && face != Face::Rose && face != Face::Moon)
+      DrawWave(vg, ink, face, motion);
+    else
+    {
+      nvgBeginPath(vg);
+      nvgRect(vg, 0, 0, 698, 348);
       nvgFillPaint(vg, ink);
       nvgFill(vg);
-      if (lift > 0.f)
-      {
-        nvgGlobalCompositeOperation(vg, NVG_LIGHTER);
-        nvgGlobalAlpha(vg, lift);
-        nvgFill(vg);
-        nvgGlobalAlpha(vg, 1.f);
-        nvgGlobalCompositeOperation(vg, NVG_SOURCE_OVER);
-      }
-    };
-    nvgBeginPath(vg);
-    nvgRect(vg, 0, 0, 698, 348);
-    paint(0, 0);
-    if (lift > 0.f)
-    {
-      const Face face = mPrint->face;
-      if (face == Face::Rose || face == Face::Moon)
+      if (gain > 1.f)
       {
         // The satellites stay put; only the central dial turns.
         nvgTranslate(vg, 349, 174);
         nvgRotate(vg, Offset(face, 0.f, motion));
         nvgTranslate(vg, -349, -174);
         nvgBeginPath(vg);
-        nvgCircle(vg, 349, 174, face == Face::Rose ? 159.f : 99.f);
-        paint(0, 0);
-      }
-      else
-      {
-        // Move narrow bands of the actual ink, leaving the frame fixed.
-        const bool sway = face == Face::Bough;
-        const int extent = sway ? 348 : 698;
-        for (int i = 2; i < extent - 2; ++i)
-        {
-          const float u = (i + 0.5f) / extent;
-          const float shift = 348.f * Offset(face, u, motion);
-          nvgBeginPath(vg);
-          if (sway)
-          {
-            nvgRect(vg, 55, static_cast<float>(i), 588, 1);
-            paint(shift, 0);
-          }
-          else
-          {
-            // Pin both edges so the source caption can never slide into the art.
-            nvgRect(vg, static_cast<float>(i), 0, 1, 174.f + shift);
-            paint(0, 0, 406.f * (1.f + shift / 174.f));
-            nvgBeginPath(vg);
-            nvgRect(vg, static_cast<float>(i), 174.f + shift, 1, 174.f - shift);
-            paint(0, 2.f * shift, 406.f * (1.f - shift / 174.f));
-          }
-        }
+        nvgCircle(vg, 349, 174, DialRadius(face));
+        nvgFillPaint(vg, ink);
+        nvgFill(vg);
       }
     }
     nvgBeginPath(vg);
@@ -107,12 +77,68 @@ public:
 
 private:
 #if defined(APP_API) && defined(IGRAPHICS_NANOVG)
+  // One flat textured batch, using the same NanoVG backend call as the glyph
+  // atlas. Adjacent spans share their endpoints, even at fractional UI scales.
+  void DrawWave(NVGcontext* vg, NVGpaint ink, Face face, const ArtMotion& motion)
+  {
+    constexpr int spans = 128;
+    // Subdivide across the wave too: a single long diagonal per half would
+    // leave visible kinks in the fine parallel lines of Silk Strings.
+    constexpr int rows = 16;
+    mVertices.resize(spans * rows * 6);
+    float transform[6];
+    nvgCurrentTransform(vg, transform);
+    const bool sway = face == Face::Bough;
+    auto section = [&](float u) {
+      const float shift = 348.f * Offset(face, u, motion);
+      std::array<NVGvertex, rows + 1> row;
+      for (int i = 0; i <= rows; ++i)
+      {
+        const float t = static_cast<float>(i) / rows;
+        const float x = 698.f * (sway ? t : u);
+        const float y = 348.f * (sway ? u : t);
+        auto& v = row[i];
+        v.u = x / 698.f;
+        v.v = y / 406.f;
+        const float delta = shift * 4.f * t * (1.f - t); // pin both outside edges
+        nvgTransformPoint(&v.x, &v.y, transform, x + (sway ? delta : 0.f), y + (sway ? 0.f : delta));
+      }
+      return row;
+    };
+    auto prev = section(0.f);
+    auto dst = mVertices.begin();
+    for (int i = 1; i <= spans; ++i)
+    {
+      const auto next = section(static_cast<float>(i) / spans);
+      for (int j = 0; j < rows; ++j)
+      {
+        const auto& right = sway ? prev[j + 1] : next[j];
+        const auto& below = sway ? next[j] : prev[j + 1];
+        *dst++ = prev[j];
+        *dst++ = next[j + 1];
+        *dst++ = right;
+        *dst++ = prev[j];
+        *dst++ = below;
+        *dst++ = next[j + 1];
+      }
+      prev = next;
+    }
+    // The mesh itself is bounded by the stage; no extra scissor required.
+    NVGscissor clip{};
+    clip.extent[0] = clip.extent[1] = -1.f;
+    const NVGcompositeOperationState over{NVG_ONE, NVG_ONE_MINUS_SRC_ALPHA, NVG_ONE, NVG_ONE_MINUS_SRC_ALPHA};
+    auto* backend = nvgInternalParams(vg);
+    backend->renderTriangles(
+      backend->userPtr, &ink, over, &clip, mVertices.data(), static_cast<int>(mVertices.size()), 1.f);
+  }
+
   static std::string Path()
   {
     const char* path = std::getenv("VOLUM_PLAY_FACE");
     return path ? path : "";
   }
   const std::string mPath = Path();
+  std::vector<NVGvertex> mVertices;
   const Print* mPrint = Select(mPath);
   int mImage = 0;
 #endif
