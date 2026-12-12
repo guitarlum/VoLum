@@ -524,7 +524,7 @@ scenario_custom_art() {
   begin_session custom-art || { check "session started" 0; return; }
   local style frame
   for style in c6 c7; do
-    for frame in off 0:7.3 1:2.5:0.8; do
+    for frame in off 0:7.3 0.01:7.3 1:2.5:0.8; do
       LAUNCH_ENV=("VOLUM_ART_ANIM_DEBUG=$style:$frame")
       launch
       if wait_gfx >/dev/null; then
@@ -559,8 +559,11 @@ def top(image):
         assert sum(image[i] > 160 and image[i]-image[i+2] > 55 for i in moon) > 130, "missing crescent"
     return next(y for y,n in enumerate(rows) if n > 18)
 
-rest, still, live = map(pixels, ("0-7.3", "off", "1-2.5-0.8"))
+rest, still, quiet, live = map(pixels, ("0-7.3", "off", "0.01-7.3", "1-2.5-0.8"))
 assert max(abs(a-b) for a,b in zip(rest,still)) <= 2, "silence must match static art"
+# A previous note can leave the motion clock anywhere. A barely audible
+# signal must not jump straight to the full moving silhouette.
+assert sum(abs(a-b) for a,b in zip(quiet,still)) / len(still) < 1.5, "jump at the edge of silence"
 low, high = top(rest), top(live)
 assert low-high > 12, (style, "no lift", low, high)
 PY

@@ -25,25 +25,24 @@ struct Firebird : Field
     {
       const Point ray = Direction(6.2831853f * i / 100);
       const float length =
-        (i % 5 ? 12.f : 80.f) + 14 * std::sin(i * 17 + phase * 2) + level * (18 + 17 * std::sin(float(i))) + pick * 22;
+        (i % 5 ? 12.f : 80.f) + 14 * Drift(2, i * 17) + level * (18 + 17 * std::sin(float(i))) + pick * 22;
       Begin(Point(480, 426) + ray * 259.f);
       To(Point(480, 426) + ray * (263 + length));
     }
     g.PathStroke(WithA(kGoldHi, .42f), 1.6f);
-    for (unsigned i = 1; i <= 72; ++i)
-    {
-      const float age = std::fmod(Hash01(i) + phase * (.16f + .18f * Hash01(i + 100)), 1.f);
-      const float x = 73 + 814 * Hash01(i + 200) + 18 * std::sin(age * 7 + i), y = 885 - age * 810;
-      const IColor c = WithA(kGoldHi, std::sin(age * 3.14159f));
-      if (i % 8 == 0)
-        Star({x, y}, 7 + 5 * level, c);
-      else
-        g.DrawLine(c, x, y, x + 1, y - 6, nullptr, 2.7f);
-    }
+    for (unsigned i = 1; i <= 48; ++i)
+      Particles(Hash01(i), .16f + .18f * Hash01(i + 100), [&](float age, float opacity) {
+        const float x = 73 + 814 * Hash01(i + 200) + 18 * std::sin(age * 7 + i), y = 885 - age * 810;
+        const IColor c = WithA(kGoldHi, opacity * std::sin(age * 3.14159f));
+        if (i % 8 == 0)
+          Star({x, y}, 7 + 5 * level, c);
+        else
+          g.DrawLine(c, x, y, x + 1, y - 6, nullptr, 2.7f);
+      });
   }
 
   // Two tapered vanes share a curved shaft. Grow a second generation only
-  // from the third barb, so the cost per primary is bounded at nine vanes.
+  // from the middle barb, so the cost per primary is bounded at seven vanes.
   void Plume(const Curve& shaft, float width, int depth, float side, float heat) const
   {
     const Point normal(0, width * side);
@@ -52,10 +51,10 @@ struct Firebird : Field
     const Curve leading{z, shaft.a - u * .92f, shaft.b - d * .75f, end};
     const Curve trailing{z, shaft.a + u * 1.32f, shaft.b + d * .42f, end};
     const IColor base = Mix(ink, Mix(magenta, ember, heat), .36f + .46f * heat);
-    const IColor mid = Mix(ember, orange, heat + .15f * level);
-    const IColor tip = Mix(orange, kGoldHi, heat + .3f * level);
+    const IColor mid = Mix(ember, orange, heat + .15f * level + glow * .4f);
+    const IColor tip = Mix(orange, kGoldHi, heat + .3f * level + glow * .5f);
     Band(leading, trailing, Gradient(z, end, base, tip));
-    if (!detail)
+    if (!detail || width < 4.f)
       return;
     if (width > 12)
     {
@@ -66,14 +65,14 @@ struct Firebird : Field
     Stroke(shaft, Gradient(z, end, kGoldHi, cream), std::max(1.2f, width * .05f));
     if (!depth)
       return;
-    for (int j = 0; j < 4; ++j)
+    for (int j = 0; j < 3; ++j)
     {
-      const float t = .15f + .15f * j;
+      const float t = .15f + .225f * j;
       const Point start = shaft.At(t);
       const Point stop = trailing.At(t + .234f) + shaft.Tangent(t + .234f) * (width * .46f) + d * (.71f - .09f * j);
       const Point h = stop - start;
       Plume({start, start + h * .46f + u * .64f, stop - h * .35f + d * .29f, stop}, width * .24f,
-            j == 2 ? depth - 1 : 0, side, heat * .74f);
+            j == 1 ? depth - 1 : 0, side, heat * .74f);
     }
     if (width > 15)
     {
@@ -93,35 +92,33 @@ struct Firebird : Field
     for (int j = 0; j < 5; ++j)
     {
       const float v = j / 4.f;
-      const Point end(480 + (222 - 179 * v) * (1 + .25f * level) + 13 * std::sin(phase * 2 + j),
-                      684 + 135 * v - lift * .63f + 19 * std::sin(phase * 2 + v * 4));
+      const Point end(480 + (222 - 179 * v) * (1 + .25f * level) + 13 * Drift(2, j),
+                      684 + 135 * v - lift * .63f + 19 * Drift(2, v * 4));
       Plume({axis + Point(0, 16), axis + Point(32 + 70 * (1 - v), 124), end + Point(-104 + 165 * v, -75), end},
             28 - 7 * v, 1, -1, .15f + .51f * v);
     }
     for (int j = 7; j >= 0; --j)
     {
       const float v = j / 7.f;
-      const float flare = std::sin(phase * 2.2f + v * 5);
+      const float flare = Drift(2.2f, v * 5);
       const Point end(480 + 239 + 129 * std::sin(v * 2.35f) + level * (83 - 59 * v) + flare * 10,
                       286 + 364 * v - (192 - 40 * v) * level + flare * 12);
       const Point base = axis + Point(14 + v * 8, 19 - 10 * v);
       const Curve shaft{base, base + Point(155 - 18 * v, -24 + 149 * v), end + Point(-79 - 34 * v, 175 - 171 * v), end};
       Plume(shaft, 39 - 15 * v, 2, 1, .47f - .43f * v);
       if (detail)
-      {
-        const float q = std::fmod(phase * .55f + .58f - v * .45f, 1.f);
-        const Point p = shaft.At(q);
-        const float a = std::sin(3.14159f * q);
-        Bloom(g, p.real(), p.imag(), 32, kGoldHi, a * a * (.42f + .4f * pick));
-        Star(p, 10 + level * 9, WithA(cream, a * a));
-      }
+        Particles(.58f - v * .45f, .55f, [&](float q, float opacity) {
+          const Point p = shaft.At(q);
+          const float a = std::sin(3.14159f * q);
+          Bloom(g, p.real(), p.imag(), 32, kGoldHi, opacity * a * a * (.42f + .4f * pick));
+          Star(p, 10 + level * 9, WithA(cream, opacity * a * a));
+        });
     }
     for (int j = 4; j >= 0; --j)
     {
       const float v = j / 4.f;
-      const Point end = axis
-                        + Point(140 + 78 * std::sin(v * 2.30f) + level * 20,
-                                -205 + 289 * v - 74 * level + std::sin(phase * 2 + v * 7) * 14);
+      const Point end =
+        axis + Point(140 + 78 * std::sin(v * 2.30f) + level * 20, -205 + 289 * v - 74 * level + Drift(2, v * 7) * 14);
       Plume({axis + Point(0, 26), axis + Point(106, 13 + 80 * v), end + Point(-76, 59 - v * 59), end}, 25 - 7 * v, 1, 1,
             .83f - .34f * v);
     }
@@ -132,7 +129,7 @@ struct Firebird : Field
     const Point top = axis - Point(0, 205);
     for (int i = 0; i < 3; ++i)
     {
-      const Point end = top + Point(-133 + 22 * i + std::sin(phase * 1.6f) * 12, -29 - 34 * i);
+      const Point end = top + Point(-133 + 22 * i + Drift(1.6f) * 12, -29 - 34 * i);
       Plume({top + Point(0, 4), top + Point(-62, 14), end + Point(19, 76), end}, 20 - 2 * i, 1, -1, .66f);
     }
     const Point breast = axis + Point(0, 87);
@@ -167,7 +164,7 @@ struct Firebird : Field
   void Draw(float pick) const
   {
     Burst(pick);
-    const float lift = level * 62 + 8 * std::sin(phase * 1.55f);
+    const float lift = level * 62 + 8 * Drift(1.55f);
     const Point axis(480, 535 - lift), tail(480, 856 - lift * .43f);
     for (float side : {1.f, -1.f})
     {

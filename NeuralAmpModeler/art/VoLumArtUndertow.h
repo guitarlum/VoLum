@@ -15,8 +15,8 @@ struct Undertow : Field
 
   Undertow(IGraphics& graphics, const IRECT& r, const IColor& hi, const IColor& lo, const ArtMotion& m)
   : Field(graphics, r, m)
-  , bright(hi)
-  , dim(lo)
+  , bright(Mix(hi, ice, glow))
+  , dim(Mix(lo, hi, glow))
   , margin(detail ? std::max(0.f, 447.f * r.W() / std::max(1.f, r.H()) - 480.f) : 0.f)
   {
   }
@@ -32,7 +32,7 @@ struct Undertow : Field
       Point last;
       for (int i = 0; i < 6; ++i)
       {
-        const Point p(706 + 42 * i, 125 + 41 * std::sin(i + phase * 0.14f));
+        const Point p(706 + 42 * i, 125 + 41 * Drift(.14f, i));
         if (i)
           g.DrawLine(WithA(kGold, 0.5f), last.real(), last.imag(), p.real(), p.imag(), nullptr, 1.5f);
         Star(p, i % 2 ? 9 : 5, kGoldHi);
@@ -57,7 +57,7 @@ struct Undertow : Field
       for (unsigned i = 1; i <= 60; ++i)
       {
         const float h = Hash01(i) * Hash01(i) * 130;
-        const float x = 512 + (Hash01(i + 80) - .5f) * (95 + h) + 7 * std::sin(phase * 3 + i);
+        const float x = 512 + (Hash01(i + 80) - .5f) * (95 + h) + 7 * Drift(3, i);
         g.DrawLine(WithA(kGoldHi, 0.6f), x, 645 + h, x + 4 + 23 * Hash01(i + 160), 645 + h, nullptr, 2);
       }
     }
@@ -71,7 +71,7 @@ struct Undertow : Field
 
   void Breaker(Point root, Point axis, float size, int depth, float seed) const
   {
-    const float wave = std::sin(phase * 2.2f + seed);
+    const float wave = Drift(2.2f, seed);
     const Point d = axis * size;
     const Point tip = root + d * Point(.97f, -.18f - .12f * level + .06f * wave);
     const Point start = root + d * Point(-.42f, -.04f);
@@ -115,10 +115,10 @@ struct Undertow : Field
   void Draw(float pick) const
   {
     Horizon();
-    const float lift = level * 90 + 12 * std::sin(phase * 1.35f);
-    const float shift = level * 72 + 17 * std::sin(phase * 1.4f);
+    const float lift = level * 90 + 12 * Drift(1.35f);
+    const float shift = level * 72 + 17 * Drift(1.4f);
     const Point crest(507 + shift, 254 - lift), root(464 + shift * .57f, 387 - lift * .59f);
-    const Point fall = crest + Point(143 + 21 * level, 173 + lift * .38f + std::sin(phase * 2) * 20);
+    const Point fall = crest + Point(143 + 21 * level, 173 + lift * .38f + Drift(2) * 20);
     const Curve top{{-70, 661}, {213, 613 - lift * .9f}, crest + Point(-327, 19), crest};
     const Curve inside{{666, 806}, {276, 812}, root + Point(-239, 81), root};
     const Curve lip{crest, crest + Point(129, 0), fall + Point(99, -98), fall};
@@ -145,18 +145,17 @@ struct Undertow : Field
         Band(back, top.Towards(inside, next), Gradient(back.start, back.end, ink, shade));
         Band(front, lip.Towards(under, next), Gradient(front.start, fall, shade, blue));
       }
-      const float light = .72f + .27f * std::sin(u * 26 - phase * 3);
+      const float light = .72f + .27f * Drift(-3, u * 26);
       const IColor c = WithA(i == 9 || i == 35 ? kGoldHi : bright, light * (i % 3 ? .44f : .94f));
       const float w = detail ? (i % 5 ? 1.6f : 3.f) : 7.f;
       Stroke(back, c, w);
       Stroke(front, Gradient(front.start, fall, c, ice), w);
       if (detail)
-      {
-        const float q = std::fmod(Hash01(i) + phase * .28f, 1.f);
-        const Point a = back.At(q), b = back.At(q + .01f);
-        g.DrawLine(WithA(ice, (.4f + .58f * level) * std::sin(q * 3.14159f)), a.real(), a.imag(), b.real(), b.imag(),
-                   nullptr, 3);
-      }
+        Particles(Hash01(i), .28f, [&](float q, float opacity) {
+          const Point a = back.At(q), b = back.At(q + .01f);
+          g.DrawLine(WithA(ice, opacity * (.4f + .58f * level) * std::sin(q * 3.14159f)), a.real(), a.imag(), b.real(),
+                     b.imag(), nullptr, 3);
+        });
     }
 
     constexpr float positions[] = {
@@ -182,20 +181,21 @@ struct Undertow : Field
       {
         const float at = .24f + Hash01(i) * 1.5f, u = std::fmod(at, 1.f);
         const Curve& c = at < 1 ? top : lip;
-        const float age = std::fmod(phase * .48f + Hash01(i + 125), 1.f);
-        const float height = (25 + 235 * Hash01(i + 250)) * (1 + .36f * level + .25f * pick);
-        const Point z = c.At(u) + c.Tangent(u) * Point(age * (8 + 131 * Hash01(i + 375)), age * (120 * age - height));
-        const auto color = WithA(i % 4 ? ice : kGoldHi, std::sin(age * 3.14159f));
-        if (i % 17 == 0)
-          Star(z, 9, color);
-        else
-          g.FillCircle(color, z.real(), z.imag(), 3.5f - 2 * age);
+        Particles(Hash01(i + 125), .48f, [&](float age, float opacity) {
+          const float height = (25 + 235 * Hash01(i + 250)) * (1 + .36f * level + .25f * pick);
+          const Point z = c.At(u) + c.Tangent(u) * Point(age * (8 + 131 * Hash01(i + 375)), age * (120 * age - height));
+          const auto color = WithA(i % 4 ? ice : kGoldHi, opacity * std::sin(age * 3.14159f));
+          if (i % 17 == 0)
+            Star(z, 9, color);
+          else
+            g.FillCircle(color, z.real(), z.imag(), 3.5f - 2 * age);
+        });
       }
     }
 
     for (int i = 0; i < 3; ++i)
     {
-      const float q = (i + .5f) * 2.4f, h = 30 * std::sin(phase * 1.6f + q);
+      const float q = (i + .5f) * 2.4f, h = 30 * Drift(1.6f, q);
       const Curve swell{{-120, 640 + 79 * i + h},
                         {214, 395 + 165 * i - h - lift * .44f},
                         {363, 1092 - 97 * i + h},
@@ -206,7 +206,7 @@ struct Undertow : Field
       g.PathFill(Gradient({0, 580}, {0, 920}, blue, ink));
       for (int j = 0; j < (detail ? 13 : 1); ++j)
       {
-        auto offset = [&](int n) { return Point(0, j * (4 + 2 * std::sin(j * .36f + q + n * 2 + phase))); };
+        auto offset = [&](int n) { return Point(0, j * (4 + 2 * Drift(1, j * .36f + q + n * 2))); };
         const Curve thread{swell.start + offset(0), swell.a + offset(1), swell.b + offset(2), swell.end + offset(3)};
         Surf(thread);
         g.PathStroke(
@@ -215,7 +215,7 @@ struct Undertow : Field
       if (detail)
         for (float u : {.12f, .17f, .25f, .71f, .818f, .859f})
           if (i == 1 || (i == 0 && u > .5f))
-            Breaker(swell.At(u), swell.Tangent(u), 69 + 29 * std::sin(phase + u * 18), 1, 23 * u);
+            Breaker(swell.At(u), swell.Tangent(u), 69 + 29 * Drift(1, u * 18), 1, 23 * u);
     }
   }
 };

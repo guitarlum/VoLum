@@ -1948,6 +1948,8 @@ private:
     const float tileW = (right.W() - gGap * (artCols - 1)) / (float)artCols;
     const float artGridH = 150.f;
     const float tileH = (artGridH - gGap) / 2.f;
+    static constexpr const char* artNames[kNumCustomArts] = {
+      "Hexagons", "Sunburst", "Sunflower", "Pinwheel", "Rosette", "Star", "Undertow", "Firebird"};
     for (int a = 0; a < kNumCustomArts; a++)
     {
       const int col = a % artCols, rowN = a / artCols;
@@ -1966,7 +1968,11 @@ private:
       const IColor dim = selArt ? VoLumColors::CUSTOM_ART_DIM
                                 : IColor(120, VoLumColors::CUSTOM_ART_DIM.R, VoLumColors::CUSTOM_ART_DIM.G,
                                          VoLumColors::CUSTOM_ART_DIM.B);
-      DrawCustomAmpArt(g, t.GetPadded(-7.f), a, bright, dim);
+      // Unlike the cached thumbnails and PLAY lanes, the builder draws directly.
+      const IRECT swatch = t.GetPadded(-7.f);
+      g.PathClipRegion(swatch);
+      DrawCustomAmpArt(g, swatch, a, bright, dim);
+      g.PathClipRegion();
       g.DrawRoundRect(selArt ? VoLumColors::GOLD : VoLumColors::TEAL_DIM, t, 6.f, nullptr, selArt ? 1.8f : 1.f);
       if (selArt)
       {
@@ -1975,10 +1981,7 @@ private:
         g.DrawLine(IColor(255, 22, 22, 30), bx - 2.6f, by + 0.2f, bx - 0.7f, by + 2.4f, nullptr, 1.6f);
         g.DrawLine(IColor(255, 22, 22, 30), bx - 0.7f, by + 2.4f, bx + 3.f, by - 2.4f, nullptr, 1.6f);
       }
-      AddHotspot(t, kArtBase + a,
-                 a == kUndertow   ? "Undertow"
-                 : a == kFirebird ? "Firebird"
-                                  : "Use this art for the amp");
+      AddHotspot(t, kArtBase + a, artNames[a]);
     }
 
     // ---- RIGHT (bottom): fixed 4-row coverage grid (DIRECT + 3 cab slots) ---
