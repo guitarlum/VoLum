@@ -158,6 +158,52 @@ if mode == "gates" then
   steps[#steps + 1] = function()
     if isOpen(1) or isOpen(2) then return fail("an editor stayed open") end
     report("STEP two editors closed")
+    -- Verify two VST3 instances keep independent MasterVolume and MasterMute
+    -- across a real REAPER project save and reopen.
+    local function findParam(track, want)
+      local n = reaper.TrackFX_GetNumParams(track, 0)
+      for p = 0, n - 1 do
+        local ok, name = reaper.TrackFX_GetParamName(track, 0, p, "")
+        if ok and name == want then return p end
+      end
+      return -1
+    end
+    local pVol1 = findParam(tracks[1], "MasterVolume")
+    local pMute1 = findParam(tracks[1], "MasterMute")
+    local pVol2 = findParam(tracks[2], "MasterVolume")
+    local pMute2 = findParam(tracks[2], "MasterMute")
+    if pVol1 < 0 or pMute1 < 0 or pVol2 < 0 or pMute2 < 0 then
+      return fail(string.format("master params missing (%d,%d,%d,%d)", pVol1, pMute1, pVol2, pMute2))
+    end
+    reaper.TrackFX_SetParamNormalized(tracks[1], 0, pVol1, 0.60)
+    reaper.TrackFX_SetParamNormalized(tracks[1], 0, pMute1, 0.0)
+    reaper.TrackFX_SetParamNormalized(tracks[2], 0, pVol2, 0.25)
+    reaper.TrackFX_SetParamNormalized(tracks[2], 0, pMute2, 1.0)
+    local projectPath = os.getenv("VOLUM_SMOKE_PROJECT") or ""
+    reaper.Main_SaveProjectEx(0, projectPath, 0)
+    reaper.Main_openProject("noprompt:" .. projectPath)
+    wait(1.5)
+  end
+  steps[#steps + 1] = function()
+    local function findParam(track, want)
+      local n = reaper.TrackFX_GetNumParams(track, 0)
+      for p = 0, n - 1 do
+        local ok, name = reaper.TrackFX_GetParamName(track, 0, p, "")
+        if ok and name == want then return p end
+      end
+      return -1
+    end
+    tracks[1] = reaper.GetTrack(0, 0)
+    tracks[2] = reaper.GetTrack(0, 1)
+    if not tracks[1] or not tracks[2] then return fail("tracks missing after project reopen") end
+    local v1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, findParam(tracks[1], "MasterVolume"))
+    local m1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, findParam(tracks[1], "MasterMute"))
+    local v2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, findParam(tracks[2], "MasterVolume"))
+    local m2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, findParam(tracks[2], "MasterMute"))
+    if math.abs(v1 - 0.60) > 0.02 or m1 > 0.1 or math.abs(v2 - 0.25) > 0.02 or m2 < 0.9 then
+      return fail(string.format("master state drift after reopen: t1=(%.3f,%.3f) t2=(%.3f,%.3f)", v1, m1, v2, m2))
+    end
+    report(string.format("STEP two-instance master state preserved t1=(%.2f,%.0f) t2=(%.2f,%.0f)", v1, m1, v2, m2))
     wait(0.2)
   end
 else

@@ -58,7 +58,9 @@ if (-not $release.body -or $release.body.Trim().Length -lt 80) {
   Fail-ReleaseReady "$Tag release notes look empty or incomplete"
 }
 
+$verNoV = $Tag.TrimStart('v')
 $expectedAssets = @(
+  "VoLum-$verNoV-linux-x86_64.tar.gz",
   "VoLum-$Tag-macos-component.zip",
   "VoLum-$Tag-macos-installer.dmg",
   "VoLum-$Tag-macos-standalone.dmg",
