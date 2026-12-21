@@ -1,62 +1,82 @@
 #pragma once
 
-// Generic PLAY motion for custom-amp arts (styles 0..5 of DrawCustomAmpArt).
-// Styles 6..7 (Apollonian Orbit, Penrose Prism) use dedicated animators in
-// VoLumArtCustomMaple.h.
-// Every style is centred and stays inside the inscribed circle (spirograph peak
-// 1.1 * 0.42 * min(w, h)), so the whole art can turn about its centre without
-// clipping. Class C: while sounding the art turns slowly (neighbouring styles in
-// opposite directions) and breathes with the level; a pick flashes it.
-// DrawCustomAmpArt lives in VoLumFractalArt.h, which art files may not include,
-// so the caller hands the paint in.
+// Custom-amp art drawing and PLAY animators.
+//
+// Dispatches the 13 selectable custom-amp faces:
+//   0..4  Nodal Rose, Spiral Crown, Harmonic Bridge, Signal Labyrinth, Harmonic Weave
+//   5..12 Octave, Volute, Carillon, Black Opal, Fanfare, Switchback, Portico, Pyrite
+//
+// Each face owns a dedicated header and bespoke audio-reactive PLAY animator
+// that returns to its exact rest still on silence. The Maple pair (Apollonian
+// Orbit and Penrose Prism in VoLumArtCustomMaple.h) is reserved for the Mesa
+// and Pearce amp profiles and is intentionally excluded from custom-amp dispatch.
 
+#include "../VoLumCustomModel.h"
 #include "VoLumArtAnimator.h"
 #include "VoLumArtCommon.h"
+#include "VoLumArtCustomBlackOpal.h"
+#include "VoLumArtCustomCarillon.h"
+#include "VoLumArtCustomFanfare.h"
+#include "VoLumArtCustomHarmonicBridge.h"
+#include "VoLumArtCustomHarmonicWeave.h"
+#include "VoLumArtCustomNodalRose.h"
+#include "VoLumArtCustomOctave.h"
+#include "VoLumArtCustomPortico.h"
+#include "VoLumArtCustomPyrite.h"
+#include "VoLumArtCustomSignalLabyrinth.h"
+#include "VoLumArtCustomSpiralCrown.h"
+#include "VoLumArtCustomSwitchback.h"
+#include "VoLumArtCustomVolute.h"
 
-#include <functional>
+#include <memory>
 
 namespace volumart::art
 {
-using CustomArtPaint = std::function<void(IGraphics&, const IRECT&)>;
-
-class CustomArtAnimator final : public ArtAnimator
+inline int NormalizeCustomArtStyle(int style)
 {
-public:
-  CustomArtAnimator(int style, CustomArtPaint paint)
-  : mDir((((style % kCustomArtCount) + kCustomArtCount) % kCustomArtCount) % 2 == 0 ? 1.f : -1.f)
-  , mPaint(std::move(paint))
+  const int n = volum::custom::kNumCustomArts;
+  return ((style % n) + n) % n;
+}
+
+inline bool DrawCustomFractalStyle(IGraphics& g, const IRECT& rect, int style)
+{
+  switch (NormalizeCustomArtStyle(style))
   {
+    case 0: DrawCustomNodalRose(g, rect); return true;
+    case 1: DrawCustomSpiralCrown(g, rect); return true;
+    case 2: DrawCustomHarmonicBridge(g, rect); return true;
+    case 3: DrawCustomSignalLabyrinth(g, rect); return true;
+    case 4: DrawCustomHarmonicWeave(g, rect); return true;
+    case 5: DrawCustomOctave(g, rect); return true;
+    case 6: DrawCustomVolute(g, rect); return true;
+    case 7: DrawCustomCarillon(g, rect); return true;
+    case 8: DrawCustomBlackOpal(g, rect); return true;
+    case 9: DrawCustomFanfare(g, rect); return true;
+    case 10: DrawCustomSwitchback(g, rect); return true;
+    case 11: DrawCustomPortico(g, rect); return true;
+    case 12: DrawCustomPyrite(g, rect); return true;
+    default: return false;
   }
+}
 
-  bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
+inline std::unique_ptr<ArtAnimator> MakeBespokeCustomAnimator(int style)
+{
+  switch (NormalizeCustomArtStyle(style))
   {
-    if (!mFull.Ok(g))
-      mFull.Build(g, owner, r, [&] { mPaint(g, r); });
-    return true;
+    case 0: return MakeCustomNodalRoseAnimator();
+    case 1: return MakeCustomSpiralCrownAnimator();
+    case 2: return MakeCustomHarmonicBridgeAnimator();
+    case 3: return MakeCustomSignalLabyrinthAnimator();
+    case 4: return MakeCustomHarmonicWeaveAnimator();
+    case 5: return MakeCustomOctaveAnimator();
+    case 6: return MakeCustomVoluteAnimator();
+    case 7: return MakeCustomCarillonAnimator();
+    case 8: return MakeCustomBlackOpalAnimator();
+    case 9: return MakeCustomFanfareAnimator();
+    case 10: return MakeCustomSwitchbackAnimator();
+    case 11: return MakeCustomPorticoAnimator();
+    case 12: return MakeCustomPyriteAnimator();
+    default: return nullptr;
   }
-
-  void Draw(IGraphics& g, const IRECT& r, const ArtMotion& m) override
-  {
-    const float wake = m.Wake();
-    if (m.IsRest() || wake <= 0.f)
-    {
-      mFull.DrawLit(g, r, m.bloom);
-      return;
-    }
-    const float t = static_cast<float>(m.clock);
-    const float turn = mDir * 6.f * t;
-    const float s = 1.f + 0.012f * m.energy * std::sin(1.6f * t) + 0.03f * m.pick;
-    const IMatrix live = AboutPoint(r.MW(), r.MH(), turn, s, s);
-    mFull.Draw(g, r, 1.f - wake);
-    mFull.DrawXform(g, r, live, wake);
-    mFull.DrawXform(g, r, live, std::min(1.f, m.bloom + 0.25f * m.pick), true);
-  }
-
-  void DropLayers() override { mFull.Reset(); }
-
-private:
-  float mDir;
-  CustomArtPaint mPaint;
-  ArtLayer mFull;
-};
+}
 } // namespace volumart::art

@@ -1,9 +1,8 @@
 #pragma once
 
-// Factory hero art by fractal case, and the animator for it. BUILD and the PLAY
-// static path draw through DrawFactoryHeroArt (via DrawHeroFractalArt); PLAY
-// asks MakeFactoryArtAnimator, which answers nullptr unless the art's registry
-// flag is on (debug captures may ignore the flag).
+// Factory hero art by fractal case, custom amp art dispatch, and reserved
+// Maple amp art dispatch (Apollonian Orbit & Penrose Prism, held for the
+// upcoming 1993 Mesa Trem-O-Verb Rectifier and 80s Pearce G2r profiles).
 
 #include "VoLumArtAmpeteOne.h"
 #include "VoLumArtBadCat.h"
@@ -74,15 +73,32 @@ inline std::unique_ptr<ArtAnimator> MakeFactoryArtAnimator(int fractalCase, bool
   }
 }
 
-inline std::unique_ptr<ArtAnimator> MakeCustomArtAnimator(int style, bool ignoreFlag, art::CustomArtPaint paint)
+inline std::unique_ptr<ArtAnimator> MakeCustomArtAnimator(int style, bool ignoreFlag)
 {
   if (!ignoreFlag && !kCustomArtAnimate)
     return nullptr;
-  const int idx = ((style % kCustomArtCount) + kCustomArtCount) % kCustomArtCount;
-  if (idx == kCustomArtApollonianOrbit)
+  return art::MakeBespokeCustomAnimator(style);
+}
+
+inline void DrawReservedAmpArt(IGraphics& g, const IRECT& r, int reservedIdx)
+{
+  const int idx = ((reservedIdx % kReservedAmpArtCount) + kReservedAmpArtCount) % kReservedAmpArtCount;
+  if (idx == static_cast<int>(ReservedAmpArt::ApollonianOrbit))
+    art::DrawApollonianOrbitCustom(g, r, kGoldHi, kGold);
+  else if (idx == static_cast<int>(ReservedAmpArt::PenrosePrism))
+    art::DrawPenrosePrismCustom(g, r, kGoldHi, kGold);
+}
+
+inline std::unique_ptr<ArtAnimator> MakeReservedAmpArtAnimator(int reservedIdx, bool ignoreFlag)
+{
+  if (!ignoreFlag && !kCustomArtAnimate)
+    return nullptr;
+  const int idx = ((reservedIdx % kReservedAmpArtCount) + kReservedAmpArtCount) % kReservedAmpArtCount;
+  auto paint = [idx](IGraphics& gg, const IRECT& rr) { DrawReservedAmpArt(gg, rr, idx); };
+  if (idx == static_cast<int>(ReservedAmpArt::ApollonianOrbit))
     return std::make_unique<art::ApollonianOrbitAnimator>(std::move(paint));
-  if (idx == kCustomArtPenrosePrism)
+  if (idx == static_cast<int>(ReservedAmpArt::PenrosePrism))
     return std::make_unique<art::PenrosePrismAnimator>(std::move(paint));
-  return std::make_unique<art::CustomArtAnimator>(idx, std::move(paint));
+  return nullptr;
 }
 } // namespace volumart

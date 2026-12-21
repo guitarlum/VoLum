@@ -4,6 +4,7 @@
 // list + file-first amp Builder). Extracted from VoLumCustomUi.h for file-size
 // hygiene; include VoLumCustomUi.h (the umbrella) rather than this directly.
 
+#include "VoLumArtPickerGrid.h"
 #include "VoLumColorHelpers.h"
 #include "VoLumCustomContentApi.h"
 #include "VoLumFractalArt.h"
@@ -149,33 +150,38 @@ public:
     mBuilderEditIdx = editExisting ? editIdx : -1;
     mBuilderAmp = (editExisting && editIdx >= 0) ? volum::custom::CustomAmpAt(editIdx) : NewBuilderAmp(ampName);
     mBuilderFileScroll = 0.f;
+    const int displayArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    mBuilderArtScroll = volum::artpicker::ScrollToRevealTile(0.f, displayArt, volum::custom::kNumCustomArts);
     ResetTransient();
     Hide(false);
     SetDirty(false);
   }
 
-  // Keyboard nav for the builder art picker (4-column grid). Called by the
-  // global key handler while this overlay is the focused surface so arrows move
-  // the art selection here instead of the amp list behind the overlay. Returns
-  // true when it consumed the key.
+  // Keyboard nav for the builder art picker (3-column scrollable grid). Called
+  // by the global key handler while this overlay is the focused surface so
+  // arrows move the art selection here instead of the amp list behind the
+  // overlay. Returns true when it consumed the key.
   bool OnArrowKey(int vk)
   {
     if (mScreen != volum::custom::Screen::Builder)
       return false;
-    const int cols = 4;
     const int n = volum::custom::kNumCustomArts;
-    int a = std::clamp(mBuilderAmp.art, 0, n - 1);
+    const int cur = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    int dCol = 0;
+    int dRow = 0;
     if (vk == kVK_LEFT)
-      a = (a - 1 + n) % n;
+      dCol = -1;
     else if (vk == kVK_RIGHT)
-      a = (a + 1) % n;
+      dCol = 1;
     else if (vk == kVK_UP)
-      a = (a - cols + n) % n;
+      dRow = -1;
     else if (vk == kVK_DOWN)
-      a = (a + cols) % n;
+      dRow = 1;
     else
       return false;
+    const int a = volum::artpicker::StepTile(cur, n, dCol, dRow);
     mBuilderAmp.art = a;
+    mBuilderArtScroll = volum::artpicker::ScrollToRevealTile(mBuilderArtScroll, a, n);
     SetDirty(false);
     return true;
   }
@@ -264,6 +270,15 @@ public:
       SetDirty(false);
       return;
     }
+    if (mScreen == volum::custom::Screen::Builder
+        && mBuilderArtBar.OnDown(x, y, mBuilderArtTrack.L, mBuilderArtTrack.R, mBuilderArtScrollM))
+    {
+      mBuilderArtScroll =
+        volum::scroll::ThumbYToScroll(y - mBuilderArtBar.grabDY, mBuilderArtScrollM.trackTop, mBuilderArtScrollM.trackH,
+                                      mBuilderArtScrollM.thumbH, mBuilderArtScrollM.maxScroll);
+      SetDirty(false);
+      return;
+    }
     for (const auto& hs : mHotspots)
       if (hs.first.Contains(x, y))
       {
@@ -274,25 +289,49 @@ public:
 
   void OnMouseDrag(float x, float y, float, float, const IMouseMod&) override
   {
-    if (!mManageBar.dragging)
-      return;
-    const float next = mManageBar.OnDrag(y, mManageScrollM);
-    if (next >= 0.f)
-      mManageScroll = next;
-    SetDirty(false);
+    if (mManageBar.dragging)
+    {
+      const float next = mManageBar.OnDrag(y, mManageScrollM);
+      if (next >= 0.f)
+        mManageScroll = next;
+      SetDirty(false);
+    }
+    else if (mBuilderArtBar.dragging)
+    {
+      const float next = mBuilderArtBar.OnDrag(y, mBuilderArtScrollM);
+      if (next >= 0.f)
+        mBuilderArtScroll = next;
+      SetDirty(false);
+    }
     (void)x;
   }
 
-  void OnMouseUp(float, float, const IMouseMod&) override { mManageBar.OnUp(); }
+  void OnMouseUp(float, float, const IMouseMod&) override
+  {
+    mManageBar.OnUp();
+    mBuilderArtBar.OnUp();
+  }
 
   void OnMouseWheel(float x, float y, const IMouseMod&, float d) override
   {
     // Popups consume their own wheel; otherwise scroll the active list (the
-    // Builder's file manifest or the Manage list). Upper bound is clamped in Draw.
+    // Builder's art gallery or file manifest, or the Manage list). Upper bound
+    // is clamped in Draw.
     if (mPopupOpen || !PanelRect().Contains(x, y))
       return;
     if (mScreen == volum::custom::Screen::Builder)
-      mBuilderFileScroll = std::max(0.f, mBuilderFileScroll - d * 38.f);
+    {
+      if (mBuilderArtViewport.Contains(x, y))
+      {
+        const float maxS = volum::artpicker::MaxScroll(volum::custom::kNumCustomArts);
+        mBuilderArtScroll = volum::scroll::ClampScroll(
+          mBuilderArtScroll + volum::scroll::ListWheelDelta(d, volum::artpicker::RowStride() * 0.5f), maxS);
+      }
+      else
+      {
+        mBuilderFileScroll = std::max(0.f, mBuilderFileScroll - d * 38.f);
+      }
+    }
     else
       mManageScroll = std::max(0.f, mManageScroll - d * 38.f);
     SetDirty(false);
@@ -1934,41 +1973,44 @@ private:
                  "Sparse coverage is fine. Stored as a per-amp manifest - your files are never renamed.");
     }
 
-    // ---- RIGHT (top): art picker as a 4x2 gallery -------------------------
+    // ---- RIGHT (top): art picker as a clipped, scrollable 3-column gallery -
     {
       const IRECT artHdr(right.L, right.T, right.R, right.T + 13.f);
       g.DrawText(IText(10.f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "ART", artHdr);
       g.DrawLine(IColor(70, 198, 162, 90), right.L + 30.f, artHdr.MH(), right.R, artHdr.MH(), nullptr, 1.f);
     }
     const float gTop = right.T + 20.f;
-    const float gGap = 8.f;
-    const int artCols = 4;
-    const float tileW = (right.W() - gGap * (artCols - 1)) / (float)artCols;
-    const float artGridH = 150.f;
-    const float tileH = (artGridH - gGap) / 2.f;
-    static constexpr const char* kArtTooltips[kNumCustomArts] = {
-      "Use Hexagon Rings for the amp",    "Use Sunburst for the amp",      "Use Phyllotaxis for the amp",
-      "Use Pinwheel for the amp",         "Use Spirograph for the amp",    "Use Hexagram for the amp",
-      "Use Apollonian Orbit for the amp", "Use Penrose Prism for the amp",
-    };
+    const float artGridH = volum::artpicker::kViewH;
+    const IRECT artViewport(right.L, gTop, right.R, gTop + artGridH);
+    mBuilderArtViewport = artViewport;
+    const float artContentH = volum::artpicker::ContentHeight(kNumCustomArts);
+    const bool artScrollable = volum::artpicker::Scrollable(kNumCustomArts);
+    const float artMaxScroll = volum::artpicker::MaxScroll(kNumCustomArts);
+    mBuilderArtScroll = volum::scroll::ClampScroll(mBuilderArtScroll, artMaxScroll);
+
+    const int selectedArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    const IRECT artClip = artViewport.GetPadded(3.f);
+    g.PathClipRegion(artClip);
     for (int a = 0; a < kNumCustomArts; a++)
     {
-      const int col = a % artCols, rowN = a / artCols;
-      const IRECT t(right.L + col * (tileW + gGap), gTop + rowN * (tileH + gGap),
-                    right.L + col * (tileW + gGap) + tileW, gTop + rowN * (tileH + gGap) + tileH);
-      const bool selArt = (mBuilderAmp.art == a);
+      const auto box =
+        volum::artpicker::TileRect(a, artViewport.L, artViewport.T, artViewport.W(), mBuilderArtScroll, kNumCustomArts);
+      const IRECT t(box.L, box.T, box.R, box.B);
+      if (t.B < artClip.T || t.T > artClip.B)
+        continue;
+      const bool selArt = (selectedArt == a);
       if (selArt)
         g.FillRoundRect(IColor(60, 232, 196, 96), t.GetPadded(2.5f), 8.f); // soft gold glow
       g.FillRoundRect(VoLumColors::HERO_BG, t, 6.f);
-      // Same identity as the hero/sidebar; selection is a brighter (more opaque)
-      // version of the tile - the gold border + badge below mark the active swatch.
-      const IColor bright = selArt ? VoLumColors::CUSTOM_ART_BRIGHT
-                                   : IColor(150, VoLumColors::CUSTOM_ART_BRIGHT.R, VoLumColors::CUSTOM_ART_BRIGHT.G,
-                                            VoLumColors::CUSTOM_ART_BRIGHT.B);
-      const IColor dim = selArt ? VoLumColors::CUSTOM_ART_DIM
-                                : IColor(120, VoLumColors::CUSTOM_ART_DIM.R, VoLumColors::CUSTOM_ART_DIM.G,
-                                         VoLumColors::CUSTOM_ART_DIM.B);
-      DrawCustomAmpArt(g, t.GetPadded(-7.f), a, bright, dim);
+      const IRECT swatchArt = t.GetPadded(-7.f);
+      const IRECT swatchClip(std::max(swatchArt.L, artClip.L), std::max(swatchArt.T, artClip.T),
+                             std::min(swatchArt.R, artClip.R), std::min(swatchArt.B, artClip.B));
+      if (swatchClip.W() > 0.5f && swatchClip.H() > 0.5f)
+      {
+        g.PathClipRegion(swatchClip);
+        DrawCustomAmpArt(g, swatchArt, a);
+        g.PathClipRegion(artClip);
+      }
       g.DrawRoundRect(selArt ? VoLumColors::GOLD : VoLumColors::TEAL_DIM, t, 6.f, nullptr, selArt ? 1.8f : 1.f);
       if (selArt)
       {
@@ -1977,7 +2019,26 @@ private:
         g.DrawLine(IColor(255, 22, 22, 30), bx - 2.6f, by + 0.2f, bx - 0.7f, by + 2.4f, nullptr, 1.6f);
         g.DrawLine(IColor(255, 22, 22, 30), bx - 0.7f, by + 2.4f, bx + 3.f, by - 2.4f, nullptr, 1.6f);
       }
-      AddHotspot(t, kArtBase + a, kArtTooltips[a]);
+      volum::artpicker::TileBox hit{};
+      if (volum::artpicker::ClippedHitBox(box, artViewport.T, artViewport.B, hit))
+        AddHotspot(IRECT(hit.L, hit.T, hit.R, hit.B), kArtBase + a, volumart::kCustomArtSpecs[a].tooltip);
+    }
+    g.PathClipRegion();
+
+    if (artScrollable)
+    {
+      mBuilderArtScrollM =
+        volum::scroll::ComputeScroll(artViewport.T, artViewport.B, artViewport.H(), artContentH, mBuilderArtScroll);
+      mBuilderArtTrack = VoLumScrollTrackRect(artViewport);
+      DrawVoLumScrollbar(g, mBuilderArtTrack,
+                         IRECT(mBuilderArtTrack.L, mBuilderArtScrollM.thumbY, mBuilderArtTrack.R,
+                               mBuilderArtScrollM.thumbY + mBuilderArtScrollM.thumbH),
+                         mBuilderArtBar.dragging);
+    }
+    else
+    {
+      mBuilderArtScrollM = {};
+      mBuilderArtTrack = IRECT();
     }
 
     // ---- RIGHT (bottom): fixed 4-row coverage grid (DIRECT + 3 cab slots) ---
@@ -2168,6 +2229,11 @@ private:
   volum::scroll::ScrollMetrics mManageScrollM;
   volum::scroll::Interaction mManageBar;
   float mBuilderFileScroll = 0.f; // builder file-manifest scroll offset (px)
+  float mBuilderArtScroll = 0.f; // builder art-gallery scroll offset (px)
+  IRECT mBuilderArtViewport;
+  IRECT mBuilderArtTrack;
+  volum::scroll::ScrollMetrics mBuilderArtScrollM;
+  volum::scroll::Interaction mBuilderArtBar;
 
   BuilderSavedCallback mBuilderSaved;
   ChangedCallback mChanged;

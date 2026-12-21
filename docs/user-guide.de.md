@@ -311,7 +311,7 @@ VoLum lädt deine eigenen NAM-Captures und Impulsantworten. Importe werden in Vo
 ![VoLum Builder für eigene Amps](user-guide-custom-amp.png)
 
 1. Klicke **+** im **CUSTOM**-Teil der Amp-Liste.
-2. Gib dem Amp einen Namen, wähle unter **ART** eines der acht Motive (darunter **Apollonian Orbit** und **Penrose Prism** unten rechts) und klicke **+ Add .nam files**.
+2. Gib dem Amp einen Namen, wähle in der scrollbaren **ART**-Galerie eines der dreizehn animierten Fraktal-Motive und klicke **+ Add .nam files**.
 3. Gib jeder Datei einen Cab-Slot und einen Kanal. Dateien mit Namen wie `V30-MeinAmp-2.nam` füllen das selbst aus: vorne das Cab (`AMP`, `DI` oder `DIRECT` heißt kein Cab), hinten die Kanalnummer.
 4. Klicke **Save amp**.
 

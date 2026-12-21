@@ -898,34 +898,40 @@ TEST_CASE("UpdateCustomAmp edits an entry in place instead of appending a duplic
   REQUIRE(UpdateCustomAmp(-1, draft) == -1); // out of range is a no-op
 }
 
-TEST_CASE("kNumCustomArts exposes eight selectable styles including Maple faces")
+TEST_CASE("kNumCustomArts exposes the 13 allowed selectable faces")
 {
   using namespace volum::custom;
-  REQUIRE(kNumCustomArts == 8);
-  const int starIdx = AddCustomAmp("Star amp", 5);
-  REQUIRE(CustomAmpArt(starIdx) == 5);
-  const int apolIdx = AddCustomAmp("Apollonian amp", 6);
-  REQUIRE(CustomAmpArt(apolIdx) == 6);
-  const int penIdx = AddCustomAmp("Penrose amp", 7);
-  REQUIRE(CustomAmpArt(penIdx) == 7);
+  REQUIRE(kNumCustomArts == 13);
+  for (int a = 0; a < kNumCustomArts; ++a)
+  {
+    const std::string name = "ArtStyle " + std::to_string(a);
+    const int idx = AddCustomAmp(name, a);
+    REQUIRE(CustomAmpArt(idx) == a);
+  }
 
   // Positive and negative wrapping stay inside [0, kNumCustomArts).
-  const int wrapPos = AddCustomAmp("Wrap pos", 14);
-  REQUIRE(CustomAmpArt(wrapPos) == 6);
+  const int wrapPos = AddCustomAmp("Wrap pos", kNumCustomArts + 3);
+  REQUIRE(CustomAmpArt(wrapPos) == 3);
   const int wrapNeg = AddCustomAmp("Wrap neg", -1);
-  REQUIRE(CustomAmpArt(wrapNeg) == 7);
+  REQUIRE(CustomAmpArt(wrapNeg) == kNumCustomArts - 1);
 
-  // Editing an existing amp can assign either Maple face in place.
-  CustomAmp edit = CustomAmpAt(starIdx);
-  edit.art = 6;
-  REQUIRE(UpdateCustomAmp(starIdx, edit) == starIdx);
-  REQUIRE(CustomAmpArt(starIdx) == 6);
-  edit.art = 7;
-  REQUIRE(UpdateCustomAmp(starIdx, edit) == starIdx);
-  REQUIRE(CustomAmpArt(starIdx) == 7);
+  // Editing an existing amp can assign any face in place.
+  CustomAmp edit = CustomAmpAt(0);
+  edit.art = 4; // Harmonic Weave
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 4);
+  edit.art = 12; // Pyrite
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 12);
 
-  // Content-store JSON round-trip preserves 6, 7, and unknown future IDs (> 7).
-  for (int id : {6, 7, 9})
+  // Unrelated edit (rename) preserves a future positive art ID rather than overwriting it.
+  edit.name = "Renamed future art";
+  edit.art = 15;
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 15);
+
+  // Content-store JSON round-trip preserves valid IDs and unknown future IDs.
+  for (int id : {0, 4, 12, 15})
   {
     CustomAmp src;
     src.id = "amp_roundtrip_" + std::to_string(id);

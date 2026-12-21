@@ -133,7 +133,9 @@ inline void AdvanceArtMotion(ArtMotionState& s, float energy, float attack, floa
 }
 
 // VOLUM_ART_ANIM_DEBUG=<art>[:<energy>|off[:<clock>|run[:<pick>]]]
-//   art    0..14 = factory amp index (kAmps order), c0..c7 = custom art style
+//   art    0..14 = factory amp index (kAmps order),
+//          c0..c12 = custom art style (kCustomArtSpecs order),
+//          r0..r1 = reserved amp art (Maple pair: Apollonian Orbit, Penrose Prism)
 //   energy 0..1, or off = the static layer (the toggle-off path)
 //   clock  motion seconds (default 0), or run = advance live
 //   pick   0..1 (default 0); > 0 also stamps one pick 0.05 s ago
@@ -142,6 +144,7 @@ struct ArtAnimDebug
   bool on = false;
   bool legacy = false;
   bool custom = false;
+  bool reserved = false;
   int art = 0;
   float energy = 0.f;
   double clock = 0.0;
@@ -182,11 +185,17 @@ inline ArtAnimDebug ParseArtAnimDebug(const char* env)
     d.custom = true;
     ++art;
   }
+  else if (art[0] == 'r' || art[0] == 'R')
+  {
+    d.reserved = true;
+    ++art;
+  }
   double v = 0.0;
   if (!number(art, v) || v < 0.0 || v != std::floor(v))
     return d;
-  d.art = d.custom ? static_cast<int>(std::min(v, static_cast<double>(kCustomArtCount - 1)))
-                   : static_cast<int>(std::min(v, static_cast<double>(kFactoryArtCount - 1)));
+  d.art = d.reserved ? static_cast<int>(std::min(v, static_cast<double>(kReservedAmpArtCount - 1)))
+                     : (d.custom ? static_cast<int>(std::min(v, static_cast<double>(kCustomArtCount - 1)))
+                                 : static_cast<int>(std::min(v, static_cast<double>(kFactoryArtCount - 1))));
   if (n >= 2)
   {
     if (std::strcmp(fields[1], "off") == 0)
@@ -227,8 +236,10 @@ inline volum::PlayLight DebugPlayLight(const ArtAnimDebug& d)
   return light;
 }
 
-inline uint32_t ArtMotionSeed(bool custom, int caseOrStyle)
+inline uint32_t ArtMotionSeed(bool custom, int caseOrStyle, bool reserved = false)
 {
+  if (reserved)
+    return 200u + static_cast<uint32_t>(caseOrStyle);
   return custom ? 100u + static_cast<uint32_t>(caseOrStyle) : static_cast<uint32_t>(caseOrStyle);
 }
 

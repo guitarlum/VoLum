@@ -3,6 +3,8 @@
 #include "../VoLumAmpeteCatalog.h"
 #include "../VoLumCustomModel.h"
 #include "../VoLumPlayLight.h"
+#include "../art/VoLumArtCustomDrive.h"
+#include "../art/VoLumArtHarmonicMath.h"
 #include "../art/VoLumArtLaneFit.h"
 #include "../art/VoLumArtMapleMath.h"
 #include "../art/VoLumArtMotion.h"
@@ -344,12 +346,31 @@ TEST_CASE("Art anim: VOLUM_ART_ANIM_DEBUG grammar")
 
   // Out of range clamps; malformed stays off.
   CHECK(p("20").art == 14);
-  CHECK(p("c6").art == 6);
-  CHECK(p("c7").art == 7);
-  CHECK(p("c9").art == 7);
+  CHECK(p("c99").art == volum::custom::kNumCustomArts - 1);
+  for (int style = 0; style < volum::custom::kNumCustomArts; ++style)
+  {
+    const std::string spec = "c" + std::to_string(style) + ":0.8:2.5:0.7";
+    const auto parsed = p(spec.c_str());
+    CHECK(parsed.on);
+    CHECK(parsed.custom);
+    CHECK_FALSE(parsed.reserved);
+    CHECK(parsed.art == style);
+    CHECK(parsed.energy == doctest::Approx(0.8f));
+    CHECK(parsed.pick == doctest::Approx(0.7f));
+  }
+  for (int ridx = 0; ridx < volumart::kReservedAmpArtCount; ++ridx)
+  {
+    const std::string spec = "r" + std::to_string(ridx) + ":0.9:1.8:0.6";
+    const auto parsed = p(spec.c_str());
+    CHECK(parsed.on);
+    CHECK(parsed.reserved);
+    CHECK_FALSE(parsed.custom);
+    CHECK(parsed.art == ridx);
+  }
+  CHECK(p("r9").art == volumart::kReservedAmpArtCount - 1);
   CHECK(p("5:2").energy == 1.f);
   CHECK(p("5:0.5:1:7").pick == 1.f);
-  for (const char* bad : {"x", "-1", "5.5", "5:abc", "5:1:soon", "5:1:-2", "5:1:2:3:4", "c", ":1", "5:1:2:x"})
+  for (const char* bad : {"x", "-1", "5.5", "5:abc", "5:1:soon", "5:1:-2", "5:1:2:3:4", "c", "r", ":1", "5:1:2:x"})
   {
     INFO(std::string(bad));
     CHECK_FALSE(p(bad).on);
@@ -476,27 +497,285 @@ TEST_CASE("Art anim: Motion noise is deterministic, bounded and smooth")
   CHECK(volumart::Smoothstep(0.f, 1.f, 2.f) == 1.f);
 }
 
-TEST_CASE("Art anim: Maple custom faces stay wired into custom model, overlay, and dispatch")
+TEST_CASE("Art anim: Custom art picker contains only the 13 allowed faces, excludes Maple and banned faces")
 {
-  CHECK(volum::custom::kNumCustomArts == volumart::kCustomArtCount);
-  CHECK(volumart::kCustomArtCount == 8);
-  CHECK(volumart::kCustomArtApollonianOrbit == 6);
-  CHECK(volumart::kCustomArtPenrosePrism == 7);
+  REQUIRE(volum::custom::kNumCustomArts == volumart::kCustomArtCount);
+  REQUIRE(volumart::kCustomArtCount == 13);
+
+  const std::array<const char*, 13> expectedOrder = {
+    "Nodal Rose", "Spiral Crown", "Harmonic Bridge", "Signal Labyrinth", "Harmonic Weave", "Octave", "Volute",
+    "Carillon",   "Black Opal",   "Fanfare",         "Switchback",       "Portico",        "Pyrite",
+  };
+
+  const auto artDir = PluginRoot() / "art";
+  const std::string customHub = ReadText(artDir / "VoLumArtCustom.h");
+  const std::string dispatch = ReadText(artDir / "VoLumArtDispatch.h");
+  const std::string fractal = ReadText(PluginRoot() / "VoLumFractalArt.h");
+  const std::string overlay = ReadText(PluginRoot() / "VoLumCustomOverlay.h");
+
+  CHECK(dispatch.find("art::MakeBespokeCustomAnimator(style)") != std::string::npos);
+  CHECK(fractal.find("volumart::art::DrawCustomFractalStyle(g, rect, artId)") != std::string::npos);
+  // Maple pair must NOT be reachable via DrawCustomAmpArt or the custom picker overlay.
+  CHECK(fractal.find("DrawApollonianOrbitCustom") == std::string::npos);
+  CHECK(fractal.find("DrawPenrosePrismCustom") == std::string::npos);
+  CHECK(overlay.find("Apollonian Orbit") == std::string::npos);
+  CHECK(overlay.find("Penrose Prism") == std::string::npos);
+  CHECK(overlay.find("volumart::kCustomArtSpecs[a].tooltip") != std::string::npos);
+
+  std::set<std::string> names;
+  for (int i = 0; i < volumart::kCustomArtCount; ++i)
+  {
+    const auto& spec = volumart::kCustomArtSpecs[i];
+    INFO("custom style " << i << " " << (spec.name ? spec.name : "<null>"));
+    CHECK(spec.style == i);
+    REQUIRE(spec.name != nullptr);
+    REQUIRE(spec.tooltip != nullptr);
+    REQUIRE(spec.file != nullptr);
+    CHECK(std::string(spec.name) == expectedOrder[static_cast<size_t>(i)]);
+    CHECK(std::string(spec.tooltip) == ("Use " + std::string(spec.name) + " for the amp"));
+    CHECK(spec.bespokeAnimator);
+    CHECK(names.insert(spec.name).second);
+
+    const std::string stem = ArtName(spec.file); // e.g. "CustomNodalRose"
+    const std::string text = ReadText(artDir / spec.file);
+    CHECK(text.find("inline void Draw" + stem + "(IGraphics& g, const IRECT& rect)") != std::string::npos);
+    CHECK(text.find("inline std::unique_ptr<ArtAnimator> Make" + stem + "Animator()") != std::string::npos);
+    CHECK(text.find("if (m.IsRest())") != std::string::npos);
+    CHECK(text.find("mFull.DrawLit(g, r, m.bloom);") != std::string::npos);
+    CHECK(customHub.find("#include \"" + std::string(spec.file) + "\"") != std::string::npos);
+    const std::string cs = "case " + std::to_string(spec.style) + ": ";
+    CHECK(customHub.find(cs + "Draw" + stem + "(g, rect); return true;") != std::string::npos);
+    CHECK(customHub.find(cs + "return Make" + stem + "Animator();") != std::string::npos);
+  }
+
+  // Ruled-out, reserved, and retired faces must never appear in the custom picker.
+  for (const char* forbidden : {
+         "Apollonian Orbit",
+         "Penrose Prism",
+         "Fretwork Loom",
+         "Branching Star",
+         "Hexagram Lace",
+         "Undertow",
+         "Firebird",
+         "Hexagon Rings",
+         "Sunburst",
+         "Phyllotaxis",
+         "Pinwheel",
+         "Spirograph",
+         "Hexagram",
+       })
+  {
+    INFO(forbidden);
+    CHECK(names.count(forbidden) == 0);
+  }
+}
+
+TEST_CASE("Art anim: Reserved Maple pair stays wired in the app outside the custom art picker")
+{
+  REQUIRE(volumart::kReservedAmpArtCount == 2);
+  CHECK(volumart::ReservedAmpArtValid(0));
+  CHECK(volumart::ReservedAmpArtValid(1));
+  CHECK_FALSE(volumart::ReservedAmpArtValid(-1));
+  CHECK_FALSE(volumart::ReservedAmpArtValid(2));
+  CHECK(std::string(volumart::kReservedAmpArtSpecs[0].name) == "Apollonian Orbit");
+  CHECK(std::string(volumart::kReservedAmpArtSpecs[1].name) == "Penrose Prism");
+  for (const auto& spec : volumart::kReservedAmpArtSpecs)
+  {
+    CHECK(std::string(spec.file) == "VoLumArtCustomMaple.h");
+    CHECK(std::string(spec.reservedFor).find("Mesa") != std::string::npos);
+    CHECK(std::string(spec.reservedFor).find("Pearce") != std::string::npos);
+  }
 
   const std::string dispatch = ReadText(PluginRoot() / "art" / "VoLumArtDispatch.h");
   CHECK(dispatch.find("#include \"VoLumArtCustomMaple.h\"") != std::string::npos);
+  CHECK(dispatch.find("DrawReservedAmpArt") != std::string::npos);
+  CHECK(dispatch.find("MakeReservedAmpArtAnimator") != std::string::npos);
   CHECK(dispatch.find("ApollonianOrbitAnimator") != std::string::npos);
   CHECK(dispatch.find("PenrosePrismAnimator") != std::string::npos);
+}
 
-  const std::string fractal = ReadText(PluginRoot() / "VoLumFractalArt.h");
-  CHECK(fractal.find("DrawApollonianOrbitCustom") != std::string::npos);
-  CHECK(fractal.find("DrawPenrosePrismCustom") != std::string::npos);
+TEST_CASE("Art anim: Harmonic custom face geometry and motion return to exact rest on silence")
+{
+  using namespace volumart::harmonic;
 
-  const std::string overlay = ReadText(PluginRoot() / "VoLumCustomOverlay.h");
-  CHECK(overlay.find("const int cols = 4;") != std::string::npos);
-  CHECK(overlay.find("const int artCols = 4;") != std::string::npos);
-  CHECK(overlay.find("Apollonian Orbit") != std::string::npos);
-  CHECK(overlay.find("Penrose Prism") != std::string::npos);
+  // Nodal Rose Chladni contours: all four tiers populated, finite, inside the unit disk.
+  const auto nodal = BuildNodalRoseData(true);
+  CHECK(nodal.tier1.size() >= 60);
+  CHECK(nodal.tier2.size() >= 60);
+  CHECK(nodal.tier3.size() >= 20);
+  CHECK(nodal.liveOver.size() >= 40);
+  for (const auto& s : nodal.tier1)
+  {
+    CHECK(std::isfinite(s.x0));
+    CHECK(std::isfinite(s.y0));
+    CHECK(std::isfinite(s.x1));
+    CHECK(std::isfinite(s.y1));
+    CHECK(std::hypot(s.x0, s.y0) <= 1.05f);
+    CHECK(std::hypot(s.x1, s.y1) <= 1.05f);
+  }
+
+  // Spiral Crown: 260 golden-angle points inside the unit disk.
+  const auto spiral = BuildSpiralCrownPoints(260);
+  REQUIRE(spiral.size() == 260);
+  CHECK(spiral.front().r > 0.15f);
+  CHECK(spiral.back().r <= 1.0f);
+
+  // Harmonic Bridge: arches above (-1) and below (+1), plus nodal fractions.
+  const auto bridge = BuildHarmonicBridgeData();
+  CHECK(bridge.arches.size() >= 80);
+  int topCount = 0, botCount = 0;
+  for (const auto& a : bridge.arches)
+  {
+    if (a.side < 0)
+      ++topCount;
+    else if (a.side > 0)
+      ++botCount;
+  }
+  CHECK(topCount == botCount);
+  CHECK(bridge.nodes.size() == 13);
+
+  // Signal Labyrinth: order-4 and order-2 chamfered Hilbert curves inside [-1, 1]^2.
+  const auto hilbert = BuildHilbertData();
+  CHECK(hilbert.mainCurve.size() > 350);
+  CHECK(hilbert.coarseCurve.size() > 20);
+  for (const auto& pt : hilbert.mainCurve)
+  {
+    CHECK(std::isfinite(pt.x));
+    CHECK(std::isfinite(pt.y));
+    CHECK(std::abs(pt.x) <= 1.01f);
+    CHECK(std::abs(pt.y) <= 1.01f);
+  }
+
+  // Pick pulses: empty at rest, active on pick, zero after expiry.
+  volumart::ArtMotion rest = volumart::RestMotion(100u);
+  rest.clock = 42.5;
+  CHECK(ExtractPickPulses(rest).count == 0);
+  CHECK(HarmonicWeaveMicroDrift(rest, 1.f) == 0.f);
+
+  volum::PlayLight light;
+  volumart::ArtMotionState state;
+  for (int i = 0; i < 6; ++i)
+    Step(light, state, 0.9f);
+  const auto live = volumart::LiveArtMotion(state, 100u);
+  REQUIRE_FALSE(live.IsRest());
+  const auto pulses = ExtractPickPulses(live);
+  CHECK(pulses.count >= 1);
+  CHECK(pulses.items[0].env > 0.5f);
+
+  // Harmonic Weave drift stays bounded even at large clock (no release unwind).
+  volumart::ArtMotion late = volumart::RestMotion(104u);
+  late.clock = 1800.0;
+  late.energy = 0.5f;
+  CHECK(std::abs(HarmonicWeaveMicroDrift(late, 1.f)) <= 0.75f);
+
+  // Decay to silence returns pick pulses and drift to exact zero.
+  for (int i = 0; i < 300; ++i)
+    Step(light, state, 0.f);
+  const auto settled = volumart::LiveArtMotion(state, 100u);
+  CHECK(settled.IsRest());
+  CHECK(ExtractPickPulses(settled).count == 0);
+  CHECK(HarmonicWeaveMicroDrift(settled, 1.f) == 0.f);
+}
+
+TEST_CASE("Art anim: Custom fractal drive returns to exact zero on silence and reacts to picks and level")
+{
+  using namespace volumart::art::customfractal;
+  volum::PlayLight light;
+  volumart::ArtMotionState s;
+
+  // Initial rest: everything is identically zero.
+  const FractalDrive d0 = DriveFromMotion(volumart::RestMotion(105u));
+  CHECK(d0.rest);
+  CHECK(d0.level == 0.f);
+  CHECK(d0.pick == 0.f);
+  CHECK(d0.tail == 0.f);
+  CHECK(d0.after == 0.f);
+  CHECK(d0.At(volumart::RestMotion(105u), 0.f) == 0.f);
+
+  // Strike a note: drive wakes up and pick + tail respond.
+  for (int i = 0; i < 8; ++i)
+    Step(light, s, 0.85f);
+  const volumart::ArtMotion live = volumart::LiveArtMotion(s, 105u);
+  const FractalDrive dLive = DriveFromMotion(live);
+  CHECK_FALSE(dLive.rest);
+  CHECK(dLive.level > 0.3f);
+  CHECK(dLive.pick > 0.2f);
+  CHECK(dLive.tail > 0.3f);
+  CHECK(dLive.At(live, 0.05f) > 0.2f);
+
+  // Decay to silence: returns to exact zero regardless of clock value.
+  for (int i = 0; i < 300; ++i)
+    Step(light, s, 0.f);
+  const volumart::ArtMotion quiet = volumart::LiveArtMotion(s, 105u);
+  const FractalDrive settled = DriveFromMotion(quiet);
+  CHECK(quiet.IsRest());
+  CHECK(settled.rest);
+  CHECK(settled.level == 0.f);
+  CHECK(settled.pick == 0.f);
+  CHECK(settled.tail == 0.f);
+  CHECK(settled.after == 0.f);
+  CHECK(settled.At(quiet, 0.f) == 0.f);
+  CHECK(settled.At(quiet, 0.2f) == 0.f);
+}
+
+TEST_CASE(
+  "Art anim: Pyrite rotation is continuous across wrap boundaries and partial wake, and custom live draws avoid "
+  "per-frame vector allocations")
+{
+  using namespace volumart::art::customfractal;
+
+  // Quiet sustain (energy = 0.125 -> partial wake ~0.5) across the former 4.488s wrap boundary.
+  volumart::ArtMotion quietA = volumart::RestMotion(112u);
+  quietA.energy = 0.125f;
+  quietA.clock = 4.487;
+  volumart::ArtMotion quietB = quietA;
+  quietB.clock = 4.489;
+  CHECK(std::abs(PyriteRotY(quietB) - PyriteRotY(quietA)) < 0.01f);
+
+  // Full 60,000-frame sweep (1000 s at 60 Hz) at both quiet sustain and full energy:
+  // adjacent frames stay continuous and bounded with zero wrap snaps.
+  for (float energy : {0.125f, 1.f})
+  {
+    volumart::ArtMotion cur = volumart::RestMotion(112u);
+    cur.energy = energy;
+    cur.clock = 0.0;
+    float prev = PyriteRotY(cur);
+    float maxStep = 0.f;
+    for (int f = 1; f <= 60000; ++f)
+    {
+      cur.clock = static_cast<double>(f) / 60.0;
+      const float ang = PyriteRotY(cur);
+      maxStep = std::max(maxStep, std::abs(ang - prev));
+      prev = ang;
+    }
+    CHECK(maxStep < 0.02f);
+  }
+
+  // Exact rest return at any clock.
+  volumart::ArtMotion rest = volumart::RestMotion(112u);
+  rest.clock = 1800.0;
+  CHECK(PyriteRotY(rest) == doctest::Approx(0.41f));
+
+  // Regression guard: live foreground / Draw functions of the 13 custom faces must
+  // not allocate local std::vector instances per frame.
+  const auto artDir = PluginRoot() / "art";
+  for (const char* file : {"VoLumArtCustomFanfare.h", "VoLumArtCustomPortico.h", "VoLumArtCustomSwitchback.h",
+                           "VoLumArtCustomVolute.h", "VoLumArtCustomPyrite.h"})
+  {
+    INFO(file);
+    const std::string text = ReadText(artDir / file);
+    const auto fg = text.find("Foreground(");
+    const auto rec = text.find("DrawFanRec(");
+    const size_t start = (rec != std::string::npos) ? rec : fg;
+    REQUIRE(start != std::string::npos);
+    const auto end = text.find("inline void DrawCustom", start);
+    REQUIRE(end != std::string::npos);
+    const std::string liveBody = text.substr(start, end - start);
+    CHECK(liveBody.find("std::vector<Vec2>") == std::string::npos);
+    CHECK(liveBody.find("std::vector<VisFace>") == std::string::npos);
+    CHECK(liveBody.find("BatchedVolute batch;") == std::string::npos);
+    CHECK(liveBody.find("std::vector<CrystalCell> cells;") == std::string::npos);
+  }
 }
 
 TEST_CASE("Art anim: Apollonian Orbit preserves tangency, glides while sounding, and returns to exact rest pose")
