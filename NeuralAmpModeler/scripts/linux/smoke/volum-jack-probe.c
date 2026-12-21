@@ -48,6 +48,8 @@ static atomic_int gMonState = 0;
 static long gMonTarget = 0;
 static long gMonFrames = 0;
 static long gMonNonFinite = 0;
+static long gMonNonZeroL = 0;
+static long gMonNonZeroR = 0;
 static double gMonSumL = 0.0;
 static double gMonSumR = 0.0;
 static float gMonPeakL = 0.f;
@@ -81,6 +83,10 @@ static int OnProcessMonitor(jack_nframes_t n, void* arg)
       }
       else
       {
+        if (vl != 0.f)
+          ++gMonNonZeroL;
+        if (vr != 0.f)
+          ++gMonNonZeroR;
         const float al = fabsf(vl);
         const float ar = fabsf(vr);
         if (al > gMonPeakL)
@@ -325,6 +331,8 @@ int main(int argc, char** argv)
         gMonTarget = ((long)sr * (long)ms) / 1000L;
         gMonFrames = 0;
         gMonNonFinite = 0;
+        gMonNonZeroL = 0;
+        gMonNonZeroR = 0;
         gMonSumL = 0.0;
         gMonSumR = 0.0;
         gMonPeakL = 0.f;
@@ -336,14 +344,24 @@ int main(int argc, char** argv)
           usleep(10000);
           ++waited;
         }
+        if (atomic_load_explicit(&gMonState, memory_order_acquire) != 2)
+        {
+          // Never read non-atomic accumulators while the JACK callback may still write them.
+          jack_deactivate(gClient);
+          jack_client_close(gClient);
+          printf("TIMEOUT\n");
+          fflush(stdout);
+          return 1;
+        }
         atomic_store_explicit(&gMonState, 0, memory_order_release);
         const long valid = gMonFrames > gMonNonFinite ? (gMonFrames - gMonNonFinite) : 0;
         const double rmsL = valid > 0 ? sqrt(gMonSumL / (double)valid) : 0.0;
         const double rmsR = valid > 0 ? sqrt(gMonSumR / (double)valid) : 0.0;
         const double rmsLDb = rmsL > 0.0 ? 20.0 * log10(rmsL) : -999.0;
         const double rmsRDb = rmsR > 0.0 ? 20.0 * log10(rmsR) : -999.0;
-        printf("SAMPLE frames=%ld rms_l_dbfs=%.2f rms_r_dbfs=%.2f peak_l=%.6f peak_r=%.6f nonfinite=%ld\n",
-               gMonFrames, rmsLDb, rmsRDb, gMonPeakL, gMonPeakR, gMonNonFinite);
+        printf("SAMPLE frames=%ld target=%ld rms_l_dbfs=%.2f rms_r_dbfs=%.2f peak_l=%.6f peak_r=%.6f nonzero_l=%ld "
+               "nonzero_r=%ld nonfinite=%ld\n",
+               gMonFrames, gMonTarget, rmsLDb, rmsRDb, gMonPeakL, gMonPeakR, gMonNonZeroL, gMonNonZeroR, gMonNonFinite);
         fflush(stdout);
       }
     }

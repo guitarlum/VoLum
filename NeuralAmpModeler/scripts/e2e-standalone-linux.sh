@@ -91,6 +91,8 @@ SESSION=0
 XVFB_PID=""
 JACK_PID=""
 APP_PID=""
+MON_PID=""
+MON_FD_OPEN=0
 GUI_LOCK_HELD=0
 SESS=""
 DATA=""
@@ -125,6 +127,15 @@ unlock_gui() {
 end_session() {
   [[ "$SESSION" == 1 ]] || return 0
   SESSION=0
+  if [[ "$MON_FD_OPEN" == 1 ]]; then
+    exec 6>&-
+    MON_FD_OPEN=0
+  fi
+  if [[ -n "$MON_PID" ]] && kill -0 "$MON_PID" 2>/dev/null; then
+    kill -9 "$MON_PID" 2>/dev/null || true
+    wait "$MON_PID" 2>/dev/null || true
+  fi
+  MON_PID=""
   if [[ -n "$APP_PID" ]] && kill -0 "$APP_PID" 2>/dev/null; then
     kill -9 "$APP_PID" 2>/dev/null || true
     wait "$APP_PID" 2>/dev/null || true
@@ -299,29 +310,29 @@ wait_gfx() {
 click_at() {
   local x="$1" y="$2" id
   id=$(find_gfx) || { echo "  no 900x600 window for click $x $y"; return 1; }
-  xdotool mousemove --window "$id" --sync "$x" "$y" click 1
+  xdotool mousemove --window "$id" --sync "$x" "$y" click 1 || return 1
   sleep "${3:-0.6}"
 }
 
 dblclick_at() {
   local x="$1" y="$2" id
   id=$(find_gfx) || { echo "  no 900x600 window for dblclick $x $y"; return 1; }
-  xdotool mousemove --window "$id" --sync "$x" "$y" click --repeat 2 --delay 80 1
+  xdotool mousemove --window "$id" --sync "$x" "$y" click --repeat 2 --delay 80 1 || return 1
   sleep "${3:-0.5}"
 }
 
 drag_at() {
   local x0="$1" y0="$2" x1="$3" y1="$4" steps="${5:-8}" id
   id=$(find_gfx) || { echo "  no 900x600 window for drag $x0,$y0 -> $x1,$y1"; return 1; }
-  xdotool mousemove --window "$id" --sync "$x0" "$y0" mousedown 1
+  xdotool mousemove --window "$id" --sync "$x0" "$y0" mousedown 1 || return 1
   local s x y
   for s in $(seq 1 "$steps"); do
     x=$(( x0 + (x1 - x0) * s / steps ))
     y=$(( y0 + (y1 - y0) * s / steps ))
-    xdotool mousemove --window "$id" --sync "$x" "$y"
+    xdotool mousemove --window "$id" --sync "$x" "$y" || { xdotool mouseup 1 || true; return 1; }
     sleep 0.03
   done
-  xdotool mouseup 1
+  xdotool mouseup 1 || return 1
   sleep 0.45
 }
 
@@ -1771,16 +1782,38 @@ scenario_mastervolume() {
   echo "[mastervolume] Master Volume fader & MUTE in PLAY and BUILD (real-note stereo audio, persistence, clean quit)"
   begin_session mastervolume || { check "session started" 0; return; }
 
-  local mon_pid="" mon_cmd="$SESS/mon.cmd" mon_out="$SESS/mon.out" mon_err="$SESS/mon.err"
+  local mon_cmd="$SESS/mon.cmd" mon_out="$SESS/mon.out" mon_err="$SESS/mon.err"
   local mon_line_no=0
 
+  stop_monitor() {
+    if [[ "$MON_FD_OPEN" == 1 ]]; then
+      if [[ -n "$MON_PID" ]] && kill -0 "$MON_PID" 2>/dev/null; then
+        printf 'quit\n' >&6 2>/dev/null || true
+      fi
+      exec 6>&-
+      MON_FD_OPEN=0
+    fi
+    if [[ -n "$MON_PID" ]]; then
+      local i
+      for i in $(seq 30); do
+        kill -0 "$MON_PID" 2>/dev/null || break
+        sleep 0.1
+      done
+      kill -9 "$MON_PID" 2>/dev/null || true
+      wait "$MON_PID" 2>/dev/null || true
+      MON_PID=""
+    fi
+  }
+
   start_monitor() {
+    stop_monitor
     rm -f "$mon_cmd" "$mon_out" "$mon_err"
     mkfifo "$mon_cmd"
     mon_line_no=0
     "$OUT/volum-jack-probe" monitor VoLum <"$mon_cmd" >"$mon_out" 2>"$mon_err" &
-    mon_pid=$!
+    MON_PID=$!
     exec 6>"$mon_cmd"
+    MON_FD_OPEN=1
     local i ready=0
     for i in $(seq 80); do
       if [[ -f "$mon_out" ]] && grep -q '^READY ' "$mon_out"; then
@@ -1788,34 +1821,31 @@ scenario_mastervolume() {
         mon_line_no=$(wc -l <"$mon_out")
         break
       fi
-      kill -0 "$mon_pid" 2>/dev/null || break
+      kill -0 "$MON_PID" 2>/dev/null || break
       sleep 0.1
     done
-    [[ $ready == 1 ]]
-  }
-
-  stop_monitor() {
-    if [[ -n "$mon_pid" ]]; then
-      echo "quit" >&6 2>/dev/null || true
-      exec 6>&- 2>/dev/null || true
-      local i
-      for i in $(seq 30); do
-        kill -0 "$mon_pid" 2>/dev/null || break
-        sleep 0.1
-      done
-      kill -9 "$mon_pid" 2>/dev/null || true
-      wait "$mon_pid" 2>/dev/null || true
-      mon_pid=""
+    if [[ $ready != 1 ]]; then
+      stop_monitor
+      return 1
     fi
+    return 0
   }
 
-  # sample_audio <ms> -> sets S_L, S_R, S_PKL, S_PKR, S_NF
+  # sample_audio <ms> -> sets S_OK, S_FR, S_TGT, S_L, S_R, S_PKL, S_PKR, S_NZL, S_NZR, S_NF
+  # Aborts the monitor on timeout/EOF so stale lines cannot contaminate later checks.
   sample_audio() {
     local ms="${1:-400}"
-    S_L=-999; S_R=-999; S_PKL=999; S_PKR=999; S_NF=999
-    echo "sample $ms" >&6
+    S_OK=0; S_FR=0; S_TGT=1; S_L=""; S_R=""; S_PKL=""; S_PKR=""; S_NZL=""; S_NZR=""; S_NF=""
+    if [[ "$MON_FD_OPEN" != 1 || -z "$MON_PID" ]] || ! kill -0 "$MON_PID" 2>/dev/null; then
+      return 1
+    fi
+    if ! printf 'sample %s\n' "$ms" >&6 2>/dev/null; then
+      stop_monitor
+      return 1
+    fi
     local i line=""
-    for i in $(seq 100); do
+    # Wait up to 12 s (aligned past the probe's 10 s internal timeout).
+    for i in $(seq 240); do
       local cur
       cur=$(wc -l <"$mon_out" 2>/dev/null || echo 0)
       if [[ "$cur" -gt "$mon_line_no" ]]; then
@@ -1823,15 +1853,33 @@ scenario_mastervolume() {
         line=$(sed -n "${cur}p" "$mon_out")
         break
       fi
+      if ! kill -0 "$MON_PID" 2>/dev/null; then
+        break
+      fi
       sleep 0.05
     done
     if [[ "$line" == SAMPLE* ]]; then
+      S_FR=$(printf '%s\n' "$line" | sed -n 's/.*frames=\([^ ]*\).*/\1/p')
+      S_TGT=$(printf '%s\n' "$line" | sed -n 's/.*target=\([^ ]*\).*/\1/p')
       S_L=$(printf '%s\n' "$line" | sed -n 's/.*rms_l_dbfs=\([^ ]*\).*/\1/p')
       S_R=$(printf '%s\n' "$line" | sed -n 's/.*rms_r_dbfs=\([^ ]*\).*/\1/p')
       S_PKL=$(printf '%s\n' "$line" | sed -n 's/.*peak_l=\([^ ]*\).*/\1/p')
       S_PKR=$(printf '%s\n' "$line" | sed -n 's/.*peak_r=\([^ ]*\).*/\1/p')
+      S_NZL=$(printf '%s\n' "$line" | sed -n 's/.*nonzero_l=\([^ ]*\).*/\1/p')
+      S_NZR=$(printf '%s\n' "$line" | sed -n 's/.*nonzero_r=\([^ ]*\).*/\1/p')
       S_NF=$(printf '%s\n' "$line" | sed -n 's/.*nonfinite=\([^ ]*\).*/\1/p')
+      S_OK=$(LC_ALL=C awk -v fr="$S_FR" -v tgt="$S_TGT" -v l="$S_L" -v r="$S_R" \
+        -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN {
+          num = "^-?[0-9]+(\\.[0-9]+)?$"
+          intg = "^[0-9]+$"
+          ok = (fr ~ intg && tgt ~ intg && nzl ~ intg && nzr ~ intg && nf ~ intg &&
+                l ~ num && r ~ num && (tgt+0) > 0 && (fr+0) >= (tgt+0))
+          print ok ? 1 : 0
+        }')
+      [[ "$S_OK" == 1 ]] && return 0
     fi
+    stop_monitor
+    return 1
   }
 
   # --- Launch 1: PLAY + BUILD live stereo audio checks ---
@@ -1856,91 +1904,93 @@ scenario_mastervolume() {
   sleep 0.6
 
   # PLAY 0.0 dB unity (800 ms averages stereo Chorus/Reverb LFO modulation on Factory Sound 0)
-  sample_audio 800
-  local u_l="$S_L" u_r="$S_R"
-  echo "  PLAY unity: L=${u_l} dBFS R=${u_r} dBFS peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
+  sample_audio 800 || true
+  local u_ok="$S_OK" u_l="$S_L" u_r="$S_R"
+  echo "  PLAY unity: ok=${u_ok} frames=${S_FR}/${S_TGT} L=${u_l} dBFS R=${u_r} dBFS peak=(${S_PKL},${S_PKR}) nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
   check "PLAY unity outputs audible finite stereo note" \
-    "$(awk -v l="$u_l" -v r="$u_r" -v nf="$S_NF" 'BEGIN{print (nf==0 && l>-40 && r>-40) ? 1 : 0}')" \
-    "L=${u_l} R=${u_r} nf=${S_NF}"
+    "$(LC_ALL=C awk -v ok="$u_ok" -v l="$u_l" -v r="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && l+0>-40 && r+0>-40) ? 1 : 0}')" \
+    "ok=${u_ok} L=${u_l} R=${u_r} nf=${S_NF}"
 
   # PLAY drag down (841,510 -> 841,538 ~ -24 dB)
-  drag_at 841 510 841 538 8
-  sample_audio 800
-  local p_att_l="$S_L" p_att_r="$S_R"
-  echo "  PLAY dragged down: L=${p_att_l} dBFS R=${p_att_r} dBFS"
+  drag_at 841 510 841 538 8 || check "PLAY drag down input delivered" 0
+  sample_audio 800 || true
+  local p_att_ok="$S_OK" p_att_l="$S_L" p_att_r="$S_R"
+  echo "  PLAY dragged down: ok=${p_att_ok} L=${p_att_l} dBFS R=${p_att_r} dBFS"
   check "PLAY fader drag lowers both stereo channels by >= 10 dB" \
-    "$(awk -v l="$p_att_l" -v r="$p_att_r" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (nf==0 && l<=ul-10 && r<=ur-10 && l>-80 && r>-80) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$p_att_ok" -v uok="$u_ok" -v l="$p_att_l" -v r="$p_att_r" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && uok==1 && nf==0 && l+0<=ul-10 && r+0<=ur-10 && l+0>-80 && r+0>-80) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) dragged=(${p_att_l},${p_att_r})"
 
   # PLAY MUTE (850, 580)
-  click_at 850 580 0.5
-  sample_audio 400
-  echo "  PLAY muted: L=${S_L} dBFS R=${S_R} dBFS peak=(${S_PKL},${S_PKR})"
+  click_at 850 580 0.5 || check "PLAY mute click delivered" 0
+  sample_audio 400 || true
+  echo "  PLAY muted: ok=${S_OK} frames=${S_FR}/${S_TGT} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR})"
   check "PLAY MUTE produces exact digital silence on both channels" \
-    "$(awk -v pl="$S_PKL" -v pr="$S_PKR" -v nf="$S_NF" 'BEGIN{print (nf==0 && pl==0 && pr==0) ? 1 : 0}')" \
-    "peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
+    "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
+    "ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
 
   # PLAY unmute
-  click_at 850 580 0.5
-  sample_audio 800
-  echo "  PLAY unmuted: L=${S_L} dBFS R=${S_R} dBFS"
+  click_at 850 580 0.5 || check "PLAY unmute click delivered" 0
+  sample_audio 800 || true
+  echo "  PLAY unmuted: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
   check "PLAY unmute returns to attenuated level" \
-    "$(awk -v l="$S_L" -v r="$S_R" -v al="$p_att_l" -v ar="$p_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v aok="$p_att_ok" -v l="$S_L" -v r="$S_R" -v al="$p_att_l" -v ar="$p_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (ok==1 && aok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "expected=(${p_att_l},${p_att_r}) got=(${S_L},${S_R})"
 
   # PLAY double-click snap to 0.0 dB unity
-  dblclick_at 841 538 0.5
-  sample_audio 800
-  echo "  PLAY snapped unity: L=${S_L} dBFS R=${S_R} dBFS"
+  dblclick_at 841 538 0.5 || check "PLAY double-click delivered" 0
+  sample_audio 800 || true
+  echo "  PLAY snapped unity: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
   check "PLAY double-click snaps audio back to unity" \
-    "$(awk -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{dl=l-ul; if(dl<0)dl=-dl; dr=r-ur; if(dr<0)dr=-dr; print (nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{dl=l-ul; if(dl<0)dl=-dl; dr=r-ur; if(dr<0)dr=-dr; print (ok==1 && uok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) snapped=(${S_L},${S_R})"
 
   # Switch to BUILD (ModeToggle 743, 23)
-  click_at 743 23 0.6
-  sample_audio 800
-  echo "  BUILD unity: L=${S_L} dBFS R=${S_R} dBFS"
+  click_at 743 23 0.6 || check "switch to BUILD click delivered" 0
+  sample_audio 800 || true
+  echo "  BUILD unity: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
   check "BUILD unity matches PLAY unity" \
-    "$(awk -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{dl=l-ul; if(dl<0)dl=-dl; dr=r-ur; if(dr<0)dr=-dr; print (nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{dl=l-ul; if(dl<0)dl=-dl; dr=r-ur; if(dr<0)dr=-dr; print (ok==1 && uok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) build=(${S_L},${S_R})"
 
   # BUILD drag to OFF (825,432 -> 825,488)
-  drag_at 825 432 825 488 10
-  sample_audio 400
-  echo "  BUILD OFF: peak=(${S_PKL},${S_PKR})"
+  drag_at 825 432 825 488 10 || check "BUILD drag to OFF delivered" 0
+  sample_audio 400 || true
+  echo "  BUILD OFF: ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR})"
   check "BUILD fader at OFF produces exact digital silence" \
-    "$(awk -v pl="$S_PKL" -v pr="$S_PKR" -v nf="$S_NF" 'BEGIN{print (nf==0 && pl==0 && pr==0) ? 1 : 0}')" \
-    "peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
+    "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
+    "ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
 
   # BUILD drag to +6 dB boost (825,488 -> 825,417)
-  drag_at 825 488 825 417 10
-  sample_audio 800
-  echo "  BUILD boost: L=${S_L} dBFS R=${S_R} dBFS"
+  drag_at 825 488 825 417 10 || check "BUILD drag to boost delivered" 0
+  sample_audio 800 || true
+  echo "  BUILD boost: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
   check "BUILD boost raises both stereo channels above unity by >= 3 dB" \
-    "$(awk -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (nf==0 && l>=ul+3.0 && r>=ur+3.0) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && uok==1 && nf==0 && l+0>=ul+3.0 && r+0>=ur+3.0) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) boost=(${S_L},${S_R})"
 
   # BUILD drag to ~-12 dB (825,417 -> 825,454)
-  drag_at 825 417 825 454 8
-  sample_audio 800
-  local b_att_l="$S_L" b_att_r="$S_R"
-  echo "  BUILD attenuated: L=${b_att_l} dBFS R=${b_att_r} dBFS"
+  drag_at 825 417 825 454 8 || check "BUILD drag to attenuated delivered" 0
+  sample_audio 800 || true
+  local b_att_ok="$S_OK" b_att_l="$S_L" b_att_r="$S_R"
+  echo "  BUILD attenuated: ok=${b_att_ok} L=${b_att_l} dBFS R=${b_att_r} dBFS"
   check "BUILD attenuation lowers both stereo channels by >= 6 dB" \
-    "$(awk -v l="$b_att_l" -v r="$b_att_r" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (nf==0 && l<=ul-6.0 && r<=ur-6.0 && l>-75 && r>-75) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$b_att_ok" -v uok="$u_ok" -v l="$b_att_l" -v r="$b_att_r" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && uok==1 && nf==0 && l+0<=ul-6.0 && r+0<=ur-6.0 && l+0>-75 && r+0>-75) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) att=(${b_att_l},${b_att_r})"
 
-  # BUILD MUTE (836, 519) then unmute
-  click_at 836 519 0.5
-  sample_audio 400
+  # BUILD MUTE (836, 519), unmute, then mute again so masterMute=true persistence is proven across restart
+  click_at 836 519 0.5 || check "BUILD mute click delivered" 0
+  sample_audio 400 || true
   check "BUILD MUTE produces exact digital silence" \
-    "$(awk -v pl="$S_PKL" -v pr="$S_PKR" -v nf="$S_NF" 'BEGIN{print (nf==0 && pl==0 && pr==0) ? 1 : 0}')" \
-    "peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
+    "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
+    "ok=${S_OK} nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
 
-  click_at 836 519 0.5
-  sample_audio 800
+  click_at 836 519 0.5 || check "BUILD unmute click delivered" 0
+  sample_audio 800 || true
   check "BUILD unmute restores attenuated level" \
-    "$(awk -v l="$S_L" -v r="$S_R" -v al="$b_att_l" -v ar="$b_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v aok="$b_att_ok" -v l="$S_L" -v r="$S_R" -v al="$b_att_l" -v ar="$b_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (ok==1 && aok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "expected=(${b_att_l},${b_att_r}) got=(${S_L},${S_R})"
+
+  click_at 836 519 0.5 || check "BUILD re-mute click delivered" 0
 
   stop_monitor
   local rc
@@ -1954,9 +2004,10 @@ scenario_mastervolume() {
 
   local s1
   s1=$(json_py "$DATA/volum-settings.json" <<'PY'
-import json, sys
+import json, math, sys
 j = json.load(open(sys.argv[1]))
-print(j.get("masterVolume", "MISSING"))
+mv = j.get("masterVolume")
+print(mv if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(mv) else "MISSING")
 print("true" if j.get("masterMute") is True else "false" if j.get("masterMute") is False else "MISSING")
 print(j.get("volumUiMode", ""))
 print(j.get("volumActivePresetId", ""))
@@ -1968,11 +2019,11 @@ PY
   ui1=$(printf '%s\n' "$s1" | sed -n '3p')
   pr1=$(printf '%s\n' "$s1" | sed -n '4p')
   check "launch 1 persisted attenuated masterVolume (-25 < dB < -3)" \
-    "$(awk -v v="$mv1" 'BEGIN{print (v+0 < -3.0 && v+0 > -25.0) ? 1 : 0}')" "masterVolume=$mv1"
-  check_eq "launch 1 persisted masterMute=false" false "$mm1"
+    "$(LC_ALL=C awk -v v="$mv1" 'BEGIN{print (v ~ /^-?[0-9]+(\.[0-9]+)?$/ && v+0 < -3.0 && v+0 > -25.0) ? 1 : 0}')" "masterVolume=$mv1"
+  check_eq "launch 1 persisted masterMute=true" true "$mm1"
   check_eq "launch 1 persisted BUILD view" build "$ui1"
 
-  # --- Launch 2: restart audio persistence + PLAY Sound recall isolation ---
+  # --- Launch 2: muted restart persistence + audible unmute + PLAY Sound recall keeps muted state ---
   launch
   id=$(wait_gfx || true)
   check "launch 2 reopened a window" "$([[ -n "$id" ]] && echo 1 || echo 0)"
@@ -1980,27 +2031,42 @@ PY
   sleep 2.5
   if start_monitor; then
     sleep 0.6
-    sample_audio 800
-    echo "  relaunch audio: L=${S_L} dBFS R=${S_R} dBFS (saved att=${b_att_l},${b_att_r})"
-    check "relaunch starts at persisted attenuated audio level" \
-      "$(awk -v l="$S_L" -v r="$S_R" -v al="$b_att_l" -v ar="$b_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
+    sample_audio 400 || true
+    echo "  relaunch muted audio: ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR})"
+    check "relaunch starts muted with exact digital silence" \
+      "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
+      "ok=${S_OK} nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
+
+    # Unmute in BUILD to verify the saved attenuated fader audio level survived restart
+    click_at 836 519 0.5 || check "relaunch BUILD unmute delivered" 0
+    sample_audio 800 || true
+    echo "  relaunch unmuted audio: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS (saved att=${b_att_l},${b_att_r})"
+    check "relaunch unmute returns to persisted attenuated audio level" \
+      "$(LC_ALL=C awk -v ok="$S_OK" -v aok="$b_att_ok" -v l="$S_L" -v r="$S_R" -v al="$b_att_l" -v ar="$b_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (ok==1 && aok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
       "expected=(${b_att_l},${b_att_r}) got=(${S_L},${S_R})"
+
+    # Re-mute, switch to PLAY, and recall Sound 1 (SLO Crunch): mute must stay active
+    click_at 836 519 0.5 || check "relaunch BUILD re-mute delivered" 0
+    click_at 743 23 0.6 || check "relaunch switch to PLAY delivered" 0
+    click_at 803 175 0.8 || check "relaunch PLAY Sound 1 click delivered" 0
+    sample_audio 400 || true
+    check "PLAY Sound recall preserves muted silence" \
+      "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
+      "ok=${S_OK} nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
     stop_monitor
   else
     check "launch 2 stereo JACK monitor attached" 0
   fi
 
-  # Switch to PLAY and recall Sound 1 (SLO Crunch)
-  click_at 743 23 0.6
-  click_at 803 175 0.8
   quit_app term; rc=$APP_RC
   check_eq "launch 2 closed cleanly (SIGTERM exit 0)" 0 "$rc"
 
   local s2
   s2=$(json_py "$DATA/volum-settings.json" <<'PY'
-import json, sys
+import json, math, sys
 j = json.load(open(sys.argv[1]))
-print(j.get("masterVolume", "MISSING"))
+mv = j.get("masterVolume")
+print(mv if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(mv) else "MISSING")
 print("true" if j.get("masterMute") is True else "false" if j.get("masterMute") is False else "MISSING")
 print(j.get("volumActivePresetId", ""))
 PY
@@ -2009,27 +2075,36 @@ PY
   mv2=$(printf '%s\n' "$s2" | sed -n '1p')
   mm2=$(printf '%s\n' "$s2" | sed -n '2p')
   pr2=$(printf '%s\n' "$s2" | sed -n '3p')
-  check_eq "Sound recall switched active preset to SLO Crunch" "factory:13:v2" "$pr2"
+  check "Sound recall changed active preset to SLO Crunch" \
+    "$([[ "$pr2" == "factory:13:v2" && "$pr2" != "$pr1" ]] && echo 1 || echo 0)" "pr1=$pr1 pr2=$pr2"
   check "masterVolume survived restart and Sound recall" \
-    "$(awk -v a="$mv1" -v b="$mv2" 'BEGIN{d=a-b; if(d<0)d=-d; print (d<0.05) ? 1 : 0}')" "mv1=$mv1 mv2=$mv2"
-  check_eq "masterMute survived restart and Sound recall" "$mm1" "$mm2"
+    "$(LC_ALL=C awk -v a="$mv1" -v b="$mv2" 'BEGIN{num="^-?[0-9]+(\\.[0-9]+)?$"; d=a-b; if(d<0)d=-d; print (a ~ num && b ~ num && d<0.05) ? 1 : 0}')" "mv1=$mv1 mv2=$mv2"
+  check_eq "masterMute=true survived restart and Sound recall" true "$mm2"
 
-  # --- Launch 3: PLAY double-click 0.0 dB snap persists across restart ---
+  # --- Launch 3: PLAY unmute + double-click 0.0 dB snap persists across restart ---
   launch
   id=$(wait_gfx || true)
   check "launch 3 opened in PLAY" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  dblclick_at 841 520 0.6
+  click_at 850 580 0.5 || check "launch 3 PLAY unmute delivered" 0
+  dblclick_at 841 520 0.6 || check "launch 3 PLAY double-click delivered" 0
   quit_app term; rc=$APP_RC
   check_eq "launch 3 closed cleanly (SIGTERM exit 0)" 0 "$rc"
-  local mv3
-  mv3=$(json_py "$DATA/volum-settings.json" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1])).get("masterVolume", "MISSING"))
+  local s3
+  s3=$(json_py "$DATA/volum-settings.json" <<'PY'
+import json, math, sys
+j = json.load(open(sys.argv[1]))
+mv = j.get("masterVolume")
+print(mv if isinstance(mv, (int, float)) and not isinstance(mv, bool) and math.isfinite(mv) else "MISSING")
+print("true" if j.get("masterMute") is True else "false" if j.get("masterMute") is False else "MISSING")
 PY
 )
+  local mv3 mm3
+  mv3=$(printf '%s\n' "$s3" | sed -n '1p')
+  mm3=$(printf '%s\n' "$s3" | sed -n '2p')
   check "PLAY double-click snap persisted 0.0 dB" \
-    "$(awk -v v="$mv3" 'BEGIN{d=v+0; if(d<0)d=-d; print (d<0.05) ? 1 : 0}')" "masterVolume=$mv3"
+    "$(LC_ALL=C awk -v v="$mv3" 'BEGIN{d=v+0; if(d<0)d=-d; print (v ~ /^-?[0-9]+(\.[0-9]+)?$/ && d<0.05) ? 1 : 0}')" "masterVolume=$mv3"
+  check_eq "PLAY unmute persisted masterMute=false" false "$mm3"
 
   end_session
 }

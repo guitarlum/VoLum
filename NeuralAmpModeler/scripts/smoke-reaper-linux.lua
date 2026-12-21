@@ -40,6 +40,15 @@ local function show(i, flag) reaper.TrackFX_Show(tracks[i], 0, flag) end -- 3 fl
 
 local function isOpen(i) return reaper.TrackFX_GetOpen(tracks[i], 0) end
 
+local function findParam(track, want)
+  local n = reaper.TrackFX_GetNumParams(track, 0)
+  for p = 0, n - 1 do
+    local ok, name = reaper.TrackFX_GetParamName(track, 0, p, "")
+    if ok and name == want then return p end
+  end
+  return -1
+end
+
 local APPLY_FX = 40361 -- Item: Apply track/take FX to items (stereo output)
 local DELETE_TAKE = 40129 -- Take: Delete active take from items
 
@@ -160,14 +169,6 @@ if mode == "gates" then
     report("STEP two editors closed")
     -- Verify two VST3 instances keep independent MasterVolume and MasterMute
     -- across a real REAPER project save and reopen.
-    local function findParam(track, want)
-      local n = reaper.TrackFX_GetNumParams(track, 0)
-      for p = 0, n - 1 do
-        local ok, name = reaper.TrackFX_GetParamName(track, 0, p, "")
-        if ok and name == want then return p end
-      end
-      return -1
-    end
     local pVol1 = findParam(tracks[1], "MasterVolume")
     local pMute1 = findParam(tracks[1], "MasterMute")
     local pVol2 = findParam(tracks[2], "MasterVolume")
@@ -175,31 +176,53 @@ if mode == "gates" then
     if pVol1 < 0 or pMute1 < 0 or pVol2 < 0 or pMute2 < 0 then
       return fail(string.format("master params missing (%d,%d,%d,%d)", pVol1, pMute1, pVol2, pMute2))
     end
-    reaper.TrackFX_SetParamNormalized(tracks[1], 0, pVol1, 0.60)
-    reaper.TrackFX_SetParamNormalized(tracks[1], 0, pMute1, 0.0)
-    reaper.TrackFX_SetParamNormalized(tracks[2], 0, pVol2, 0.25)
-    reaper.TrackFX_SetParamNormalized(tracks[2], 0, pMute2, 1.0)
+    if not reaper.TrackFX_SetParamNormalized(tracks[1], 0, pVol1, 0.60)
+      or not reaper.TrackFX_SetParamNormalized(tracks[1], 0, pMute1, 0.0)
+      or not reaper.TrackFX_SetParamNormalized(tracks[2], 0, pVol2, 0.25)
+      or not reaper.TrackFX_SetParamNormalized(tracks[2], 0, pMute2, 1.0) then
+      return fail("TrackFX_SetParamNormalized failed before save")
+    end
     local projectPath = os.getenv("VOLUM_SMOKE_PROJECT") or ""
+    if projectPath == "" then return fail("VOLUM_SMOKE_PROJECT is empty") end
     reaper.Main_SaveProjectEx(0, projectPath, 0)
+    local savedFile = io.open(projectPath, "rb")
+    if not savedFile then return fail("saved project file missing: " .. projectPath) end
+    local savedBytes = savedFile:read("*a")
+    savedFile:close()
+    if not savedBytes or #savedBytes == 0 then return fail("saved project file is empty") end
+    -- Mutate both live instances AFTER saving (without resaving) so a silent
+    -- reopen failure cannot pass on stale in-memory state.
+    if not reaper.TrackFX_SetParamNormalized(tracks[1], 0, pVol1, 0.90)
+      or not reaper.TrackFX_SetParamNormalized(tracks[1], 0, pMute1, 1.0)
+      or not reaper.TrackFX_SetParamNormalized(tracks[2], 0, pVol2, 0.80)
+      or not reaper.TrackFX_SetParamNormalized(tracks[2], 0, pMute2, 0.0) then
+      return fail("TrackFX_SetParamNormalized failed during post-save mutation")
+    end
+    local mv1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, pVol1)
+    local mm1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, pMute1)
+    local mv2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, pVol2)
+    local mm2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, pMute2)
+    if math.abs(mv1 - 0.90) > 0.02 or mm1 < 0.9 or math.abs(mv2 - 0.80) > 0.02 or mm2 > 0.1 then
+      return fail(string.format("post-save mutation did not take effect: t1=(%.3f,%.3f) t2=(%.3f,%.3f)", mv1, mm1, mv2, mm2))
+    end
     reaper.Main_openProject("noprompt:" .. projectPath)
     wait(1.5)
   end
   steps[#steps + 1] = function()
-    local function findParam(track, want)
-      local n = reaper.TrackFX_GetNumParams(track, 0)
-      for p = 0, n - 1 do
-        local ok, name = reaper.TrackFX_GetParamName(track, 0, p, "")
-        if ok and name == want then return p end
-      end
-      return -1
-    end
     tracks[1] = reaper.GetTrack(0, 0)
     tracks[2] = reaper.GetTrack(0, 1)
     if not tracks[1] or not tracks[2] then return fail("tracks missing after project reopen") end
-    local v1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, findParam(tracks[1], "MasterVolume"))
-    local m1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, findParam(tracks[1], "MasterMute"))
-    local v2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, findParam(tracks[2], "MasterVolume"))
-    local m2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, findParam(tracks[2], "MasterMute"))
+    local pVol1 = findParam(tracks[1], "MasterVolume")
+    local pMute1 = findParam(tracks[1], "MasterMute")
+    local pVol2 = findParam(tracks[2], "MasterVolume")
+    local pMute2 = findParam(tracks[2], "MasterMute")
+    if pVol1 < 0 or pMute1 < 0 or pVol2 < 0 or pMute2 < 0 then
+      return fail(string.format("master params missing after reopen (%d,%d,%d,%d)", pVol1, pMute1, pVol2, pMute2))
+    end
+    local v1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, pVol1)
+    local m1 = reaper.TrackFX_GetParamNormalized(tracks[1], 0, pMute1)
+    local v2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, pVol2)
+    local m2 = reaper.TrackFX_GetParamNormalized(tracks[2], 0, pMute2)
     if math.abs(v1 - 0.60) > 0.02 or m1 > 0.1 or math.abs(v2 - 0.25) > 0.02 or m2 < 0.9 then
       return fail(string.format("master state drift after reopen: t1=(%.3f,%.3f) t2=(%.3f,%.3f)", v1, m1, v2, m2))
     end
