@@ -36,9 +36,7 @@ int CallOffThread(Fn&& fn)
 {
   int sig = 0;
   std::thread([&]() {
-    struct sigaction sa
-    {
-    };
+    struct sigaction sa{};
     sa.sa_handler = OnSignal;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGABRT, &sa, nullptr);
