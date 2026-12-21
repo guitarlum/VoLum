@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "VoLumAmpeteCatalog.h"
+#include "VoLumMasterVolume.h"
 #include "VoLumOutputMode.h"
 
 #if __has_include(<nlohmann/json.hpp>)
@@ -862,6 +863,37 @@ inline int OutputModeFromJson(const nlohmann::json& value)
 inline int OutputModeFromMachineSettings(bool standalone, const nlohmann::json& value, int fallback)
 {
   return standalone ? OutputModeFromJson(value) : fallback;
+}
+
+// Master Volume (+6..-40 dB) and Master Mute are preset-independent global
+// controls. Standalone persists them in volum-settings.json (additive keys, no
+// version bump); plugin instances persist per-instance in the DAW chunk id tail
+// and ignore the standalone machine file.
+inline double MasterVolumeFromJson(const nlohmann::json& value, double fallback = kMasterVolumeDefaultDb)
+{
+  if (!value.is_object() || !value.contains(kMasterVolumeMachineKey) || !value[kMasterVolumeMachineKey].is_number())
+    return fallback;
+  const double db = value[kMasterVolumeMachineKey].get<double>();
+  if (!std::isfinite(db) || db < kMasterVolumeMinDb || db > kMasterVolumeMaxDb)
+    return fallback;
+  return QuantizeMasterDb(db);
+}
+
+inline bool MasterMuteFromJson(const nlohmann::json& value, bool fallback = false)
+{
+  if (!value.is_object() || !value.contains(kMasterMuteMachineKey) || !value[kMasterMuteMachineKey].is_boolean())
+    return fallback;
+  return value[kMasterMuteMachineKey].get<bool>();
+}
+
+inline double MasterVolumeFromMachineSettings(bool standalone, const nlohmann::json& value, double fallback)
+{
+  return standalone ? MasterVolumeFromJson(value, fallback) : fallback;
+}
+
+inline bool MasterMuteFromMachineSettings(bool standalone, const nlohmann::json& value, bool fallback)
+{
+  return standalone ? MasterMuteFromJson(value, fallback) : fallback;
 }
 
 inline nlohmann::json VolumUserSettingsToJson(const VoLumAmpSettings* ampSettings, int ampCount, int lastAmpIdx,

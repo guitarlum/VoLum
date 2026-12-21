@@ -396,6 +396,10 @@ bool NeuralAmpModeler::_VolumSaveSettingsToFile(int lockTimeoutMs)
   j["lastPlaySlot"] = mVolumLastRecalledPlaySlot;
   // Output mode is a param the DAW project stores; the standalone has no project.
   j[volum::kOutputModeMachineKey] = GetParam(kOutputMode)->Int();
+  // Master Volume + Mute are preset-independent global controls; standalone
+  // persists them here (plugins persist per-instance in the DAW chunk id tail).
+  j[volum::kMasterVolumeMachineKey] = GetParam(kMasterVolume)->Value();
+  j[volum::kMasterMuteMachineKey] = GetParam(kMasterMute)->Bool();
   // 1.2.1: the same selection for every amp, not only the focused one. The single
   // key above describes whichever amp was in focus when the file was written, so
   // every other amp reopened reading "No Preset" - and an exit from an amp with
@@ -555,6 +559,13 @@ void NeuralAmpModeler::_VolumLoadSettingsFromFile()
     // starts at the param default rather than at the standalone's choice.
     GetParam(kOutputMode)->Set(volum::OutputModeFromMachineSettings(true, j, GetParam(kOutputMode)->Int()));
     SendParameterValueFromDelegate(kOutputMode, GetParam(kOutputMode)->GetNormalized(), true);
+    // Standalone persists global Master Volume + Mute in the machine file; plugins
+    // skip this and persist per-instance in the DAW project chunk.
+    GetParam(kMasterVolume)->Set(volum::MasterVolumeFromMachineSettings(true, j, GetParam(kMasterVolume)->Value()));
+    SendParameterValueFromDelegate(kMasterVolume, GetParam(kMasterVolume)->GetNormalized(), true);
+    GetParam(kMasterMute)
+      ->Set(volum::MasterMuteFromMachineSettings(true, j, GetParam(kMasterMute)->Bool()) ? 1.0 : 0.0);
+    SendParameterValueFromDelegate(kMasterMute, GetParam(kMasterMute)->GetNormalized(), true);
     // Pack import-with-settings writes uiMode here without going through the
     // toggle. Derive PLAY chrome now so the surface cannot stay shown over BUILD.
     _VolumRefreshPlaySurface();

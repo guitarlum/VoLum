@@ -898,11 +898,50 @@ TEST_CASE("UpdateCustomAmp edits an entry in place instead of appending a duplic
   REQUIRE(UpdateCustomAmp(-1, draft) == -1); // out of range is a no-op
 }
 
-TEST_CASE("kNumCustomArts exposes six selectable styles")
+TEST_CASE("kNumCustomArts exposes the 13 allowed selectable faces")
 {
-  REQUIRE(volum::custom::kNumCustomArts == 6);
-  const int idx = volum::custom::AddCustomAmp("Star amp", 5);
-  REQUIRE(volum::custom::CustomAmpArt(idx) == 5);
+  using namespace volum::custom;
+  REQUIRE(kNumCustomArts == 13);
+  for (int a = 0; a < kNumCustomArts; ++a)
+  {
+    const std::string name = "ArtStyle " + std::to_string(a);
+    const int idx = AddCustomAmp(name, a);
+    REQUIRE(CustomAmpArt(idx) == a);
+  }
+
+  // Positive and negative wrapping stay inside [0, kNumCustomArts).
+  const int wrapPos = AddCustomAmp("Wrap pos", kNumCustomArts + 3);
+  REQUIRE(CustomAmpArt(wrapPos) == 3);
+  const int wrapNeg = AddCustomAmp("Wrap neg", -1);
+  REQUIRE(CustomAmpArt(wrapNeg) == kNumCustomArts - 1);
+
+  // Editing an existing amp can assign any face in place.
+  CustomAmp edit = CustomAmpAt(0);
+  edit.art = 4; // Harmonic Weave
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 4);
+  edit.art = 12; // Pyrite
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 12);
+
+  // Unrelated edit (rename) preserves a future positive art ID rather than overwriting it.
+  edit.name = "Renamed future art";
+  edit.art = 15;
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 15);
+
+  // Content-store JSON round-trip preserves valid IDs and unknown future IDs.
+  for (int id : {0, 4, 12, 15})
+  {
+    CustomAmp src;
+    src.id = "amp_roundtrip_" + std::to_string(id);
+    src.name = "Art " + std::to_string(id);
+    src.art = id;
+    const auto j = volum::content::CustomAmpToJson(src);
+    CustomAmp dst;
+    REQUIRE(volum::content::CustomAmpFromJson(j, dst));
+    CHECK(dst.art == id);
+  }
 }
 
 // ---- F5 preset capture/recall hooks + owner routing -------------------------

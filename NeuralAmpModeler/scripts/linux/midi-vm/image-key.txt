@@ -1,0 +1,6 @@
+# Pinned Ubuntu 22.04 cloud image from the permanent releases/ mirror (daily
+# jammy/YYYYMMDD snapshots expire with 404). actions/cache hashes this file,
+# so a different digest is a different image. Do not point at current/.
+url=https://cloud-images.ubuntu.com/releases/22.04/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img
+sha256=3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143
+name=ubuntu-22.04-server-cloudimg-amd64.img

@@ -949,8 +949,10 @@ TEST_CASE("PLAY OUT meter follows the output peak")
   const std::string runtime = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPlayRuntime.inc.cpp");
   const std::string play = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPlaySurface.h");
   CHECK(plugin.find("mVolumPlayOutPeak.store") != std::string::npos);
+  CHECK(plugin.find("kCtrlTagVoLumPlayMasterFader") != std::string::npos);
   CHECK(runtime.find("SetOutPeak(") != std::string::npos);
-  CHECK(play.find("out ? mOutPeak : mInPeak") != std::string::npos);
+  CHECK(play.find("DrawMeter(g, false)") != std::string::npos);
+  CHECK(play.find("DrawMeter(g, true)") == std::string::npos);
 }
 
 TEST_CASE("Settings MIDI and PLAY copy stay in Josefin's glyph set")

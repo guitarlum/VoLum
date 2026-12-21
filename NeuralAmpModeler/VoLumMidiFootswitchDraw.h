@@ -330,7 +330,7 @@ inline void VoLumMidiFootswitchControl::BuildArtLayers(IGraphics& g, const volum
       if (!g.CheckLayer(mCustomArt[static_cast<size_t>(art)]))
       {
         g.StartLayer(this, build);
-        DrawCustomAmpArt(g, build, art, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+        DrawCustomAmpArt(g, build, art);
         mCustomArt[static_cast<size_t>(art)] = g.EndLayer();
       }
       continue;

@@ -373,7 +373,7 @@ private:
     {
       g.StartLayer(this, artRect);
       if (mCustomMode)
-        DrawCustomAmpArt(g, artRect, mCustomArt, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+        DrawCustomAmpArt(g, artRect, mCustomArt);
       else
         DrawHeroFractalArt(g, artRect, FractalCaseForAmp(mAmpIdx));
       mMonoArtLayer = g.EndLayer();
@@ -408,9 +408,9 @@ private:
       if (empty)
         DrawEmptySupportArt(g, artRect);
       else if (mainLane && mCustomMode)
-        DrawCustomAmpArt(g, artRect, mCustomArt, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+        DrawCustomAmpArt(g, artRect, mCustomArt);
       else if (!mainLane && mSupportCustomMode)
-        DrawCustomAmpArt(g, artRect, mSupportCustomArt, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+        DrawCustomAmpArt(g, artRect, mSupportCustomArt);
       else
         DrawHeroFractalArt(g, artRect, FractalCaseForAmp(clampedAmpIdx));
       layer = g.EndLayer();

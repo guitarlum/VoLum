@@ -793,7 +793,13 @@ inline bool CustomAmpFromJson(const nlohmann::json& j, custom::CustomAmp& out)
   if (j.contains("name") && j["name"].is_string())
     out.name = j["name"].get<std::string>();
   if (j.contains("art") && j["art"].is_number_integer())
-    out.art = ((j["art"].get<int>() % custom::kNumCustomArts) + custom::kNumCustomArts) % custom::kNumCustomArts;
+  {
+    const int rawArt = j["art"].get<int>();
+    // Preserve non-negative IDs on load for future forward compatibility; render
+    // boundaries normalize via positive modulo kNumCustomArts.
+    out.art =
+      (rawArt >= 0) ? rawArt : (((rawArt % custom::kNumCustomArts) + custom::kNumCustomArts) % custom::kNumCustomArts);
+  }
   if (j.contains("cabNames") && j["cabNames"].is_array())
   {
     const auto& cn = j["cabNames"];

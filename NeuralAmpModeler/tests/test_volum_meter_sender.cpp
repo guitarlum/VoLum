@@ -282,8 +282,9 @@ TEST_CASE("ProcessBlock runs meter work only through the editor gate")
 
   const std::string restart = Between(process, "if (meterStep == volum::MeterGateStep::RestartThenRun)", "}");
   CHECK(restart.find("mInputSender.Restart();") != std::string::npos);
-  CHECK(restart.find("mOutputSender.Restart();") != std::string::npos);
-  CHECK(restart.find("mOutputSenderR.Restart();") != std::string::npos);
+  CHECK(plugin.find("mOutputSender") == std::string::npos);
+  CHECK(plugin.find("mVolumOutPeakL") != std::string::npos);
+  CHECK(plugin.find("mVolumOutPeakR") != std::string::npos);
 
   const auto dualScan = process.find("if (runMeters && processingPlan.runDualAmp)");
   REQUIRE(dualScan != std::string::npos);

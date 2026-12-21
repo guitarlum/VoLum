@@ -193,6 +193,11 @@ void NeuralAmpModeler::_VolumRefreshPlaySurface()
     if (surface->IsHidden() != chrome.hidePlaySurface)
       surface->Hide(chrome.hidePlaySurface);
   }
+  if (auto* playMaster = pGfx->GetControlWithTag(kCtrlTagVoLumPlayMasterFader))
+  {
+    if (playMaster->IsHidden() != chrome.hidePlaySurface)
+      playMaster->Hide(chrome.hidePlaySurface);
+  }
   if (auto* plate = pGfx->GetControlWithTag(kCtrlTagVoLumHeaderPlate))
   {
     if (plate->IsHidden() != chrome.hideHeaderPlate)
@@ -216,9 +221,10 @@ void NeuralAmpModeler::_VolumRefreshPlaySurface()
   // never dirty while covered; every path back to BUILD clears this (this runs
   // for BUILD before the early return) and SetAllControlsDirty repaints them.
   const bool metersCovered = (mode == volum::UiMode::Play);
-  for (const int tag : {kCtrlTagInputMeter, kCtrlTagOutputMeter, kCtrlTagOutputMeterR})
-    if (auto* meter = pGfx->GetControlWithTag(tag))
-      meter->As<NAMMeterControl>()->SetCovered(metersCovered);
+  if (auto* inMeter = pGfx->GetControlWithTag(kCtrlTagInputMeter))
+    inMeter->As<NAMMeterControl>()->SetCovered(metersCovered);
+  if (auto* buildMaster = pGfx->GetControlWithTag(kCtrlTagVoLumMasterFader))
+    buildMaster->As<VoLumMasterFaderControl>()->SetCovered(metersCovered);
 
   if (mVolumUiMode != volum::UiMode::Play)
     return;

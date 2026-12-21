@@ -83,10 +83,6 @@ naming what already exists.
   blocked on code signing. Design is settled, ~2-3 days. Ships value one release
   *after* the one that introduces it, so it wants to be early.
 
-### OS Support
-- `O1-linux-support-spike.md` — feasibility spike; can run in parallel with
-  anything. GitHub [#17](https://github.com/guitarlum/VoLum/issues/17).
-
 ### Quality / Testing
 - `Q2-volum-1.2.0-structure-decompose.md` — **partially shipped.**
   `VoLumCustomUi.h` is now a 35-line umbrella and the scrollbar is shared, but the
@@ -101,6 +97,12 @@ naming what already exists.
 - `Q4-screenshot-harness-custom-amp-seed.md` — **mostly shipped.** Seeding, the
   scrollbar geometry test, the runbook, the `AGENTS.md` harness pointer, and the
   `AddCustomAmp` cross-link all landed. Remaining: a name-area shrink-to-fit test.
+- `Q5-realtime-sanitizer-audio-path.md` — a clang 20+ RealtimeSanitizer job that
+  marks the audio callback `[[clang::nonblocking]]`. The first run is expected to
+  report allocations already in the DSP path. Fixing them stays with `B7`.
+- `Q6-callback-timing-release-trend.md` — CI publishes p50, p99 and max callback
+  time from the 60 s window and fails when p99 regresses more than 20 percent
+  against the last release baseline. The callback budget gates stay.
 - `P2-volum-1.2.0-rt-and-perf-hardening.md` — **re-scoped.** Now only the two
   UI-thread performance items: the preset dirty check builds two JSON trees per
   knob event, and settings still write on every idle tick that finds the flag set.
@@ -182,8 +184,8 @@ The two IR-loudness blockers that used to sit at #2 are done (see the ledger).
    squeezed between features.
 8. **Hygiene: `Q2`, `Q3`, `Q4` remainder, the UI polish table** in the ledger,
    which is cheap and highly visible.
-9. **`O1`** Linux spike, in parallel whenever. **`R3`** periodically. **`B8`**
-   whenever the packaging scripts are next touched. **`F13`** any time.
+9. **`R3`** periodically. **`B8`** whenever the packaging scripts are next touched.
+   **`F13`** any time.
 
 ## Done (archive)
 
