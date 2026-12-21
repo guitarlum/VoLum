@@ -217,18 +217,12 @@ struct CrystalCell
   int k;
 };
 
-inline void DrawPyriteForeground(IGraphics& g, const IRECT& rect, const FractalDrive& d, const ArtMotion& m, bool live)
+inline void DrawPyriteForeground(IGraphics& g, const IRECT& rect, const FractalDrive& d, const ArtMotion& m, bool live,
+                                 std::vector<CrystalCell>& cells)
 {
   const Canvas cv(g, rect, 434.f, 208.f);
   const float L = d.level;
-  const float wake = m.Wake();
-  // Shortest-arc spin blend so continuous playing rotates steadily while
-  // silence glides seamlessly back to the exact rest angle (0.41 rad).
-  float rawSpin = std::fmod(d.clock * 0.70f + kPi, kTau);
-  if (rawSpin < 0.f)
-    rawSpin += kTau;
-  const float signedSpin = rawSpin - kPi;
-  const float rotY = 0.41f + signedSpin * wake;
+  const float rotY = PyriteRotY(m);
 
   const Mat3 M = MulMat3(MulMat3(AxisRot(0, 0.23f + L * 0.14f), AxisRot(1, rotY)), AxisRot(2, 0.16f - 0.07f * L));
   const auto& mesh = UnitDodecahedron();
@@ -240,21 +234,20 @@ inline void DrawPyriteForeground(IGraphics& g, const IRECT& rect, const FractalD
   std::array<Vec3, 12> axes{};
   struct VisFace
   {
-    std::array<int, 5> ids;
-    Vec3 n;
+    std::array<int, 5> ids{};
+    Vec3 n{};
   };
-  std::vector<VisFace> visFaces;
-  visFaces.reserve(12);
+  std::array<VisFace, 12> visFaces{};
+  int visCount = 0;
   for (int i = 0; i < 12; ++i)
   {
     const Vec3 rn = M.MulRow(mesh.faces[static_cast<size_t>(i)].normal);
     axes[static_cast<size_t>(i)] = rn;
     if (rn.z > 0.002f)
-      visFaces.push_back({mesh.faces[static_cast<size_t>(i)].ids, rn});
+      visFaces[static_cast<size_t>(visCount++)] = {mesh.faces[static_cast<size_t>(i)].ids, rn};
   }
 
-  std::vector<CrystalCell> cells;
-  cells.reserve(160);
+  cells.clear();
   auto cluster = [&](auto&& self, Vec3 origin, float r, int k) -> void {
     cells.push_back({origin, r, k});
     if (k > 0)
@@ -293,8 +286,9 @@ inline void DrawPyriteForeground(IGraphics& g, const IRECT& rect, const FractalD
   {
     const float depth = std::clamp(0.45f + cell.pos.z / 124.f, 0.f, 1.f);
     const float a = d.At(m, std::max(0.f, 6.f - depth * 6.f) / 30.f);
-    for (const VisFace& vf : visFaces)
+    for (int vi = 0; vi < visCount; ++vi)
     {
+      const VisFace& vf = visFaces[static_cast<size_t>(vi)];
       const float spec = std::max(0.f, Dot3(vf.n, light));
       const float spec3 = spec * spec * spec;
       const float hue = std::clamp(0.54f + 1.1f * vf.n.x - 0.17f * static_cast<float>(cell.k), 0.f, 1.f);
@@ -361,12 +355,16 @@ inline void DrawCustomPyrite(IGraphics& g, const IRECT& rect)
 {
   pyrite_detail::DrawPyriteBackdrop(g, rect);
   const ArtMotion rest = RestMotion(0u);
-  pyrite_detail::DrawPyriteForeground(g, rect, customfractal::FractalDrive{}, rest, false);
+  std::vector<pyrite_detail::CrystalCell> cells;
+  cells.reserve(256);
+  pyrite_detail::DrawPyriteForeground(g, rect, customfractal::FractalDrive{}, rest, false, cells);
 }
 
 class CustomPyriteAnimator final : public ArtAnimator
 {
 public:
+  CustomPyriteAnimator() { mCells.reserve(256); }
+
   bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
   {
     if (!mFull.Ok(g))
@@ -385,7 +383,7 @@ public:
     }
     const customfractal::FractalDrive d = customfractal::DriveFromMotion(m);
     mBackdrop.DrawLit(g, r, m.bloom * 0.65f);
-    pyrite_detail::DrawPyriteForeground(g, r, d, m, true);
+    pyrite_detail::DrawPyriteForeground(g, r, d, m, true, mCells);
   }
 
   void DropLayers() override
@@ -397,6 +395,7 @@ public:
 private:
   ArtLayer mFull;
   ArtLayer mBackdrop;
+  std::vector<pyrite_detail::CrystalCell> mCells;
 };
 
 inline std::unique_ptr<ArtAnimator> MakeCustomPyriteAnimator()

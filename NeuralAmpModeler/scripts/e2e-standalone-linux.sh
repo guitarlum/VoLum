@@ -1616,15 +1616,18 @@ PY
 
   capture_art_spec "c0:off" "$SESS/c0-off.png"
   capture_art_spec "c0:0:7.3" "$SESS/c0-rest.png"
-  capture_art_spec "c0:0.9:2.4:0.9" "$SESS/c0-live.png"
+  capture_art_spec "c0:0.9:2.4:0.0" "$SESS/c0-live-a.png"
+  capture_art_spec "c0:0.9:5.2:0.0" "$SESS/c0-live-b.png"
 
   capture_art_spec "c2:off" "$SESS/c2-off.png"
   capture_art_spec "c2:0:7.3" "$SESS/c2-rest.png"
-  capture_art_spec "c2:0.9:2.4:0.9" "$SESS/c2-live.png"
+  capture_art_spec "c2:0.9:2.4:0.0" "$SESS/c2-live-a.png"
+  capture_art_spec "c2:0.9:5.2:0.0" "$SESS/c2-live-b.png"
 
   capture_art_spec "c12:off" "$SESS/c12-off.png"
   capture_art_spec "c12:0:7.3" "$SESS/c12-rest.png"
-  capture_art_spec "c12:0.9:2.4:0.9" "$SESS/c12-live.png"
+  capture_art_spec "c12:0.9:2.4:0.0" "$SESS/c12-live-a.png"
+  capture_art_spec "c12:0.9:5.2:0.0" "$SESS/c12-live-b.png"
 
   capture_art_spec "r0:off" "$SESS/r0-off.png"
   capture_art_spec "r0:0:7.3" "$SESS/r0-rest.png"
@@ -1722,9 +1725,9 @@ def region_stats(buf, max_r=None):
 
 imgs = {k: load_rgb(f"{k}.png") for k in [
     "saved-play",
-    "c0-off", "c0-rest", "c0-live",
-    "c2-off", "c2-rest", "c2-live",
-    "c12-off", "c12-rest", "c12-live",
+    "c0-off", "c0-rest", "c0-live-a", "c0-live-b",
+    "c2-off", "c2-rest", "c2-live-a", "c2-live-b",
+    "c12-off", "c12-rest", "c12-live-a", "c12-live-b",
     "r0-off", "r0-rest", "r0-quiet", "r0-live-pick", "r0-live-a", "r0-live-b",
     "r1-off", "r1-rest", "r1-quiet", "r1-live-pick", "r1-live-a", "r1-live-b",
 ]}
@@ -1733,11 +1736,11 @@ imgs = {k: load_rgb(f"{k}.png") for k in [
 _, saved_play_diff, _ = diff_stats(imgs["saved-play"], imgs["c12-off"], max_r=136)
 
 c0_rest_max, _, _ = diff_stats(imgs["c0-off"], imgs["c0-rest"])
-_, _, c0_move_px = diff_stats(imgs["c0-off"], imgs["c0-live"])
+_, _, c0_move_px = diff_stats(imgs["c0-live-a"], imgs["c0-live-b"])
 c2_rest_max, _, _ = diff_stats(imgs["c2-off"], imgs["c2-rest"])
-_, _, c2_move_px = diff_stats(imgs["c2-off"], imgs["c2-live"])
+_, _, c2_move_px = diff_stats(imgs["c2-live-a"], imgs["c2-live-b"])
 c12_rest_max, _, _ = diff_stats(imgs["c12-off"], imgs["c12-rest"])
-_, _, c12_move_px = diff_stats(imgs["c12-off"], imgs["c12-live"])
+_, _, c12_move_px = diff_stats(imgs["c12-live-a"], imgs["c12-live-b"])
 
 r0_rest_max, _, _ = diff_stats(imgs["r0-off"], imgs["r0-rest"])
 r0_quiet_max, r0_quiet_mean, r0_quiet_px = diff_stats(imgs["r0-off"], imgs["r0-quiet"])
@@ -1789,9 +1792,9 @@ PY
   eval "$metrics"
 
   check "Saved custom amp (Pyrite) renders in PLAY without debug override" "$(awk -v d="${saved_play_diff:-999}" 'BEGIN{print (d < 2.0) ? 1 : 0}')" "mean_diff=${saved_play_diff:-?}"
-  check "Nodal Rose returns to exact rest pose and moves visibly in PLAY" "$([[ "${c0_rest_max:-999}" -le 2 && "${c0_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c0_rest_max:-?} move_px=${c0_move_px:-?}"
-  check "Harmonic Bridge returns to exact rest pose and moves visibly in PLAY" "$([[ "${c2_rest_max:-999}" -le 2 && "${c2_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c2_rest_max:-?} move_px=${c2_move_px:-?}"
-  check "Pyrite returns to exact rest pose and moves visibly in PLAY" "$([[ "${c12_rest_max:-999}" -le 2 && "${c12_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c12_rest_max:-?} move_px=${c12_move_px:-?}"
+  check "Nodal Rose returns to exact rest pose and evolves across equal-energy clock" "$([[ "${c0_rest_max:-999}" -le 2 && "${c0_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c0_rest_max:-?} clock_move_px=${c0_move_px:-?}"
+  check "Harmonic Bridge returns to exact rest pose and evolves across equal-energy clock" "$([[ "${c2_rest_max:-999}" -le 2 && "${c2_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c2_rest_max:-?} clock_move_px=${c2_move_px:-?}"
+  check "Pyrite returns to exact rest pose and evolves across equal-energy clock" "$([[ "${c12_rest_max:-999}" -le 2 && "${c12_move_px:-0}" -gt 1200 ]] && echo 1 || echo 0)" "rest_max=${c12_rest_max:-?} clock_move_px=${c12_move_px:-?}"
 
   check "Reserved Apollonian Orbit returns to exact rest pose at non-zero clock" "$([[ "${r0_rest_max:-999}" -le 2 ]] && echo 1 || echo 0)" "max_diff=${r0_rest_max:-?}"
   check "Reserved Apollonian Orbit stays continuous near silence" "$(awk -v m="${r0_quiet_mean:-999}" 'BEGIN{print (m < 1.5) ? 1 : 0}')" "mean_diff=${r0_quiet_mean:-?} max=${r0_quiet_max:-?} px=${r0_quiet_px:-?}"

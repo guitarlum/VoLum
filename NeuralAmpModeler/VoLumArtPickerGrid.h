@@ -116,5 +116,36 @@ inline float ScrollToRevealTile(float curScroll, int selectedIdx, int count, int
   return scroll::ScrollToReveal(curScroll, itemTop, itemBot, viewH, MaxScroll(count, cols, viewH, gap));
 }
 
+// Column-preserving keyboard stepping across a `cols`-column grid whose final
+// row may be incomplete. Horizontal arrows wrap linearly across all `count`
+// tiles; vertical arrows stay in the same column and wrap between row 0 and
+// the bottom-most row that actually contains that column.
+inline int StepTile(int current, int count, int dCol, int dRow, int cols = kCols)
+{
+  if (count <= 0 || cols <= 0)
+    return 0;
+  int idx = ((current % count) + count) % count;
+  if (dCol != 0)
+    return ((idx + dCol) % count + count) % count;
+  if (dRow < 0)
+  {
+    if (idx >= cols)
+      return idx - cols;
+    const int col = idx % cols;
+    const int lastRow = (count - 1) / cols;
+    int cand = lastRow * cols + col;
+    if (cand >= count)
+      cand -= cols;
+    return std::max(0, cand);
+  }
+  if (dRow > 0)
+  {
+    if (idx + cols < count)
+      return idx + cols;
+    return idx % cols;
+  }
+  return idx;
+}
+
 } // namespace artpicker
 } // namespace volum

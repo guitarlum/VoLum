@@ -73,9 +73,8 @@ inline std::unique_ptr<ArtAnimator> MakeFactoryArtAnimator(int fractalCase, bool
   }
 }
 
-inline std::unique_ptr<ArtAnimator> MakeCustomArtAnimator(int style, bool ignoreFlag, art::CustomArtPaint paint = {})
+inline std::unique_ptr<ArtAnimator> MakeCustomArtAnimator(int style, bool ignoreFlag)
 {
-  (void)paint;
   if (!ignoreFlag && !kCustomArtAnimate)
     return nullptr;
   return art::MakeBespokeCustomAnimator(style);

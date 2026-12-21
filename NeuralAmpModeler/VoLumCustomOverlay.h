@@ -149,9 +149,9 @@ public:
     mScreen = volum::custom::Screen::Builder;
     mBuilderEditIdx = editExisting ? editIdx : -1;
     mBuilderAmp = (editExisting && editIdx >= 0) ? volum::custom::CustomAmpAt(editIdx) : NewBuilderAmp(ampName);
-    mBuilderAmp.art = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
     mBuilderFileScroll = 0.f;
-    mBuilderArtScroll = volum::artpicker::ScrollToRevealTile(0.f, mBuilderAmp.art, volum::custom::kNumCustomArts);
+    const int displayArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    mBuilderArtScroll = volum::artpicker::ScrollToRevealTile(0.f, displayArt, volum::custom::kNumCustomArts);
     ResetTransient();
     Hide(false);
     SetDirty(false);
@@ -165,19 +165,21 @@ public:
   {
     if (mScreen != volum::custom::Screen::Builder)
       return false;
-    const int cols = volum::artpicker::kCols;
     const int n = volum::custom::kNumCustomArts;
-    int a = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    const int cur = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
+    int dCol = 0;
+    int dRow = 0;
     if (vk == kVK_LEFT)
-      a = (a - 1 + n) % n;
+      dCol = -1;
     else if (vk == kVK_RIGHT)
-      a = (a + 1) % n;
+      dCol = 1;
     else if (vk == kVK_UP)
-      a = (a - cols + n) % n;
+      dRow = -1;
     else if (vk == kVK_DOWN)
-      a = (a + cols) % n;
+      dRow = 1;
     else
       return false;
+    const int a = volum::artpicker::StepTile(cur, n, dCol, dRow);
     mBuilderAmp.art = a;
     mBuilderArtScroll = volum::artpicker::ScrollToRevealTile(mBuilderArtScroll, a, n);
     SetDirty(false);
@@ -1986,6 +1988,7 @@ private:
     const float artMaxScroll = volum::artpicker::MaxScroll(kNumCustomArts);
     mBuilderArtScroll = volum::scroll::ClampScroll(mBuilderArtScroll, artMaxScroll);
 
+    const int selectedArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
     const IRECT artClip = artViewport.GetPadded(3.f);
     g.PathClipRegion(artClip);
     for (int a = 0; a < kNumCustomArts; a++)
@@ -1995,25 +1998,17 @@ private:
       const IRECT t(box.L, box.T, box.R, box.B);
       if (t.B < artClip.T || t.T > artClip.B)
         continue;
-      const bool selArt = (mBuilderAmp.art == a);
+      const bool selArt = (selectedArt == a);
       if (selArt)
         g.FillRoundRect(IColor(60, 232, 196, 96), t.GetPadded(2.5f), 8.f); // soft gold glow
       g.FillRoundRect(VoLumColors::HERO_BG, t, 6.f);
-      // Same identity as the hero/sidebar; selection is a brighter (more opaque)
-      // version of the tile - the gold border + badge below mark the active swatch.
-      const IColor bright = selArt ? VoLumColors::CUSTOM_ART_BRIGHT
-                                   : IColor(150, VoLumColors::CUSTOM_ART_BRIGHT.R, VoLumColors::CUSTOM_ART_BRIGHT.G,
-                                            VoLumColors::CUSTOM_ART_BRIGHT.B);
-      const IColor dim = selArt ? VoLumColors::CUSTOM_ART_DIM
-                                : IColor(120, VoLumColors::CUSTOM_ART_DIM.R, VoLumColors::CUSTOM_ART_DIM.G,
-                                         VoLumColors::CUSTOM_ART_DIM.B);
       const IRECT swatchArt = t.GetPadded(-7.f);
       const IRECT swatchClip(std::max(swatchArt.L, artClip.L), std::max(swatchArt.T, artClip.T),
                              std::min(swatchArt.R, artClip.R), std::min(swatchArt.B, artClip.B));
       if (swatchClip.W() > 0.5f && swatchClip.H() > 0.5f)
       {
         g.PathClipRegion(swatchClip);
-        DrawCustomAmpArt(g, swatchArt, a, bright, dim);
+        DrawCustomAmpArt(g, swatchArt, a);
         g.PathClipRegion(artClip);
       }
       g.DrawRoundRect(selArt ? VoLumColors::GOLD : VoLumColors::TEAL_DIM, t, 6.f, nullptr, selArt ? 1.8f : 1.f);

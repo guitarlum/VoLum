@@ -15,17 +15,18 @@
 
 #include "VoLumArtAnimator.h"
 #include "VoLumArtCommon.h"
-#include "VoLumArtCustom.h"
 #include "VoLumArtMapleMath.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
 namespace volumart::art
 {
+using MapleArtPaint = std::function<void(IGraphics&, const IRECT&)>;
 // ============================================================================
 // Style 6: Apollonian Orbit
 // ============================================================================
@@ -357,7 +358,7 @@ inline void DrawApollonianOrbitCustom(IGraphics& g, const IRECT& rect, const ICo
 class ApollonianOrbitAnimator final : public ArtAnimator
 {
 public:
-  explicit ApollonianOrbitAnimator(CustomArtPaint paint)
+  explicit ApollonianOrbitAnimator(MapleArtPaint paint)
   : mPaint(std::move(paint))
   {
     mScratch.Reserve();
@@ -387,7 +388,7 @@ public:
   void DropLayers() override { mFull.Reset(); }
 
 private:
-  CustomArtPaint mPaint;
+  MapleArtPaint mPaint;
   ArtLayer mFull;
   detail::ApollonianScratch mScratch;
 };
@@ -620,7 +621,7 @@ inline void DrawPenrosePrismCustom(IGraphics& g, const IRECT& rect, const IColor
 class PenrosePrismAnimator final : public ArtAnimator
 {
 public:
-  explicit PenrosePrismAnimator(CustomArtPaint paint)
+  explicit PenrosePrismAnimator(MapleArtPaint paint)
   : mPaint(std::move(paint))
   {
     mScratch.Reserve();
@@ -851,7 +852,7 @@ public:
   }
 
 private:
-  CustomArtPaint mPaint;
+  MapleArtPaint mPaint;
   ArtLayer mFull;
   ArtLayer mBody;
   detail::PenroseScratch mScratch;

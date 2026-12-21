@@ -771,10 +771,8 @@ inline void DrawSidebarMiniFractal(IGraphics& g, const IRECT& r, int idx, const 
 // so one generator serves the hero, PLAY stage, sidebar thumbnail, and builder
 // swatch. artId wraps modulo kNumCustomArts. The reserved Maple pair
 // (Apollonian Orbit, Penrose Prism) is drawn via volumart::DrawReservedAmpArt.
-inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId, const IColor& bright, const IColor& dim)
+inline void DrawCustomAmpArt(IGraphics& g, const IRECT& rect, int artId)
 {
-  (void)bright;
-  (void)dim;
   volumart::art::DrawCustomFractalStyle(g, rect, artId);
 }
 

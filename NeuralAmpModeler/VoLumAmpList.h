@@ -122,7 +122,7 @@ public:
         if (!g.CheckLayer(mCustomArtLayers[a]))
         {
           g.StartLayer(this, artBuildR);
-          DrawCustomAmpArt(g, artBuildR, a, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+          DrawCustomAmpArt(g, artBuildR, a);
           mCustomArtLayers[a] = g.EndLayer();
         }
     }

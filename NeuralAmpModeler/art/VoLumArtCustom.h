@@ -28,13 +28,10 @@
 #include "VoLumArtCustomSwitchback.h"
 #include "VoLumArtCustomVolute.h"
 
-#include <functional>
 #include <memory>
 
 namespace volumart::art
 {
-using CustomArtPaint = std::function<void(IGraphics&, const IRECT&)>;
-
 inline int NormalizeCustomArtStyle(int style)
 {
   const int n = volum::custom::kNumCustomArts;

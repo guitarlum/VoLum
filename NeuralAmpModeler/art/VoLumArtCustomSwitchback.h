@@ -85,10 +85,9 @@ inline void DrawSwitchbackBackdrop(IGraphics& g, const IRECT& rect)
   }
 }
 
-inline void StrokeRoundedRail(const Canvas& cv, const std::vector<Vec2>& pts, float yOffset, const IColor& col,
-                              float width, float alpha = 1.f)
+inline void StrokeRoundedRail(const Canvas& cv, const Vec2* pts, int n, float yOffset, const IColor& col, float width,
+                              float alpha = 1.f)
 {
-  const int n = static_cast<int>(pts.size());
   if (n < 2)
     return;
   IGraphics& g = cv.g;
@@ -98,17 +97,17 @@ inline void StrokeRoundedRail(const Canvas& cv, const std::vector<Vec2>& pts, fl
   g.PathMoveTo(cv.X(ax), cv.Y(ay + yOffset));
   for (int i = 1; i < n - 1; ++i)
   {
-    const float x = pts[static_cast<size_t>(i)].x;
-    const float y = pts[static_cast<size_t>(i)].y;
-    const float u = pts[static_cast<size_t>(i + 1)].x;
-    const float v = pts[static_cast<size_t>(i + 1)].y;
+    const float x = pts[i].x;
+    const float y = pts[i].y;
+    const float u = pts[i + 1].x;
+    const float v = pts[i + 1].y;
     g.PathLineTo(cv.X(x * 0.72f + ax * 0.28f), cv.Y(y * 0.72f + ay * 0.28f + yOffset));
     g.PathQuadraticBezierTo(
       cv.X(x), cv.Y(y + yOffset), cv.X(x * 0.72f + u * 0.28f), cv.Y(y * 0.72f + v * 0.28f + yOffset));
     ax = x;
     ay = y;
   }
-  g.PathLineTo(cv.X(pts.back().x), cv.Y(pts.back().y + yOffset));
+  g.PathLineTo(cv.X(pts[n - 1].x), cv.Y(pts[n - 1].y + yOffset));
   g.PathStroke(cv.Col(col, alpha), cv.StrokeW(width), RoundStroke());
 }
 
@@ -124,17 +123,17 @@ inline void DrawSwitchbackForeground(IGraphics& g, const IRECT& rect, const Frac
   const bool useSmall = cv.thumb;
   const auto& curve = HilbertCurve(useSmall ? 2 : 4);
   const float coordMul = useSmall ? 4.2f : 1.f;
-  const int n = static_cast<int>(curve.size());
+  const int n = std::min(256, static_cast<int>(curve.size()));
   const float invLast = 1.f / static_cast<float>(std::max(1, n - 1));
 
-  std::vector<Vec2> pts;
-  pts.reserve(static_cast<size_t>(n));
+  std::array<Vec2, 256> pts{};
   for (int i = 0; i < n; ++i)
   {
     const float t = static_cast<float>(i) * invLast;
     const float pulse = d.At(m, (10.f * std::abs(t * 2.f - 1.f)) / 30.f);
     const float z = 1.8f + L * (3.8f + 2.5f * std::sin(t * 8.f * kPi - phase * 4.f)) + 2.3f * pulse;
-    pts.push_back(ProjectIso(curve[static_cast<size_t>(i)].x, curve[static_cast<size_t>(i)].y, z, coordMul));
+    pts[static_cast<size_t>(i)] =
+      ProjectIso(curve[static_cast<size_t>(i)].x, curve[static_cast<size_t>(i)].y, z, coordMul);
   }
 
   // Embossed 3D layered rail strokes.
@@ -155,15 +154,15 @@ inline void DrawSwitchbackForeground(IGraphics& g, const IRECT& rect, const Frac
                                       {-1.08f, 1.44f, kGold}};
   if (useSmall)
   {
-    StrokeRoundedRail(cv, pts, 3.0f, kTeal, 12.f);
-    StrokeRoundedRail(cv, pts, 0.f, kBrass, 7.5f);
-    StrokeRoundedRail(cv, pts, -1.5f, kGold, 4.0f);
+    StrokeRoundedRail(cv, pts.data(), n, 3.0f, kTeal, 12.f);
+    StrokeRoundedRail(cv, pts.data(), n, 0.f, kBrass, 7.5f);
+    StrokeRoundedRail(cv, pts.data(), n, -1.5f, kGold, 4.0f);
   }
   else
   {
     for (const auto& pass : kPasses)
-      StrokeRoundedRail(cv, pts, pass.offset, pass.col, pass.w);
-    StrokeRoundedRail(cv, pts, -1.22f, kPearl, 0.58f, 0.78f + 0.21f * L);
+      StrokeRoundedRail(cv, pts.data(), n, pass.offset, pass.col, pass.w);
+    StrokeRoundedRail(cv, pts.data(), n, -1.22f, kPearl, 0.58f, 0.78f + 0.21f * L);
   }
 
   // Travelling highlight sparkles & node studs along the curve.
@@ -211,7 +210,7 @@ inline void DrawSwitchbackForeground(IGraphics& g, const IRECT& rect, const Frac
   }
 
   // Start and end terminal lozenges.
-  const Vec2 ends[2] = {pts.front(), pts.back()};
+  const Vec2 ends[2] = {pts[0], pts[static_cast<size_t>(n - 1)]};
   for (const Vec2& e : ends)
   {
     cv.Lozenge(e.x, e.y, 7.7f, 4.4f, kGold);

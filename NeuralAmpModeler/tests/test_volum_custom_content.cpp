@@ -924,6 +924,12 @@ TEST_CASE("kNumCustomArts exposes the 13 allowed selectable faces")
   REQUIRE(UpdateCustomAmp(0, edit) == 0);
   REQUIRE(CustomAmpArt(0) == 12);
 
+  // Unrelated edit (rename) preserves a future positive art ID rather than overwriting it.
+  edit.name = "Renamed future art";
+  edit.art = 15;
+  REQUIRE(UpdateCustomAmp(0, edit) == 0);
+  REQUIRE(CustomAmpArt(0) == 15);
+
   // Content-store JSON round-trip preserves valid IDs and unknown future IDs.
   for (int id : {0, 4, 12, 15})
   {

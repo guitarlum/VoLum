@@ -72,4 +72,15 @@ inline FractalDrive DriveFromMotion(const ArtMotion& m)
   d.after = std::clamp(0.55f * d.level + 0.75f * std::min(1.f, afterSum), 0.f, 1.f);
   return d;
 }
+
+// Smooth, continuous Y-axis angle for Pyrite: bounded sinusoidal sway around
+// the exact rest pose (0.41 rad) with no wrap discontinuity at any clock or
+// partial wake, converging cleanly to 0.41 rad on silence.
+inline float PyriteRotY(const ArtMotion& m)
+{
+  constexpr float kRestY = 0.41f;
+  if (m.IsRest())
+    return kRestY;
+  return kRestY + 0.85f * std::sin(static_cast<float>(m.clock) * 0.70f) * m.Wake();
+}
 } // namespace volumart::art::customfractal

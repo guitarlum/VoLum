@@ -8,6 +8,8 @@
 
 #include "VoLumArtCustomCanvas.h"
 
+#include <array>
+
 namespace volumart::art
 {
 namespace portico_detail
@@ -24,21 +26,22 @@ inline void DrawPorticoBackdrop(IGraphics& g, const IRECT& rect)
   }
 }
 
-inline void BuildBowPath(const Canvas& cv, float x, float y, float cy, float rad, int segs, std::vector<Vec2>& out)
+inline int BuildBowPath(float x, float y, float cy, float rad, int segs, std::array<Vec2, 32>& out)
 {
-  out.clear();
-  out.reserve(static_cast<size_t>(segs + 3));
-  out.push_back({x - rad, y});
-  for (int i = 0; i <= segs; ++i)
+  const int clampedSegs = std::clamp(segs, 2, 29);
+  int count = 0;
+  out[static_cast<size_t>(count++)] = {x - rad, y};
+  for (int i = 0; i <= clampedSegs; ++i)
   {
-    const float th = kPi - kPi * static_cast<float>(i) / static_cast<float>(segs);
-    out.push_back({x + std::cos(th) * rad, cy - std::sin(th) * rad});
+    const float th = kPi - kPi * static_cast<float>(i) / static_cast<float>(clampedSegs);
+    out[static_cast<size_t>(count++)] = {x + std::cos(th) * rad, cy - std::sin(th) * rad};
   }
-  out.push_back({x + rad, y});
+  out[static_cast<size_t>(count++)] = {x + rad, y};
+  return count;
 }
 
 inline void DrawArchRec(const Canvas& cv, float x, float y, float r, int k, int maxK, const FractalDrive& d,
-                        const ArtMotion& m, bool live, std::vector<Vec2>& bowBuf)
+                        const ArtMotion& m, bool live, std::array<Vec2, 32>& bowBuf)
 {
   const float L = d.level;
   const float a = d.At(m, static_cast<float>(3 * k) / 30.f);
@@ -49,9 +52,9 @@ inline void DrawArchRec(const Canvas& cv, float x, float y, float r, int k, int 
   const IColor metal = Mix(key, kPearl, std::min(1.f, 0.25f * L + 0.66f * a));
 
   const int segs = cv.thumb ? 14 : (k < 2 ? 28 : 16);
-  BuildBowPath(cv, x, y, cy, r, segs, bowBuf);
-  cv.GradFill(bowBuf.data(), static_cast<int>(bowBuf.size()), {x, cy - r}, {x, y},
-              Mix(kInkDeep, key, std::min(1.f, 0.22f + 0.16f * a)), kInkDeep, Mix(kInkDeep, kBlue, 0.11f), 1.f);
+  const int bowCount = BuildBowPath(x, y, cy, r, segs, bowBuf);
+  cv.GradFill(bowBuf.data(), bowCount, {x, cy - r}, {x, y}, Mix(kInkDeep, key, std::min(1.f, 0.22f + 0.16f * a)),
+              kInkDeep, Mix(kInkDeep, kBlue, 0.11f), 1.f);
 
   struct Band
   {
@@ -68,9 +71,9 @@ inline void DrawArchRec(const Canvas& cv, float x, float y, float r, int k, int 
   const int bandCount = cv.thumb ? 2 : 5;
   for (int b = 0; b < bandCount; ++b)
   {
-    BuildBowPath(cv, x, y, cy, r * kBands[b].f, segs, bowBuf);
-    cv.Stroke(bowBuf.data(), static_cast<int>(bowBuf.size()), kBands[b].useGold ? kGold : metal,
-              0.10f + r * kBands[b].wScale, kBands[b].alpha, false);
+    const int nPts = BuildBowPath(x, y, cy, r * kBands[b].f, segs, bowBuf);
+    cv.Stroke(
+      bowBuf.data(), nPts, kBands[b].useGold ? kGold : metal, 0.10f + r * kBands[b].wScale, kBands[b].alpha, false);
   }
 
   if (k < 3 && !cv.thumb)
@@ -92,8 +95,8 @@ inline void DrawArchRec(const Canvas& cv, float x, float y, float r, int k, int 
     }
     for (int i = 0; i < 3; ++i)
     {
-      BuildBowPath(cv, x, y, cy, r * (0.69f - 0.046f * static_cast<float>(i) + 0.036f * L), segs, bowBuf);
-      cv.Stroke(bowBuf.data(), static_cast<int>(bowBuf.size()), metal, 0.13f + r * 0.003f, 0.35f, false);
+      const int nPts = BuildBowPath(x, y, cy, r * (0.69f - 0.046f * static_cast<float>(i) + 0.036f * L), segs, bowBuf);
+      cv.Stroke(bowBuf.data(), nPts, metal, 0.13f + r * 0.003f, 0.35f, false);
     }
   }
 
@@ -150,7 +153,7 @@ inline void DrawPorticoForeground(IGraphics& g, const IRECT& rect, const Fractal
     }
   }
 
-  std::vector<Vec2> bowBuf;
+  std::array<Vec2, 32> bowBuf{};
   const int maxK = cv.thumb ? 2 : (cv.swatch ? 3 : 4);
   DrawArchRec(cv, 0.f, base, 96.f, 0, maxK, d, m, live, bowBuf);
 

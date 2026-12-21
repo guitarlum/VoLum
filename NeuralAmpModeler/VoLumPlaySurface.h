@@ -1003,7 +1003,7 @@ private:
       if (reserved)
         volumart::DrawReservedAmpArt(g, paint, art);
       else if (custom)
-        DrawCustomAmpArt(g, paint, art, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+        DrawCustomAmpArt(g, paint, art);
       else
         DrawHeroFractalArt(g, paint, FractalCaseForAmp(art));
       layer = g.EndLayer();
@@ -1048,12 +1048,7 @@ private:
       const int style = want.art;
       slot.anim = want.reserved
                     ? volumart::MakeReservedAmpArtAnimator(style, mArtDebug.on)
-                    : (want.custom ? volumart::MakeCustomArtAnimator(style, mArtDebug.on,
-                                                                     [style](IGraphics& gg, const IRECT& r) {
-                                                                       DrawCustomAmpArt(gg, r, style,
-                                                                                        VoLumColors::CUSTOM_ART_BRIGHT,
-                                                                                        VoLumColors::CUSTOM_ART_DIM);
-                                                                     })
+                    : (want.custom ? volumart::MakeCustomArtAnimator(style, mArtDebug.on)
                                    : volumart::MakeFactoryArtAnimator(FractalCaseForAmp(want.art), mArtDebug.on));
       slot.none = !slot.anim;
     }
@@ -1704,7 +1699,7 @@ private:
         if (!g.CheckLayer(mCustomArtLayers[(size_t)art]))
         {
           g.StartLayer(this, build);
-          DrawCustomAmpArt(g, build, art, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
+          DrawCustomAmpArt(g, build, art);
           mCustomArtLayers[(size_t)art] = g.EndLayer();
         }
         continue;

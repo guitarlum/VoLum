@@ -4294,10 +4294,22 @@ TEST_CASE("Builder art picker grid clips, scrolls, and reveals every custom art 
     CHECK(lastRevealed.B <= viewB + 1e-3f);
   }
 
+  // Column-preserving keyboard navigation across the incomplete final row of 13 tiles (3 cols:
+  // rows are [0,1,2], [3,4,5], [6,7,8], [9,10,11], [12]).
+  CHECK(StepTile(0, 13, 0, -1) == 12); // Up from col 0 top wraps to col 0 bottom (12)
+  CHECK(StepTile(1, 13, 0, -1) == 10); // Up from col 1 top wraps to col 1 bottom (10)
+  CHECK(StepTile(2, 13, 0, -1) == 11); // Up from col 2 top wraps to col 2 bottom (11)
+  CHECK(StepTile(12, 13, 0, 1) == 0); // Down from col 0 bottom wraps to col 0 top (0)
+  CHECK(StepTile(10, 13, 0, 1) == 1); // Down from col 1 bottom wraps to col 1 top (1)
+  CHECK(StepTile(11, 13, 0, 1) == 2); // Down from col 2 bottom wraps to col 2 top (2)
+  CHECK(StepTile(0, 13, -1, 0) == 12); // Left wraps across all tiles
+  CHECK(StepTile(12, 13, 1, 0) == 0); // Right wraps across all tiles
+
   // Source pin: VoLumCustomOverlay clips the art gallery, draws its scrollbar with
   // DrawVoLumScrollbar, uses kCustomArtSpecs tooltips, and omits the reserved Maple pair.
   const std::string overlay = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCustomOverlay.h");
   RequireContains(overlay, "volum::artpicker::TileRect(");
+  RequireContains(overlay, "volum::artpicker::StepTile(");
   RequireContains(overlay, "g.PathClipRegion(artClip);");
   RequireContains(overlay, "mBuilderArtViewport.Contains(x, y)");
   RequireContains(overlay, "mBuilderArtBar.OnDown(");

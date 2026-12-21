@@ -7,6 +7,8 @@
 
 #include "VoLumArtCustomCanvas.h"
 
+#include <array>
+
 namespace volumart::art
 {
 namespace fanfare_detail
@@ -53,12 +55,13 @@ inline void DrawFanRec(const Canvas& cv, float x, float y, float t, float r, flo
   }
 
   const int arcSegs = cv.thumb ? (n * 2) : (n * 4);
-  std::vector<Vec2> fanPoly;
-  fanPoly.reserve(static_cast<size_t>(arcSegs + 2));
-  fanPoly.push_back({x, y});
+  std::array<Vec2, 42> fanPoly{};
+  int fanCount = 0;
+  fanPoly[static_cast<size_t>(fanCount++)] = {x, y};
   for (int i = 0; i <= arcSegs; ++i)
-    fanPoly.push_back(point(half * (2.f * static_cast<float>(i) / static_cast<float>(arcSegs) - 1.f), 1.f));
-  cv.Fill(fanPoly.data(), static_cast<int>(fanPoly.size()), kInkDeep, 1.f);
+    fanPoly[static_cast<size_t>(fanCount++)] =
+      point(half * (2.f * static_cast<float>(i) / static_cast<float>(arcSegs) - 1.f), 1.f);
+  cv.Fill(fanPoly.data(), fanCount, kInkDeep, 1.f);
 
   for (int j = 0; j < n; ++j)
   {
@@ -89,11 +92,11 @@ inline void DrawFanRec(const Canvas& cv, float x, float y, float t, float r, flo
   }
 
   // Rim arcs.
-  std::vector<Vec2> rim(static_cast<size_t>(arcSegs + 1));
+  std::array<Vec2, 41> rim{};
   auto drawArc = [&](float f, const IColor& col, float w, float alpha) {
     for (int i = 0; i <= arcSegs; ++i)
       rim[static_cast<size_t>(i)] = point(half * (2.f * static_cast<float>(i) / static_cast<float>(arcSegs) - 1.f), f);
-    cv.Stroke(rim.data(), static_cast<int>(rim.size()), col, w, alpha, false);
+    cv.Stroke(rim.data(), arcSegs + 1, col, w, alpha, false);
   };
   drawArc(1.f, blend, 0.13f + r * 0.011f, 0.95f);
   if (!cv.thumb)

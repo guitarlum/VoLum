@@ -718,6 +718,66 @@ TEST_CASE("Art anim: Custom fractal drive returns to exact zero on silence and r
   CHECK(settled.At(quiet, 0.2f) == 0.f);
 }
 
+TEST_CASE(
+  "Art anim: Pyrite rotation is continuous across wrap boundaries and partial wake, and custom live draws avoid "
+  "per-frame vector allocations")
+{
+  using namespace volumart::art::customfractal;
+
+  // Quiet sustain (energy = 0.125 -> partial wake ~0.5) across the former 4.488s wrap boundary.
+  volumart::ArtMotion quietA = volumart::RestMotion(112u);
+  quietA.energy = 0.125f;
+  quietA.clock = 4.487;
+  volumart::ArtMotion quietB = quietA;
+  quietB.clock = 4.489;
+  CHECK(std::abs(PyriteRotY(quietB) - PyriteRotY(quietA)) < 0.01f);
+
+  // Full 60,000-frame sweep (1000 s at 60 Hz) at both quiet sustain and full energy:
+  // adjacent frames stay continuous and bounded with zero wrap snaps.
+  for (float energy : {0.125f, 1.f})
+  {
+    volumart::ArtMotion cur = volumart::RestMotion(112u);
+    cur.energy = energy;
+    cur.clock = 0.0;
+    float prev = PyriteRotY(cur);
+    float maxStep = 0.f;
+    for (int f = 1; f <= 60000; ++f)
+    {
+      cur.clock = static_cast<double>(f) / 60.0;
+      const float ang = PyriteRotY(cur);
+      maxStep = std::max(maxStep, std::abs(ang - prev));
+      prev = ang;
+    }
+    CHECK(maxStep < 0.02f);
+  }
+
+  // Exact rest return at any clock.
+  volumart::ArtMotion rest = volumart::RestMotion(112u);
+  rest.clock = 1800.0;
+  CHECK(PyriteRotY(rest) == doctest::Approx(0.41f));
+
+  // Regression guard: live foreground / Draw functions of the 13 custom faces must
+  // not allocate local std::vector instances per frame.
+  const auto artDir = PluginRoot() / "art";
+  for (const char* file : {"VoLumArtCustomFanfare.h", "VoLumArtCustomPortico.h", "VoLumArtCustomSwitchback.h",
+                           "VoLumArtCustomVolute.h", "VoLumArtCustomPyrite.h"})
+  {
+    INFO(file);
+    const std::string text = ReadText(artDir / file);
+    const auto fg = text.find("Foreground(");
+    const auto rec = text.find("DrawFanRec(");
+    const size_t start = (rec != std::string::npos) ? rec : fg;
+    REQUIRE(start != std::string::npos);
+    const auto end = text.find("inline void DrawCustom", start);
+    REQUIRE(end != std::string::npos);
+    const std::string liveBody = text.substr(start, end - start);
+    CHECK(liveBody.find("std::vector<Vec2>") == std::string::npos);
+    CHECK(liveBody.find("std::vector<VisFace>") == std::string::npos);
+    CHECK(liveBody.find("BatchedVolute batch;") == std::string::npos);
+    CHECK(liveBody.find("std::vector<CrystalCell> cells;") == std::string::npos);
+  }
+}
+
 TEST_CASE("Art anim: Apollonian Orbit preserves tangency, glides while sounding, and returns to exact rest pose")
 {
   const auto gasket = volumart::maple::BuildApollonianGasket(0.024f, 84);

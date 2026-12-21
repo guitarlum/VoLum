@@ -116,6 +116,24 @@ struct BatchedVolute
   std::vector<std::pair<Vec2, float>> creamDots;
   std::vector<std::pair<Vec2, float>> tipHalos;
   std::vector<std::pair<Vec2, float>> tipRings;
+
+  void Reserve()
+  {
+    tmp.reserve(128);
+    goldDots.reserve(512);
+    creamDots.reserve(1024);
+    tipHalos.reserve(512);
+    tipRings.reserve(512);
+  }
+
+  void Clear()
+  {
+    tmp.clear();
+    goldDots.clear();
+    creamDots.clear();
+    tipHalos.clear();
+    tipRings.clear();
+  }
 };
 
 inline void DrawScrollRec(const Canvas& cv, const Xform2& xf, int depth, int minDepth, float phase, BatchedVolute& b)
@@ -211,16 +229,14 @@ inline void DrawVoluteBackdrop(IGraphics& g, const IRECT& rect)
   }
 }
 
-inline void DrawVoluteForeground(const Canvas& cv, const FractalDrive& d, bool live)
+inline void DrawVoluteForeground(const Canvas& cv, const FractalDrive& d, bool live, BatchedVolute& batch)
 {
   const float phase = 0.13f + 0.36f * d.tail - 0.14f * d.after;
   const float sc = 1.64f + 0.085f * d.level;
   const float rot = 0.46f + d.tail * 0.13f - d.pick * 0.029f;
   const int minDepth = cv.thumb ? 2 : 1;
 
-  BatchedVolute batch;
-  batch.goldDots.reserve(128);
-  batch.creamDots.reserve(256);
+  batch.Clear();
   for (int sx : {-1, 1})
   {
     for (int sy : {-1, 1})
@@ -263,12 +279,16 @@ inline void DrawCustomVolute(IGraphics& g, const IRECT& rect)
 {
   volute_detail::DrawVoluteBackdrop(g, rect);
   const customfractal::Canvas cv(g, rect, 868.f, 416.f);
-  volute_detail::DrawVoluteForeground(cv, customfractal::FractalDrive{}, false);
+  volute_detail::BatchedVolute batch;
+  batch.Reserve();
+  volute_detail::DrawVoluteForeground(cv, customfractal::FractalDrive{}, false, batch);
 }
 
 class CustomVoluteAnimator final : public ArtAnimator
 {
 public:
+  CustomVoluteAnimator() { mBatch.Reserve(); }
+
   bool Prepare(IGraphics& g, IControl* owner, const IRECT& r) override
   {
     if (!mFull.Ok(g))
@@ -288,7 +308,7 @@ public:
     const customfractal::FractalDrive d = customfractal::DriveFromMotion(m);
     mBackdrop.DrawLit(g, r, m.bloom * 0.65f);
     const customfractal::Canvas cv(g, r, 868.f, 416.f);
-    volute_detail::DrawVoluteForeground(cv, d, true);
+    volute_detail::DrawVoluteForeground(cv, d, true, mBatch);
     if (d.bloom > 0.04f || d.pick > 0.05f)
       cv.Haze({0.f, 0.f}, 96.f + 40.f * d.pick, customfractal::kGold, 0.22f * d.level + 0.35f * d.pick, 1.f, true);
   }
@@ -302,6 +322,7 @@ public:
 private:
   ArtLayer mFull;
   ArtLayer mBackdrop;
+  volute_detail::BatchedVolute mBatch;
 };
 
 inline std::unique_ptr<ArtAnimator> MakeCustomVoluteAnimator()
