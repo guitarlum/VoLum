@@ -1,15 +1,17 @@
 #pragma once
 
-// Maple custom-amp faces (styles 6 and 7) and their PLAY animators:
-//   - Style 6: Apollonian Orbit — warm gold-and-brass nested tangent-circle
-//              fractal with smooth singularity-free tangency-preserving Mobius
-//              hyperbolic drift, tube-filament iris, and tangent-kiss pick
-//              flares. Returns to the exact initial rest pose when the note ends.
-//   - Style 7: Penrose Prism — teal-and-gold 10-fold aperiodic P3 rhombus
-//              quasicrystal with rotating selective specular shimmer, continuous
-//              Fibonacci-spaced Ammann-bar energy trails, outer crystallization,
-//              sculpted dark {10/3} decagram core, and 10-point geodesic pick
-//              shockwaves. Preserves the dark noir ground even at peak level.
+// Reserved Maple pair faces and their PLAY animators (held for the upcoming
+// 1993 Mesa Trem-O-Verb Rectifier and 80s Pearce G2r profiles; split TBD,
+// excluded from the ordinary custom-amp art picker):
+//   - Apollonian Orbit — warm gold-and-brass nested tangent-circle fractal
+//     with smooth singularity-free tangency-preserving Mobius hyperbolic drift,
+//     tube-filament iris, and tangent-kiss pick flares. Returns to the exact
+//     initial rest pose when the note ends.
+//   - Penrose Prism — teal-and-gold 10-fold aperiodic P3 rhombus quasicrystal
+//     with rotating selective specular shimmer, continuous Fibonacci-spaced
+//     Ammann-bar energy trails, outer crystallization, sculpted dark {10/3}
+//     decagram core, and 10-point geodesic pick shockwaves. Preserves the dark
+//     noir ground even at peak level.
 
 #include "VoLumArtAnimator.h"
 #include "VoLumArtCommon.h"

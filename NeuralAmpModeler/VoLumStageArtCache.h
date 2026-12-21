@@ -14,13 +14,15 @@ struct StageArtKey
 {
   int art = -1;
   bool custom = false;
+  bool reserved = false;
   int pixelW = 0;
   int pixelH = 0;
 };
 
 inline bool operator==(const StageArtKey& a, const StageArtKey& b)
 {
-  return a.art == b.art && a.custom == b.custom && a.pixelW == b.pixelW && a.pixelH == b.pixelH;
+  return a.art == b.art && a.custom == b.custom && a.reserved == b.reserved && a.pixelW == b.pixelW
+         && a.pixelH == b.pixelH;
 }
 
 inline bool operator!=(const StageArtKey& a, const StageArtKey& b)
@@ -30,11 +32,13 @@ inline bool operator!=(const StageArtKey& a, const StageArtKey& b)
 
 // Same rounding as IGraphics::StartLayer: ceil(scale * ceil(logical)), on the
 // pixel-aligned rect.
-inline StageArtKey MakeStageArtKey(int art, bool custom, float alignedW, float alignedH, float backingScale)
+inline StageArtKey MakeStageArtKey(int art, bool custom, float alignedW, float alignedH, float backingScale,
+                                   bool reserved = false)
 {
   StageArtKey key;
   key.art = art;
   key.custom = custom;
+  key.reserved = reserved;
   key.pixelW = static_cast<int>(std::ceil(backingScale * std::ceil(alignedW)));
   key.pixelH = static_cast<int>(std::ceil(backingScale * std::ceil(alignedH)));
   return key;

@@ -981,14 +981,16 @@ private:
   void DrawCachedStageArt(IGraphics& g, const IRECT& artRect, int art, bool custom, ILayerPtr& layer,
                           volum::StageArtKey& cached, StageArtSlot& slot, float bloom)
   {
+    bool reserved = false;
     if (mArtDebug.on)
     {
       art = mArtDebug.art;
       custom = mArtDebug.custom;
+      reserved = mArtDebug.reserved;
     }
     const float scale = g.GetScreenScale() * g.GetDrawScale();
     const IRECT paint = artRect.GetPadded(-18.f).GetPixelAligned(scale);
-    const volum::StageArtKey want = volum::MakeStageArtKey(art, custom, paint.W(), paint.H(), scale);
+    const volum::StageArtKey want = volum::MakeStageArtKey(art, custom, paint.W(), paint.H(), scale, reserved);
     if (DrawAnimatedStageArt(g, artRect, paint, want, slot))
     {
       layer = nullptr;
@@ -998,7 +1000,9 @@ private:
     if (!g.CheckLayer(layer) || !volum::StageArtLayerMatches(cached, want))
     {
       g.StartLayer(this, paint);
-      if (custom)
+      if (reserved)
+        volumart::DrawReservedAmpArt(g, paint, art);
+      else if (custom)
         DrawCustomAmpArt(g, paint, art, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
       else
         DrawHeroFractalArt(g, paint, FractalCaseForAmp(art));
@@ -1042,13 +1046,15 @@ private:
       slot = {};
       slot.key = want;
       const int style = want.art;
-      slot.anim = want.custom
-                    ? volumart::MakeCustomArtAnimator(
-                        style, mArtDebug.on,
-                        [style](IGraphics& gg, const IRECT& r) {
-                          DrawCustomAmpArt(gg, r, style, VoLumColors::CUSTOM_ART_BRIGHT, VoLumColors::CUSTOM_ART_DIM);
-                        })
-                    : volumart::MakeFactoryArtAnimator(FractalCaseForAmp(want.art), mArtDebug.on);
+      slot.anim = want.reserved
+                    ? volumart::MakeReservedAmpArtAnimator(style, mArtDebug.on)
+                    : (want.custom ? volumart::MakeCustomArtAnimator(style, mArtDebug.on,
+                                                                     [style](IGraphics& gg, const IRECT& r) {
+                                                                       DrawCustomAmpArt(gg, r, style,
+                                                                                        VoLumColors::CUSTOM_ART_BRIGHT,
+                                                                                        VoLumColors::CUSTOM_ART_DIM);
+                                                                     })
+                                   : volumart::MakeFactoryArtAnimator(FractalCaseForAmp(want.art), mArtDebug.on));
       slot.none = !slot.anim;
     }
     if (!slot.anim)
@@ -1062,7 +1068,8 @@ private:
       slot.prepMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
     DrawStageBackdrop(g, artRect);
-    const uint32_t seed = volumart::ArtMotionSeed(want.custom, want.custom ? want.art : FractalCaseForAmp(want.art));
+    const uint32_t seed = volumart::ArtMotionSeed(
+      want.custom, (want.custom || want.reserved) ? want.art : FractalCaseForAmp(want.art), want.reserved);
     const volumart::ArtMotion m = mArtDebug.on ? volumart::DebugArtMotion(mArtDebug, seed, mArtDebugClock)
                                                : volumart::LiveArtMotion(mArtMotion, seed);
     g.PathClipRegion(paint);
