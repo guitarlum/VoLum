@@ -2,7 +2,7 @@
 
 **Sprachen:** [English](user-guide.en.md) | Deutsch
 
-VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **BUILD** baust du einen Sound, in **PLAY** spielst du deine Sounds. Dieses Handbuch beschreibt VoLum 1.3 unter Windows und macOS sowie die Linux-Beta. Downloads und Installation stehen in der [README](../README.de.md).
+VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **BUILD** baust du einen Sound, in **PLAY** spielst du deine Sounds. Dieses Handbuch beschreibt VoLum 1.4 unter Windows und macOS sowie die Linux-Beta. Downloads und Installation stehen in der [README](../README.de.md).
 
 ## Inhalt
 
@@ -229,7 +229,7 @@ Ein **Sound** ist ein Amp mit einem seiner Presets. Jeder Sound liegt auf einer 
 
 ![VoLum PLAY mit den fünf Start-Sounds](user-guide-play-start.png)
 
-Beim ersten Öffnen deiner Bibliothek mit VoLum 1.3 bekommt PLAY fünf Werk-Sounds:
+Beim ersten Öffnen deiner Bibliothek bekommt PLAY fünf Werk-Sounds:
 
 | Programm | Sound | Amp |
 | --- | --- | --- |

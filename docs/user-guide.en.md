@@ -2,7 +2,7 @@
 
 **Languages:** English | [Deutsch](user-guide.de.md)
 
-VoLum is a guitar amp collection for the stage, the studio and the practice desk. You shape a tone in **BUILD** and play your Sounds in **PLAY**. This guide covers VoLum 1.3 on Windows and macOS, and the Linux beta. For downloads and installation, see the [README](../README.md).
+VoLum is a guitar amp collection for the stage, the studio and the practice desk. You shape a tone in **BUILD** and play your Sounds in **PLAY**. This guide covers VoLum 1.4 on Windows and macOS, and the Linux beta. For downloads and installation, see the [README](../README.md).
 
 ## Contents
 
@@ -229,7 +229,7 @@ A **Sound** is an amp with one of its presets. Each Sound sits on a program numb
 
 ![VoLum PLAY with its five starting Sounds](user-guide-play-start.png)
 
-The first time VoLum 1.3 opens your library, PLAY gets five Factory Sounds:
+The first time VoLum opens your library, PLAY gets five Factory Sounds:
 
 | Program | Sound | Amp |
 | --- | --- | --- |

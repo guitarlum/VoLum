@@ -89,6 +89,7 @@ jobs:
             NeuralAmpModeler/config.h \
             NeuralAmpModeler/installer/changelog.txt \
             NeuralAmpModeler/installer/VoLum.iss \
+            NeuralAmpModeler/resources/main.rc \
             NeuralAmpModeler/resources/*.plist
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "release: prepare ${{ steps.prepare.outputs.tag }}"
         shell: bash
