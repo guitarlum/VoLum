@@ -481,3 +481,5 @@
 10/16/2026 - v1.3.0 VoLum release. See GitHub release notes for included changes.
 
 10/18/2026 - v1.3.1 VoLum release. See GitHub release notes for included changes.
+
+12/21/2026 - v1.4.0 VoLum release. See GitHub release notes for included changes.
