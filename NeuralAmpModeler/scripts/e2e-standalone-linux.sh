@@ -1961,11 +1961,13 @@ scenario_mastervolume() {
     "ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
 
   # BUILD drag to +6 dB boost (825,488 -> 825,417)
+  # Factory Sound 0 has stereo Chorus/Reverb LFO panning (~1.5-2 dB L/R swing) and
+  # +6 dB lightly engages SoftSafetyClip, so require >= 2.0 dB per channel and >= 3.5 dB stereo average.
   drag_at 825 488 825 417 10 || check "BUILD drag to boost delivered" 0
   sample_audio 800 || true
   echo "  BUILD boost: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
-  check "BUILD boost raises both stereo channels above unity by >= 3 dB" \
-    "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && uok==1 && nf==0 && l+0>=ul+3.0 && r+0>=ur+3.0) ? 1 : 0}')" \
+  check "BUILD boost raises stereo audio above unity (>= 2 dB each, >= 3.5 dB avg)" \
+    "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{avg=(l+r)/2.0; uavg=(ul+ur)/2.0; print (ok==1 && uok==1 && nf==0 && l+0>=ul+2.0 && r+0>=ur+2.0 && avg>=uavg+3.5) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) boost=(${S_L},${S_R})"
 
   # BUILD drag to ~-12 dB (825,417 -> 825,454)
