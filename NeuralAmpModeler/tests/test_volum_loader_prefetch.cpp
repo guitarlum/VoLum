@@ -277,9 +277,34 @@ TEST_CASE("VoLum loader uses FillDspDataFromNamFile and capped SelectPrefetchPat
   REQUIRE(fetch != std::string::npos);
   REQUIRE(touch < fetch);
   // Prefetch must not call the path overload that builds twice.
-  const auto prefetch = loader.find("else if (request.kind == VoLumLoadKind::MainPrefetch)");
+  const auto prefetch = loader.find("if (request.kind == VoLumLoadKind::MainPrefetch)");
   REQUIRE(prefetch != std::string::npos);
   const auto prefetchBody = loader.substr(prefetch, 600);
   REQUIRE(prefetchBody.find("PrefetchDspData(") != std::string::npos);
   REQUIRE(prefetchBody.find("get_dsp") == std::string::npos);
+
+  // Ready model must be published to the audio thread BEFORE diagnostic logging
+  // and BEFORE scanning sibling files on disk for prefetch.
+  const auto loaderMain = loader.find("void NeuralAmpModeler::_VolumLoaderThreadMain()");
+  REQUIRE(loaderMain != std::string::npos);
+  const std::string mainBody = loader.substr(loaderMain);
+  const auto publishPos = mainBody.find("mVolumLoadResults.push_back(std::move(result));");
+  const auto logPos = mainBody.find("VOLUM_LOG(\"model\"");
+  const auto scanPos = mainBody.find("fs::directory_iterator(ampDir");
+  const auto selectPos = mainBody.find("SelectPrefetchPaths(");
+  REQUIRE(publishPos != std::string::npos);
+  REQUIRE(logPos != std::string::npos);
+  REQUIRE(scanPos != std::string::npos);
+  REQUIRE(selectPos != std::string::npos);
+  CHECK(publishPos < logPos);
+  CHECK(publishPos < scanPos);
+  CHECK(publishPos < selectPos);
+
+  // ResamplingNAM::Reset must single-prewarm feed-forward models, keep
+  // ResetAndPrewarm for recurrent/unknown ones, and flush staged slimmable swaps.
+  const std::string resampling = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumResamplingNam.h");
+  CHECK(resampling.find("if (mSinglePrewarm || mEncapsulated->FeedForwardReceptiveField() > 0)") != std::string::npos);
+  CHECK(resampling.find("mEncapsulated->Reset(sampleRate, maxEncapsulatedBlockSize);") != std::string::npos);
+  CHECK(resampling.find("mEncapsulated->ResetAndPrewarm(sampleRate, maxEncapsulatedBlockSize);") != std::string::npos);
+  CHECK(resampling.find("FlushPendingSlimmableSwap();") != std::string::npos);
 }
