@@ -12,10 +12,24 @@
   #include <windows.h>
   #include <winhttp.h>
 
+  #ifndef WINHTTP_OPTION_UNLOAD_NOTIFY_EVENT
+    #define WINHTTP_OPTION_UNLOAD_NOTIFY_EVENT 99
+  #endif
+
   #pragma comment(lib, "winhttp.lib")
 
 namespace
 {
+
+struct Win32Event
+{
+  HANDLE value = nullptr;
+  ~Win32Event()
+  {
+    if (value)
+      CloseHandle(value);
+  }
+};
 
 struct InternetHandle
 {
@@ -184,17 +198,51 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
 
   // Async WinHTTP lets us wait_until(deadline) on every phase (DNS, connect,
   // TLS, headers, body reads) and cancel cleanly by closing `request` on the
-  // calling thread; `AsyncState` outlives the call until HANDLE_CLOSING fires.
+  // calling thread. Because VoLum runs inside a plugin DLL that a host may
+  // unload as soon as this call returns, destructors unwind in strict order:
+  //   1. `request`, `connection`, `session` close (cancelling in-flight I/O).
+  //   2. `teardown` waits for HANDLE_CLOSING (if callback installed) and
+  //      WINHTTP_OPTION_UNLOAD_NOTIFY_EVENT (if registered), ensuring zero
+  //      WinHTTP worker threads remain inside WinHttpStatusCallback.
+  //   3. `unloadEvent` closes only after WinHTTP has signaled it.
+  Win32Event unloadEvent{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+  if (!unloadEvent.value)
+    return false;
+
+  auto state = std::make_shared<AsyncState>();
+  bool callbackInstalled = false;
+  bool unloadEventRegistered = false;
+  struct TeardownGuard
+  {
+    std::shared_ptr<AsyncState>& state;
+    bool& callbackInstalled;
+    HANDLE unloadEvent;
+    bool& unloadEventRegistered;
+    ~TeardownGuard()
+    {
+      if (callbackInstalled)
+      {
+        std::unique_lock<std::mutex> lock(state->mu);
+        state->cv.wait(lock, [&]() { return state->closed; });
+      }
+      if (unloadEventRegistered)
+        WaitForSingleObject(unloadEvent, INFINITE);
+    }
+  } teardown{state, callbackInstalled, unloadEvent.value, unloadEventRegistered};
+
   InternetHandle session{WinHttpOpen(L"VoLum update notifier", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC)};
   if (!session.value || !tightenTimeouts(session.value))
     return false;
 
+  unloadEventRegistered =
+    WinHttpSetOption(session.value, WINHTTP_OPTION_UNLOAD_NOTIFY_EVENT, &unloadEvent.value, sizeof(unloadEvent.value))
+    != FALSE;
+
   InternetHandle connection{WinHttpConnect(session.value, host.c_str(), parts.nPort, 0)};
   if (!connection.value)
     return false;
 
-  auto state = std::make_shared<AsyncState>();
   InternetHandle request{WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
   if (!request.value)
@@ -210,6 +258,7 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
     delete ctxHolder;
     return false;
   }
+  callbackInstalled = true;
 
   auto waitFor = [&](DWORD expected, DWORD* outBytesRead = nullptr) -> bool {
     std::unique_lock<std::mutex> lock(state->mu);

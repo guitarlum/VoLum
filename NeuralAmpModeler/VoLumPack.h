@@ -96,6 +96,10 @@ struct ExportPlan
   std::vector<std::string> irIds;
   std::vector<std::string> pedalIds;
   std::vector<std::string> presetIds;
+  // Bank-scoped (ownerKey, presetId) pairs recorded by BuildExportPlan so
+  // PackRegistrySubset serializes each preset from its actual bank even if two
+  // banks share a preset id.
+  std::vector<std::pair<std::string, std::string>> plannedBankPresets;
   // Items the selection dragged in. The export preview lists these under "also
   // including" and must not let them be unchecked: a Pack whose presets reference
   // an IR it does not carry imports as a rig full of holes.
@@ -180,6 +184,23 @@ struct PresetRef
   const content::Preset* preset = nullptr;
 };
 
+struct BankPresetKey
+{
+  std::string_view owner;
+  std::string_view id;
+  bool operator==(const BankPresetKey& o) const { return owner == o.owner && id == o.id; }
+};
+
+struct BankPresetKeyHash
+{
+  size_t operator()(const BankPresetKey& k) const noexcept
+  {
+    const size_t h1 = std::hash<std::string_view>{}(k.owner);
+    const size_t h2 = std::hash<std::string_view>{}(k.id);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ull + (h1 << 6) + (h1 >> 2));
+  }
+};
+
 // Temporary O(1) lookup index over an immutable Registry. String views borrow
 // directly from the Registry's strings, so the Registry must outlive this index
 // without mutating its vectors or maps.
@@ -190,6 +211,7 @@ struct RegistryIndex
   std::unordered_map<std::string_view, const content::PedalItem*> pedalById;
   std::unordered_map<int, const content::PedalItem*> pedalByCapture;
   std::unordered_map<std::string_view, PresetRef> presetById;
+  std::unordered_map<BankPresetKey, const content::Preset*, BankPresetKeyHash> presetByBankAndId;
 
   explicit RegistryIndex(const content::Registry& r)
   {
@@ -214,9 +236,13 @@ struct RegistryIndex
     for (const auto& bank : r.presetBanks)
       totalPresets += bank.second.size();
     presetById.reserve(totalPresets);
+    presetByBankAndId.reserve(totalPresets);
     for (const auto& bank : r.presetBanks)
       for (const auto& pr : bank.second)
+      {
         presetById.try_emplace(pr.id, PresetRef{&bank.first, &pr});
+        presetByBankAndId.try_emplace(BankPresetKey{bank.first, pr.id}, &pr);
+      }
   }
 
   const custom::CustomAmp* FindAmp(const content::Registry& r, std::string_view id) const
@@ -249,6 +275,12 @@ struct RegistryIndex
   {
     const auto it = presetById.find(id);
     return it == presetById.end() ? nullptr : &it->second;
+  }
+
+  const content::Preset* FindPresetInBank(std::string_view ownerKey, std::string_view id) const
+  {
+    const auto it = presetByBankAndId.find(BankPresetKey{ownerKey, id});
+    return it == presetByBankAndId.end() ? nullptr : it->second;
   }
 };
 
@@ -379,9 +411,13 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
     for (const auto& bank : r.presetBanks)
       totalPresets += bank.second.size();
     plan.presetIds.reserve(totalPresets);
+    plan.plannedBankPresets.reserve(totalPresets);
     for (const auto& bank : r.presetBanks)
       for (const auto& pr : bank.second)
+      {
         plan.presetIds.push_back(pr.id);
+        plan.plannedBankPresets.emplace_back(bank.first, pr.id);
+      }
     return plan;
   }
 
@@ -390,10 +426,12 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
   std::unordered_set<std::string_view> seenIrs;
   std::unordered_set<std::string_view> seenPedals;
   std::unordered_set<std::string_view> seenPresets;
+  std::unordered_set<BankPresetKey, BankPresetKeyHash> seenBankPresets;
   seenAmps.reserve(r.amps.size());
   seenIrs.reserve(r.irs.size());
   seenPedals.reserve(r.pedals.size());
   seenPresets.reserve(idx.presetById.size());
+  seenBankPresets.reserve(idx.presetByBankAndId.size());
 
   for (const auto& id : sel.ampIds)
     if (const auto* amp = idx.FindAmp(r, id))
@@ -406,6 +444,8 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
       continue;
     if (!ref->preset->id.empty() && seenPresets.insert(ref->preset->id).second)
       plan.presetIds.push_back(ref->preset->id);
+    if (!ref->preset->id.empty() && seenBankPresets.insert({*ref->ownerKey, ref->preset->id}).second)
+      plan.plannedBankPresets.emplace_back(*ref->ownerKey, ref->preset->id);
     // Factory owners are not in r.amps; FindAmp misses them on purpose.
     if (const auto* amp = idx.FindAmp(r, *ref->ownerKey))
       if (seenAmps.insert(amp->id).second)
@@ -438,6 +478,8 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
         plan.presetIds.push_back(pr.id);
         plan.alsoIncluding.push_back(PresetWithAmpLabelFromOwner(pr.name, ownerLabel));
       }
+      if (seenBankPresets.insert({bank->first, pr.id}).second)
+        plan.plannedBankPresets.emplace_back(bank->first, pr.id);
       queuedPresets.push_back(&pr);
     }
   }
@@ -486,6 +528,8 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
         plan.presetIds.push_back(pr.id);
         plan.alsoIncluding.push_back(PresetWithAmpLabelFromOwner(pr.name, ownerLabel));
       }
+      if (seenBankPresets.insert({bank->first, pr.id}).second)
+        plan.plannedBankPresets.emplace_back(bank->first, pr.id);
       pullSettings(pr.settings);
     }
   }
@@ -510,9 +554,26 @@ inline content::Registry PackRegistrySubset(const content::Registry& r, const Ex
   for (const auto& id : plan.pedalIds)
     if (const auto* p = idx.FindPedal(id))
       out.pedals.push_back(*p);
-  for (const auto& id : plan.presetIds)
-    if (const auto* ref = idx.FindPreset(id))
-      out.presetBanks[*ref->ownerKey].push_back(*ref->preset);
+  if (!plan.plannedBankPresets.empty())
+  {
+    for (const auto& bp : plan.plannedBankPresets)
+      if (const auto* pr = idx.FindPresetInBank(bp.first, bp.second))
+        out.presetBanks[bp.first].push_back(*pr);
+  }
+  else if (!plan.presetIds.empty())
+  {
+    std::unordered_set<std::string_view> wantedAmps(plan.ampIds.begin(), plan.ampIds.end());
+    std::unordered_set<std::string_view> wantedPresets(plan.presetIds.begin(), plan.presetIds.end());
+    for (const auto& bank : r.presetBanks)
+    {
+      const bool customOwner = idx.ampIndex.find(bank.first) != idx.ampIndex.end();
+      if (customOwner && wantedAmps.find(bank.first) == wantedAmps.end())
+        continue;
+      for (const auto& pr : bank.second)
+        if (wantedPresets.find(pr.id) != wantedPresets.end())
+          out.presetBanks[bank.first].push_back(pr);
+    }
+  }
   out.nextPedalIndex = r.nextPedalIndex;
   // Only Everything carries the MIDI map: a shared Pack must not renumber somebody
   // else's footswitches.
@@ -1037,6 +1098,10 @@ struct ImportTicks
   std::vector<std::string> irIds;
   std::vector<std::string> pedalIds;
   std::vector<std::string> presetIds;
+  // Bank-scoped (ownerKey, presetId) pairs recorded by BuildExportPlan so
+  // PackRegistrySubset serializes each preset from its actual bank even if two
+  // banks share a preset id.
+  std::vector<std::pair<std::string, std::string>> plannedBankPresets;
 
   bool HasAmp(const std::string& id) const { return detail::Has(ampIds, id); }
   bool HasIr(const std::string& id) const { return detail::Has(irIds, id); }

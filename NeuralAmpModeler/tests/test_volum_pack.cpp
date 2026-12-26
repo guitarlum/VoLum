@@ -3429,6 +3429,89 @@ TEST_CASE("Duplicate preset ids across banks preserve bank-specific dependencies
   CHECK(ToSet(gotLocks.pedalIds) == ToSet(refLocks.pedalIds));
   CHECK(ToSet(gotLocks.presetIds) == ToSet(refLocks.presetIds));
   CHECK(ToSet(gotLocks.irIds).count("ir-x") == 1u);
+
+  // Exporting bank B (either directly or via factory-f) must serialize B's copy
+  // of preset "p" (with IR X) into bank "amp-b", never A's copy into "amp-a".
+  const auto subsetViaFactory = PackRegistrySubset(reg, gotPlan);
+  CHECK(subsetViaFactory.presetBanks.count("amp-a") == 0u);
+  REQUIRE(subsetViaFactory.presetBanks.count("amp-b") == 1u);
+  REQUIRE(subsetViaFactory.presetBanks.at("amp-b").size() == 1u);
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+
+  ExportSelection selB;
+  selB.everything = false;
+  selB.ampIds = {"amp-b"};
+  const auto planB = BuildExportPlan(reg, selB);
+  const auto subsetB = PackRegistrySubset(reg, planB);
+  CHECK(subsetB.presetBanks.count("amp-a") == 0u);
+  REQUIRE(subsetB.presetBanks.count("amp-b") == 1u);
+  REQUIRE(subsetB.presetBanks.at("amp-b").size() == 1u);
+  CHECK(subsetB.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(subsetB.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(subsetB.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+
+  // Full WritePack -> OpenPack round-trip with real payloads on disk.
+  const auto root = TestBase("dup_preset_id_roundtrip");
+  ContentStore store(root / "lib");
+  const auto ampASrc = WriteSrc(root / "src", "amp-a.nam", "{\"version\":\"0.5.4\",\"a\":1}");
+  const auto ampBSrc = WriteSrc(root / "src", "amp-b.nam", "{\"version\":\"0.5.4\",\"b\":2}");
+  const auto irXSrc = WriteSrc(root / "src", "ir-x.wav", "RIFF....WAVEfmt ");
+
+  auto makeStoredAmp = [&](const std::string& id, const std::string& name, const std::filesystem::path& src) {
+    CustomAmp amp;
+    amp.id = id;
+    amp.name = name;
+    CustomNamFile f;
+    f.file = src.filename().string();
+    f.slot = kDirectSlot;
+    f.channel = 1;
+    f.storedPath = store.ImportFileCopy(src, "amps", id + "_0");
+    amp.files = {f};
+    return amp;
+  };
+  store.reg().amps.push_back(makeStoredAmp("amp-a", "Amp A", ampASrc));
+  store.reg().amps.push_back(makeStoredAmp("amp-b", "Amp B", ampBSrc));
+
+  IRItem storedIr;
+  storedIr.id = "ir-x";
+  storedIr.name = "IR X";
+  storedIr.file = store.ImportFileCopy(irXSrc, "ir", "ir-x");
+  store.reg().irs.push_back(storedIr);
+
+  Preset dupA;
+  dupA.id = "p";
+  dupA.name = "Shared A";
+  store.reg().presetBanks["amp-a"].push_back(dupA);
+
+  Preset dupB;
+  dupB.id = "p";
+  dupB.name = "Shared B";
+  dupB.settings.activeIrId = "ir-x";
+  store.reg().presetBanks["amp-b"].push_back(dupB);
+  REQUIRE(store.Save());
+
+  ExportSelection exportB;
+  exportB.everything = false;
+  exportB.ampIds = {"amp-b"};
+  const auto packPath = root / "bank-b.volumpack";
+  std::string writeErr;
+  REQUIRE_MESSAGE(WritePack(store, BuildExportPlan(store.reg(), exportB), "", packPath, &writeErr), writeErr);
+  const auto opened = OpenPack(packPath);
+  REQUIRE_MESSAGE(opened.ok, opened.error);
+  REQUIRE(opened.library.amps.size() == 1u);
+  CHECK(opened.library.amps[0].id == "amp-b");
+  REQUIRE(opened.library.irs.size() == 1u);
+  CHECK(opened.library.irs[0].id == "ir-x");
+  CHECK(opened.library.presetBanks.count("amp-a") == 0u);
+  REQUIRE(opened.library.presetBanks.count("amp-b") == 1u);
+  REQUIRE(opened.library.presetBanks.at("amp-b").size() == 1u);
+  CHECK(opened.library.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(opened.library.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(opened.library.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+  std::error_code rmEc;
+  std::filesystem::remove_all(root, rmEc);
 }
 
 TEST_CASE("Slicing-by-8 CRC32 matches IEEE 802.3 test vectors, unaligned inputs and multi-MB oracle")
