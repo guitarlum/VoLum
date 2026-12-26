@@ -65,8 +65,14 @@ bool VolumHttpGetStringWithConfiguration(NSURLSessionConfiguration* config, cons
     const long waitResult =
       dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(timeoutMs) * NSEC_PER_MSEC));
     if (waitResult != 0)
+    {
       [task cancel];
-    [session finishTasksAndInvalidate];
+      [session invalidateAndCancel];
+    }
+    else
+    {
+      [session finishTasksAndInvalidate];
+    }
 
     if (waitResult != 0 || !result->received || result->statusCode != 200)
       return false;

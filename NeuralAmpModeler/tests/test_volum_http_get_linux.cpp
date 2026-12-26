@@ -572,4 +572,129 @@ TEST_CASE("Linux test binary does not DT_NEEDED libcurl")
   CHECK(text.find("libcurl") == std::string::npos);
 }
 
+TEST_CASE(
+  "Linux HTTP get aborts slow-trickle responses within the overall deadline and fails cleanly on mid-body drops")
+{
+  if (!OnPath("python3"))
+  {
+    MESSAGE("python3 is missing; skipping Linux HTTP trickle/drop test");
+    return;
+  }
+
+  namespace fs = std::filesystem;
+  LocalNet net;
+  const fs::path dir = volum_test::ProcessTempRoot() / "volum_linux_http_trickle_drop";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const fs::path script = dir / "faults.py";
+  WriteText(script,
+            "import socket, struct, sys, threading, time\n"
+            "port = int(sys.argv[1])\n"
+            "srv = socket.socket()\n"
+            "srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+            "srv.bind(('127.0.0.1', port))\n"
+            "srv.listen(32)\n"
+            "def head(n):\n"
+            "    return f'HTTP/1.1 200 OK\\r\\nContent-Length: {n}\\r\\nConnection: close\\r\\n\\r\\n'.encode()\n"
+            "def handle(c):\n"
+            "    try:\n"
+            "        req = b''\n"
+            "        while b'\\r\\n\\r\\n' not in req:\n"
+            "            d = c.recv(4096)\n"
+            "            if not d:\n"
+            "                return\n"
+            "            req += d\n"
+            "        path = req.split(b' ')[1].decode()\n"
+            "        if path == '/trickle-body':\n"
+            "            c.sendall(head(50))\n"
+            "            for _ in range(50):\n"
+            "                time.sleep(0.2)\n"
+            "                c.sendall(b'x')\n"
+            "        elif path == '/trickle-header':\n"
+            "            raw = head(10)\n"
+            "            for b in raw:\n"
+            "                time.sleep(0.2)\n"
+            "                c.sendall(bytes([b]))\n"
+            "        elif path == '/rst':\n"
+            "            c.sendall(head(1000) + b'x' * 100)\n"
+            "            time.sleep(0.05)\n"
+            "            try:\n"
+            "                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))\n"
+            "            except OSError as e:\n"
+            "                sys.stderr.write(f'LINGER_ERROR: {e}\\n')\n"
+            "                sys.stderr.flush()\n"
+            "                raise\n"
+            "            c.close()\n"
+            "            return\n"
+            "        elif path == '/eof':\n"
+            "            c.sendall(head(1000) + b'x' * 100)\n"
+            "            time.sleep(0.05)\n"
+            "            c.close()\n"
+            "            return\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "    finally:\n"
+            "        try:\n"
+            "            c.close()\n"
+            "        except OSError:\n"
+            "            pass\n"
+            "while True:\n"
+            "    c, _ = srv.accept()\n"
+            "    threading.Thread(target=handle, args=(c,), daemon=True).start()\n");
+
+  Child server;
+  int port = 0;
+  const fs::path log = dir / "server.log";
+  const bool started = Start(server, port, log, {"python3", script.string()}, {}, false);
+  INFO(ReadText(log));
+  REQUIRE(started);
+
+  const std::string base = "http://127.0.0.1:" + std::to_string(port);
+
+  SUBCASE("1 byte every 200 ms body trickle aborts within total deadline")
+  {
+    std::string body = "stale";
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(VolumHttpGetString((base + "/trickle-body").c_str(), body, 700));
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    CHECK(body.empty());
+    CHECK(elapsed < std::chrono::seconds(3));
+    CHECK(elapsed >= std::chrono::milliseconds(400));
+  }
+
+  SUBCASE("1 byte every 200 ms header trickle aborts within total deadline")
+  {
+    std::string body = "stale";
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(VolumHttpGetString((base + "/trickle-header").c_str(), body, 700));
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    CHECK(body.empty());
+    CHECK(elapsed < std::chrono::seconds(3));
+    CHECK(elapsed >= std::chrono::milliseconds(400));
+  }
+
+  SUBCASE("mid-body TCP RST fails cleanly and promptly")
+  {
+    std::string body = "stale";
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(VolumHttpGetString((base + "/rst").c_str(), body, 3000));
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    CHECK(body.empty());
+    CHECK(elapsed < std::chrono::seconds(2));
+    CHECK(ReadText(log).find("LINGER_ERROR") == std::string::npos);
+  }
+
+  SUBCASE("mid-body TCP EOF short of Content-Length fails cleanly and promptly")
+  {
+    std::string body = "stale";
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(VolumHttpGetString((base + "/eof").c_str(), body, 3000));
+    const auto elapsed = std::chrono::steady_clock::now() - t0;
+    CHECK(body.empty());
+    CHECK(elapsed < std::chrono::seconds(2));
+  }
+
+  fs::remove_all(dir);
+}
+
 #endif

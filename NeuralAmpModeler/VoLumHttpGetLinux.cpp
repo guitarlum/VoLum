@@ -8,6 +8,7 @@
 #ifdef __linux__
 
   #include <cctype>
+  #include <chrono>
   #include <cstddef>
   #include <cstdint>
   #include <dlfcn.h>
@@ -70,7 +71,9 @@ struct CurlApi
 struct CurlSink
 {
   std::string body;
+  std::chrono::steady_clock::time_point deadline{};
   bool overflow = false;
+  bool timedOut = false;
 };
 
 struct EasyHandle
@@ -92,7 +95,12 @@ extern "C" std::size_t VolumCurlWrite(char* ptr, std::size_t size, std::size_t n
     return 0;
   const std::size_t nbytes = size * nmemb;
   auto* sink = static_cast<CurlSink*>(userdata);
-  if (sink->overflow || sink->body.size() + nbytes > kMaximumBytes)
+  if (std::chrono::steady_clock::now() >= sink->deadline)
+  {
+    sink->timedOut = true;
+    return 0;
+  }
+  if (sink->overflow || nbytes > kMaximumBytes - sink->body.size())
   {
     sink->overflow = true;
     return 0;
@@ -248,6 +256,7 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
     return false;
 
   CurlSink sink;
+  sink.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
   const long timeout = static_cast<long>(timeoutMs);
   if (api.easy_setopt(easy.handle, kOptUrl, url) != 0
       || api.easy_setopt(easy.handle, kOptUserAgent, "VoLum update notifier") != 0
@@ -263,7 +272,7 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
       || !RestrictProtocols(api, easy.handle, https))
     return false;
 
-  if (api.easy_perform(easy.handle) != 0 || sink.overflow)
+  if (api.easy_perform(easy.handle) != 0 || sink.overflow || sink.timedOut)
     return false;
 
   long status = 0;
