@@ -33,10 +33,18 @@ struct AtlasSnapshot
 {
   int activeFactoryIdx = 0;
   int activeCustomIdx = -1; // -1 => factory amp is active
-  int pinAFactoryIdx = 14; // -1 if custom
+  bool dualActive = false;
+  bool supportFocused = false;
+  int supportFactoryIdx = -1;
+  int supportCustomIdx = -1;
+  bool hasPinA = false;
+  int pinAFactoryIdx = -1; // -1 if custom or unpinned
   std::string pinACustomId;
-  int pinBFactoryIdx = 3; // -1 if custom
+  bool hasPinB = false;
+  int pinBFactoryIdx = -1; // -1 if custom or unpinned
   std::string pinBCustomId;
+  std::vector<std::string> channelLabels;
+  int selectedChannelIdx = 0;
   std::vector<std::string> customIds;
   std::vector<std::string> customNames;
   std::vector<int> customArts;
@@ -45,16 +53,20 @@ struct AtlasSnapshot
   bool postLocked = false;
   bool postDirty = false;
   std::array<bool, kRackUnitCount> fxActive{};
+  std::array<bool, kRackUnitCount> fxArmedEmpty{};
   std::array<std::string, kRackUnitCount> fxSubTag{};
 
   bool operator==(const AtlasSnapshot& o) const
   {
-    return activeFactoryIdx == o.activeFactoryIdx && activeCustomIdx == o.activeCustomIdx
-           && pinAFactoryIdx == o.pinAFactoryIdx && pinACustomId == o.pinACustomId && pinBFactoryIdx == o.pinBFactoryIdx
-           && pinBCustomId == o.pinBCustomId && customIds == o.customIds && customNames == o.customNames
+    return activeFactoryIdx == o.activeFactoryIdx && activeCustomIdx == o.activeCustomIdx && dualActive == o.dualActive
+           && supportFocused == o.supportFocused && supportFactoryIdx == o.supportFactoryIdx
+           && supportCustomIdx == o.supportCustomIdx && hasPinA == o.hasPinA && pinAFactoryIdx == o.pinAFactoryIdx
+           && pinACustomId == o.pinACustomId && hasPinB == o.hasPinB && pinBFactoryIdx == o.pinBFactoryIdx
+           && pinBCustomId == o.pinBCustomId && channelLabels == o.channelLabels
+           && selectedChannelIdx == o.selectedChannelIdx && customIds == o.customIds && customNames == o.customNames
            && customArts == o.customArts && preLocked == o.preLocked && preDirty == o.preDirty
            && postLocked == o.postLocked && postDirty == o.postDirty && fxActive == o.fxActive
-           && fxSubTag == o.fxSubTag;
+           && fxArmedEmpty == o.fxArmedEmpty && fxSubTag == o.fxSubTag;
   }
   bool operator!=(const AtlasSnapshot& o) const { return !(*this == o); }
 };
@@ -73,6 +85,8 @@ public:
     std::function<void(int customIdx)> onDeleteCustom;
     std::function<void(bool isSlotA, const volum::build_b::AmpRef& ref)> onPinAB;
     std::function<void()> onOpenRack;
+    std::function<void(int channelIdx)> onSelectChannel;
+    std::function<void(bool supportFocused)> onSetDualFocus;
     std::function<void()> onToggleHoldPedals;
     std::function<void(bool isPre)> onStoreSection;
     std::function<void(volum::build_b::RackUnit unit)> onToggleFxBypass;
@@ -172,6 +186,26 @@ public:
       mScrollOffset = volum::amplist::ThumbYToScroll(y - mDragGrabDY, sm.trackTop, sm.trackH, sm.thumbH, sm.maxScroll);
       SetDirty(false);
       return;
+    }
+
+    // Dossier Dual Amp lane toggle (MAIN | SUP)
+    if (mSnap.dualActive && mGeom.dossierLaneToggle.Contains(x, y))
+    {
+      const bool wantSup = (x >= mGeom.dossierLaneToggle.MW());
+      if (mCbs.onSetDualFocus)
+        mCbs.onSetDualFocus(wantSup);
+      return;
+    }
+
+    // Dossier inline channel buttons (audition amp channels directly inside Atlas)
+    if (mGeom.dossierChRow.Contains(x, y) && !mSnap.channelLabels.empty())
+    {
+      const int ch = HitDossierChannel(x, y);
+      if (ch >= 0 && mCbs.onSelectChannel)
+      {
+        mCbs.onSelectChannel(ch);
+        return;
+      }
     }
 
     // Dossier action buttons
@@ -369,6 +403,9 @@ private:
   {
     None,
     Jewel,
+    LaneMain,
+    LaneSup,
+    DossierChannel,
     PinA,
     PinB,
     EditRig,
@@ -398,6 +435,13 @@ private:
          || mHover.kind == HoverKind::CustomDelete)
         && mHover.idx >= 0 && mHover.idx < static_cast<int>(mSnap.customIds.size()))
       return AmpRef::Custom(mSnap.customIds[static_cast<size_t>(mHover.idx)]);
+    if (mSnap.dualActive && mSnap.supportFocused)
+    {
+      if (mSnap.supportCustomIdx >= 0 && mSnap.supportCustomIdx < static_cast<int>(mSnap.customIds.size()))
+        return AmpRef::Custom(mSnap.customIds[static_cast<size_t>(mSnap.supportCustomIdx)]);
+      if (mSnap.supportFactoryIdx >= 0 && mSnap.supportFactoryIdx < volum::kAmpCount)
+        return AmpRef::Factory(mSnap.supportFactoryIdx);
+    }
     if (mSnap.activeCustomIdx >= 0 && mSnap.activeCustomIdx < static_cast<int>(mSnap.customIds.size()))
       return AmpRef::Custom(mSnap.customIds[static_cast<size_t>(mSnap.activeCustomIdx)]);
     return AmpRef::Factory(mSnap.activeFactoryIdx);
@@ -411,6 +455,8 @@ private:
       return mHover.idx;
     if (mHover.kind == HoverKind::Jewel)
       return -1;
+    if (mSnap.dualActive && mSnap.supportFocused)
+      return mSnap.supportCustomIdx;
     return mSnap.activeCustomIdx;
   }
 
@@ -418,7 +464,31 @@ private:
   {
     if (mHover.kind == HoverKind::Jewel && mHover.idx >= 0 && mHover.idx < volum::kAmpCount)
       return mHover.idx;
+    if (mSnap.dualActive && mSnap.supportFocused && mSnap.supportFactoryIdx >= 0
+        && mSnap.supportFactoryIdx < volum::kAmpCount)
+      return mSnap.supportFactoryIdx;
     return std::clamp(mSnap.activeFactoryIdx, 0, volum::kAmpCount - 1);
+  }
+
+  IRECT DossierChannelPillRect(int idx, int count) const
+  {
+    if (count <= 0 || idx < 0 || idx >= count)
+      return {};
+    const float pillsL = mGeom.dossierChRow.L + 26.f;
+    const float pillsR = mGeom.dossierChRow.R;
+    const float gap = 3.f;
+    const float w = std::max(18.f, (pillsR - pillsL - gap * static_cast<float>(count - 1)) / static_cast<float>(count));
+    const float l = pillsL + static_cast<float>(idx) * (w + gap);
+    return IRECT(l, mGeom.dossierChRow.T + 1.f, std::min(pillsR, l + w), mGeom.dossierChRow.B - 1.f);
+  }
+
+  int HitDossierChannel(float x, float y) const
+  {
+    const int n = std::min(static_cast<int>(mSnap.channelLabels.size()), 8);
+    for (int i = 0; i < n; ++i)
+      if (DossierChannelPillRect(i, n).Contains(x, y))
+        return i;
+    return -1;
   }
 
   float CustomContentH() const { return static_cast<float>(mSnap.customNames.size()) * kCustomRowH; }
@@ -471,6 +541,14 @@ private:
     const int j = HitJewel(x, y);
     if (j >= 0)
       return {HoverKind::Jewel, j};
+    if (mSnap.dualActive && mGeom.dossierLaneToggle.Contains(x, y))
+      return {x >= mGeom.dossierLaneToggle.MW() ? HoverKind::LaneSup : HoverKind::LaneMain, -1};
+    if (mGeom.dossierChRow.Contains(x, y))
+    {
+      const int ch = HitDossierChannel(x, y);
+      if (ch >= 0)
+        return {HoverKind::DossierChannel, ch};
+    }
     if (mGeom.dossierPinA.Contains(x, y))
       return {HoverKind::PinA, -1};
     if (mGeom.dossierPinB.Contains(x, y))
@@ -509,12 +587,25 @@ private:
   {
     switch (mHover.kind)
     {
-      case HoverKind::Jewel: SetTooltip("Click to audition amp; double-click to edit in Live Rack"); break;
-      case HoverKind::PinA: SetTooltip("Pin inspected amp to Compare Slot A"); break;
-      case HoverKind::PinB: SetTooltip("Pin inspected amp to Compare Slot B"); break;
+      case HoverKind::Jewel:
+        SetTooltip((mSnap.dualActive && mSnap.supportFocused)
+                     ? "Click to assign SUPPORT amp; double-click to edit in Live Rack"
+                     : "Click to audition amp; double-click to edit in Live Rack");
+        break;
+      case HoverKind::LaneMain: SetTooltip("Target MAIN lane when clicking amps on the Sonic Atlas"); break;
+      case HoverKind::LaneSup:
+        SetTooltip("Target SUPPORT lane (teal tether) when clicking amps on the Sonic Atlas");
+        break;
+      case HoverKind::DossierChannel: SetTooltip("Switch amp channel directly inside the Sonic Atlas"); break;
+      case HoverKind::PinA: SetTooltip("Pin or unpin inspected amp in Compare Slot A"); break;
+      case HoverKind::PinB: SetTooltip("Pin or unpin inspected amp in Compare Slot B"); break;
       case HoverKind::EditRig: SetTooltip("Switch to Live Rack to dial this amp & effects"); break;
       case HoverKind::CustomAdd: SetTooltip("Import or build a new custom NAM amp"); break;
-      case HoverKind::CustomRow: SetTooltip("Click to audition custom amp; double-click to edit in Live Rack"); break;
+      case HoverKind::CustomRow:
+        SetTooltip((mSnap.dualActive && mSnap.supportFocused)
+                     ? "Click to assign custom SUPPORT amp; double-click to edit in Live Rack"
+                     : "Click to audition custom amp; double-click to edit in Live Rack");
+        break;
       case HoverKind::CustomEdit: SetTooltip("Edit custom amp"); break;
       case HoverKind::CustomDelete: SetTooltip("Delete custom amp"); break;
       case HoverKind::HoldBtn: SetTooltip("Hold Pedals: lock PRE & POST pedal settings across amp changes"); break;
@@ -540,42 +631,63 @@ private:
     DrawSoftGlowCircle(g, mr.R - mr.W() * 0.16f, mr.T + mr.H() * 0.34f, mr.W() * 0.44f, IColor(28, 232, 148, 72));
 
     // Brass coordinate gridlines (25% / 50% / 75%)
-    const IColor gridMinor(24, 200, 162, 78);
-    const IColor gridMajor(44, 200, 162, 78);
+    const IColor gridMinor(26, 200, 162, 78);
+    const IColor gridMajor(52, 200, 162, 78);
     for (int i = 1; i <= 3; ++i)
     {
       const float frac = static_cast<float>(i) * 0.25f;
       const float gx = mr.L + mr.W() * frac;
       const float gy = mr.T + mr.H() * frac;
-      g.DrawLine(i == 2 ? gridMajor : gridMinor, gx, mr.T + 18.f, gx, mr.B - 18.f);
-      g.DrawLine(i == 2 ? gridMajor : gridMinor, mr.L + 12.f, gy, mr.R - 12.f, gy);
+      g.DrawLine(i == 2 ? gridMajor : gridMinor, gx, mr.T + 22.f, gx, mr.B - 24.f);
+      g.DrawLine(i == 2 ? gridMajor : gridMinor, mr.L + 24.f, gy, mr.R - 12.f, gy);
     }
 
-    // Subtle quadrant family watermarks
-    const IText wm(9.f, IColor(86, 200, 162, 78), "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-    const IText wmR(9.f, IColor(86, 200, 162, 78), "Josefin-Bold", EAlign::Far, EVAlign::Middle);
-    g.DrawText(wm, "CLEAN & CHIME", IRECT(mr.L + 12.f, mr.T + 5.f, mr.MW() - 6.f, mr.T + 18.f));
-    g.DrawText(wmR, "TIGHT & MODERN HI-GAIN", IRECT(mr.MW() + 6.f, mr.T + 5.f, mr.R - 12.f, mr.T + 18.f));
-    g.DrawText(wm, "VINTAGE WARMTH", IRECT(mr.L + 12.f, mr.B - 20.f, mr.MW() - 6.f, mr.B - 6.f));
-    g.DrawText(wmR, "CRUNCH & CLASSIC ROAR", IRECT(mr.MW() + 6.f, mr.B - 20.f, mr.R - 12.f, mr.B - 6.f));
+    // Legible quadrant family watermarks
+    const IText wm(10.f, IColor(165, 214, 180, 106), "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const IText wmR(10.f, IColor(165, 214, 180, 106), "Josefin-Bold", EAlign::Far, EVAlign::Middle);
+    g.DrawText(wm, "CLEAN & CHIME", IRECT(mr.L + 14.f, mr.T + 5.f, mr.MW() - 6.f, mr.T + 19.f));
+    g.DrawText(wmR, "TIGHT & MODERN HI-GAIN", IRECT(mr.MW() + 6.f, mr.T + 5.f, mr.R - 14.f, mr.T + 19.f));
+    g.DrawText(wmR, "CRUNCH & CLASSIC ROAR", IRECT(mr.MW() + 6.f, mr.B - 40.f, mr.R - 14.f, mr.B - 26.f));
 
-    // Bottom center X-axis caption with crisp vector brass arrows
+    // Left vertical Y-axis: TIGHT / MODERN (top) <-> VINTAGE / WARM (bottom)
+    {
+      const float ax = mr.L + 15.f;
+      const float yTop = mr.T + 38.f;
+      const float yBot = mr.B - 44.f;
+      const IColor yCol(175, 200, 162, 78);
+      g.DrawLine(yCol, ax, yTop, ax, yBot, nullptr, 1.2f);
+      // Up arrow
+      g.DrawLine(VoLumColors::GOLD, ax, yTop, ax - 3.f, yTop + 4.5f, nullptr, 1.2f);
+      g.DrawLine(VoLumColors::GOLD, ax, yTop, ax + 3.f, yTop + 4.5f, nullptr, 1.2f);
+      // Down arrow
+      g.DrawLine(VoLumColors::TEAL_DIM, ax, yBot, ax - 3.f, yBot - 4.5f, nullptr, 1.2f);
+      g.DrawLine(VoLumColors::TEAL_DIM, ax, yBot, ax + 3.f, yBot - 4.5f, nullptr, 1.2f);
+      // Midpoint tick
+      g.DrawLine(yCol, ax - 3.f, mr.MH(), ax + 3.f, mr.MH(), nullptr, 1.1f);
+
+      g.DrawText(IText(9.5f, VoLumColors::GOLD, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "MODERN / TIGHT",
+                 IRECT(mr.L + 14.f, mr.T + 20.f, mr.L + 150.f, mr.T + 34.f));
+      g.DrawText(IText(9.5f, VoLumColors::TEAL_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "VINTAGE / WARM",
+                 IRECT(mr.L + 14.f, mr.B - 40.f, mr.L + 156.f, mr.B - 26.f));
+    }
+
+    // Bottom horizontal X-axis: CLEAN <--- GAIN ---> HIGH GAIN
     {
       const float ay = mr.B - 13.f;
       const float cx = mr.MW();
-      g.DrawText(IText(8.5f, VoLumColors::TEAL_DIM, "Josefin-Bold", EAlign::Far, EVAlign::Middle), "CLEAN",
-                 IRECT(cx - 122.f, ay - 6.f, cx - 64.f, ay + 7.f));
-      g.DrawText(IText(8.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "GAIN",
-                 IRECT(cx - 24.f, ay - 6.f, cx + 24.f, ay + 7.f));
-      g.DrawText(IText(8.5f, VoLumColors::AMBER, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "HI-GAIN",
-                 IRECT(cx + 64.f, ay - 6.f, cx + 132.f, ay + 7.f));
+      g.DrawText(IText(9.5f, VoLumColors::TEAL_DIM, "Josefin-Bold", EAlign::Far, EVAlign::Middle), "CLEAN",
+                 IRECT(cx - 148.f, ay - 7.f, cx - 72.f, ay + 8.f));
+      g.DrawText(IText(9.5f, VoLumColors::GOLD, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "GAIN",
+                 IRECT(cx - 26.f, ay - 7.f, cx + 26.f, ay + 8.f));
+      g.DrawText(IText(9.5f, VoLumColors::AMBER, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "HIGH GAIN",
+                 IRECT(cx + 72.f, ay - 7.f, cx + 166.f, ay + 8.f));
       const IColor arrCol = VoLumColors::GOLD_DIM;
-      g.DrawLine(arrCol, cx - 58.f, ay, cx - 26.f, ay, nullptr, 1.1f);
-      g.DrawLine(arrCol, cx - 58.f, ay, cx - 54.f, ay - 2.8f, nullptr, 1.1f);
-      g.DrawLine(arrCol, cx - 58.f, ay, cx - 54.f, ay + 2.8f, nullptr, 1.1f);
-      g.DrawLine(arrCol, cx + 26.f, ay, cx + 58.f, ay, nullptr, 1.1f);
-      g.DrawLine(arrCol, cx + 58.f, ay, cx + 54.f, ay - 2.8f, nullptr, 1.1f);
-      g.DrawLine(arrCol, cx + 58.f, ay, cx + 54.f, ay + 2.8f, nullptr, 1.1f);
+      g.DrawLine(arrCol, cx - 66.f, ay, cx - 28.f, ay, nullptr, 1.2f);
+      g.DrawLine(arrCol, cx - 66.f, ay, cx - 61.5f, ay - 3.f, nullptr, 1.2f);
+      g.DrawLine(arrCol, cx - 66.f, ay, cx - 61.5f, ay + 3.f, nullptr, 1.2f);
+      g.DrawLine(arrCol, cx + 28.f, ay, cx + 66.f, ay, nullptr, 1.2f);
+      g.DrawLine(arrCol, cx + 66.f, ay, cx + 61.5f, ay - 3.f, nullptr, 1.2f);
+      g.DrawLine(arrCol, cx + 66.f, ay, cx + 61.5f, ay + 3.f, nullptr, 1.2f);
     }
 
     // All 15 factory amp fractal jewels
@@ -647,25 +759,56 @@ private:
     if (mMapBaseLayer && g.CheckLayer(mMapBaseLayer))
       g.DrawFittedLayer(mMapBaseLayer, mr, nullptr);
 
-    // Dynamic selection halos, hover highlights, pin badges, and nameplates
+    // Dual Amp teal constellation tether connecting MAIN and SUPPORT factory stars
+    if (mSnap.dualActive && mSnap.activeCustomIdx < 0 && mSnap.supportCustomIdx < 0 && mSnap.supportFactoryIdx >= 0
+        && mSnap.supportFactoryIdx < volum::kAmpCount && mSnap.activeFactoryIdx >= 0
+        && mSnap.activeFactoryIdx < volum::kAmpCount)
+    {
+      const IRECT mJr = mGeom.jewelRects[static_cast<size_t>(mSnap.activeFactoryIdx)].As<IRECT>();
+      const IRECT sJr = mGeom.jewelRects[static_cast<size_t>(mSnap.supportFactoryIdx)].As<IRECT>();
+      g.DrawLine(IColor(52, 91, 196, 196), mJr.MW(), mJr.MH(), sJr.MW(), sJr.MH(), nullptr, 5.5f);
+      g.DrawLine(VoLumColors::TEAL, mJr.MW(), mJr.MH(), sJr.MW(), sJr.MH(), nullptr, 1.8f);
+      const float midX = (mJr.MW() + sJr.MW()) * 0.5f;
+      const float midY = (mJr.MH() + sJr.MH()) * 0.5f;
+      const IRECT pill(midX - 18.f, midY - 7.f, midX + 18.f, midY + 7.f);
+      g.FillRoundRect(IColor(225, 14, 22, 28), pill, 3.f);
+      g.DrawRoundRect(VoLumColors::TEAL, pill, 3.f, nullptr, 1.f);
+      g.DrawText(IText(8.5f, VoLumColors::TEAL, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "DUAL",
+                 IRECT(pill.L, pill.T + 0.5f, pill.R, pill.B));
+    }
+
+    // Dynamic selection halos, hover highlights, pin badges, SUP badge, and nameplates
     for (int i = 0; i < volum::kAmpCount; ++i)
     {
       const IRECT jr = mGeom.jewelRects[static_cast<size_t>(i)].As<IRECT>();
       const IRECT lr = mGeom.labelRects[static_cast<size_t>(i)].As<IRECT>();
-      const bool active = (mSnap.activeCustomIdx < 0 && mSnap.activeFactoryIdx == i);
+      const bool isMain = (mSnap.activeCustomIdx < 0 && mSnap.activeFactoryIdx == i);
+      const bool isSup = (mSnap.dualActive && mSnap.supportCustomIdx < 0 && mSnap.supportFactoryIdx == i);
       const bool hovered = (mHover.kind == HoverKind::Jewel && mHover.idx == i);
-      const bool pinA = (mSnap.pinACustomId.empty() && mSnap.pinAFactoryIdx == i);
-      const bool pinB = (mSnap.pinBCustomId.empty() && mSnap.pinBFactoryIdx == i);
+      const bool pinA = (mSnap.hasPinA && mSnap.pinACustomId.empty() && mSnap.pinAFactoryIdx == i);
+      const bool pinB = (mSnap.hasPinB && mSnap.pinBCustomId.empty() && mSnap.pinBFactoryIdx == i);
 
-      if (active)
+      if (isMain)
       {
         DrawSoftGlowCircle(g, jr.MW(), jr.MH(), 28.f, IColor(95, 252, 222, 145));
-        g.DrawRoundRect(VoLumColors::GOLD, jr.GetPadded(2.f), 5.f, nullptr, 1.8f);
+        g.DrawRoundRect(VoLumColors::GOLD, jr.GetPadded(2.f), 5.f, nullptr, 1.85f);
       }
-      else if (hovered)
+      if (isSup)
       {
-        DrawSoftGlowCircle(g, jr.MW(), jr.MH(), 24.f, IColor(60, 120, 210, 220));
-        g.DrawRoundRect(VoLumColors::TEXT_BRIGHT, jr.GetPadded(1.5f), 4.5f, nullptr, 1.35f);
+        DrawSoftGlowCircle(g, jr.MW(), jr.MH(), 26.f, IColor(88, 91, 196, 196));
+        g.DrawRoundRect(VoLumColors::TEAL, jr.GetPadded(isMain ? 4.f : 2.f), 5.f, nullptr, 1.8f);
+        const IRECT sb(jr.L - 6.f, jr.T - 5.f, jr.L + 16.f, jr.T + 8.f);
+        g.FillRoundRect(VoLumColors::TEAL, sb, 2.5f);
+        g.DrawText(IText(8.f, IColor(255, 10, 18, 22), "Josefin-Bold", EAlign::Center, EVAlign::Middle), "SUP",
+                   IRECT(sb.L, sb.T + 0.5f, sb.R, sb.B));
+      }
+      if (!isMain && !isSup && hovered)
+      {
+        const IColor hovGlow =
+          (mSnap.dualActive && mSnap.supportFocused) ? IColor(72, 91, 196, 196) : IColor(60, 120, 210, 220);
+        DrawSoftGlowCircle(g, jr.MW(), jr.MH(), 24.f, hovGlow);
+        g.DrawRoundRect((mSnap.dualActive && mSnap.supportFocused) ? VoLumColors::TEAL : VoLumColors::TEXT_BRIGHT,
+                        jr.GetPadded(1.5f), 4.5f, nullptr, 1.35f);
       }
 
       // Pin badges (top-right corner of jewel)
@@ -674,16 +817,18 @@ private:
         const IRECT pb(jr.R - 9.f, jr.T - 5.f, jr.R + 5.f, jr.T + 8.f);
         const IColor pBg = pinA ? VoLumColors::GOLD : VoLumColors::TEAL;
         g.FillRoundRect(pBg, pb, 2.5f);
-        g.DrawText(IText(8.f, IColor(255, 16, 14, 10), "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+        g.DrawText(IText(8.5f, IColor(255, 16, 14, 10), "Josefin-Bold", EAlign::Center, EVAlign::Middle),
                    pinA ? "A" : "B", IRECT(pb.L, pb.T + 0.5f, pb.R, pb.B));
       }
 
       // Crisp pill nameplate beneath jewel
       const char* name = volum::atlas::MetaForAmp(i).shortName;
-      const IColor txtCol = active ? VoLumColors::GOLD : (hovered ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED);
-      if (active || hovered)
-        g.FillRoundRect(IColor(200, 12, 12, 19), lr, 2.5f);
-      g.DrawText(IText(9.f, txtCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), name,
+      const IColor txtCol =
+        isMain ? VoLumColors::GOLD
+               : (isSup ? VoLumColors::TEAL : (hovered ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED));
+      if (isMain || isSup || hovered)
+        g.FillRoundRect(IColor(210, 12, 12, 19), lr, 2.5f);
+      g.DrawText(IText(9.5f, txtCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), name,
                  IRECT(lr.L, lr.T + 0.5f, lr.R, lr.B));
     }
   }
@@ -698,18 +843,48 @@ private:
     if (mDossierArtLayer && g.CheckLayer(mDossierArtLayer))
       g.DrawFittedLayer(mDossierArtLayer, artR, nullptr);
 
+    // Compact Dual Amp lane target toggle overlay [ MAIN | SUP ]
+    if (mSnap.dualActive)
+    {
+      const IRECT lt = mGeom.dossierLaneToggle.As<IRECT>();
+      const IRECT mR(lt.L + 1.f, lt.T + 1.f, lt.MW() - 0.5f, lt.B - 1.f);
+      const IRECT sR(lt.MW() + 0.5f, lt.T + 1.f, lt.R - 1.f, lt.B - 1.f);
+      g.FillRoundRect(IColor(215, 11, 12, 18), lt, 3.f);
+      g.DrawRoundRect(mSnap.supportFocused ? VoLumColors::TEAL : VoLumColors::GOLD_DIM, lt, 3.f, nullptr, 1.f);
+      if (!mSnap.supportFocused)
+        g.FillRoundRect(VoLumColors::SEL_BG, mR, 2.f);
+      else
+        g.FillRoundRect(IColor(80, 48, 125, 118), sR, 2.f);
+      g.DrawText(IText(8.5f, !mSnap.supportFocused ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold",
+                       EAlign::Center, EVAlign::Middle),
+                 "MAIN", IRECT(mR.L, mR.T + 0.5f, mR.R, mR.B));
+      g.DrawText(IText(8.5f, mSnap.supportFocused ? VoLumColors::TEAL : VoLumColors::CREAM_DIM, "Josefin-Bold",
+                       EAlign::Center, EVAlign::Middle),
+                 "SUP", IRECT(sR.L, sR.T + 0.5f, sR.R, sR.B));
+    }
+
     const int customIdx = InspectedCustomIndex();
     const bool isCustom = (customIdx >= 0 && customIdx < static_cast<int>(mSnap.customNames.size()));
+    const bool emptySupport = mSnap.dualActive && mSnap.supportFocused && mHover.kind != HoverKind::Jewel
+                              && mHover.kind != HoverKind::CustomRow && mSnap.supportCustomIdx < 0
+                              && (mSnap.supportFactoryIdx < 0 || mSnap.supportFactoryIdx >= volum::kAmpCount);
 
     std::string title;
     std::string voice;
     std::string tagline;
     int gainRating = 0;
 
-    if (isCustom)
+    if (emptySupport)
+    {
+      title = "Choose Support Amp";
+      voice = "DUAL AMP  |  SUPPORT LANE";
+      tagline = "Click any star on the map or custom amp below to tether a support partner.";
+      gainRating = 0;
+    }
+    else if (isCustom)
     {
       title = mSnap.customNames[static_cast<size_t>(customIdx)];
-      voice = "CUSTOM NAM AMP";
+      voice = (mSnap.dualActive && mSnap.supportFocused) ? "SUPPORT  |  CUSTOM NAM" : "CUSTOM NAM AMP";
       tagline = "User-imported Neural Amp Modeler profile. Click Edit Rig to dial tone & cabs.";
       gainRating = 0;
     }
@@ -724,15 +899,16 @@ private:
     }
 
     // Name
-    const IRECT nameR(card.L + 10.f, artR.B + 5.f, card.R - 10.f, artR.B + 27.f);
-    const IText nameTxt(17.5f, isCustom ? VoLumColors::CUSTOM_ART_BRIGHT : IColor(255, 248, 224, 158), "Poiret-One",
-                        EAlign::Near, EVAlign::Middle);
+    const IRECT nameR(card.L + 10.f, artR.B + 4.f, card.R - 10.f, artR.B + 24.f);
+    const IColor titleCol =
+      emptySupport ? VoLumColors::TEAL : (isCustom ? VoLumColors::CUSTOM_ART_BRIGHT : IColor(255, 248, 224, 158));
+    const IText nameTxt(17.f, titleCol, "Poiret-One", EAlign::Near, EVAlign::Middle);
     const std::string fitName = FitTextToWidth(mDossierNameMemo, g, nameTxt, title.c_str(), nameR.W());
     g.DrawText(nameTxt, fitName.c_str(), nameR);
 
     // Voice + 5-pip Gain Meter
     const IRECT voiceR(card.L + 10.f, nameR.B + 1.f, card.R - (gainRating > 0 ? 58.f : 10.f), nameR.B + 15.f);
-    const IText voiceTxt(8.5f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const IText voiceTxt(9.5f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
     const std::string fitVoice = FitTextToWidth(mDossierVoiceMemo, g, voiceTxt, voice.c_str(), voiceR.W());
     g.DrawText(voiceTxt, fitVoice.c_str(), voiceR);
 
@@ -748,16 +924,54 @@ private:
     }
 
     // 2-line wrapped tagline
-    const IRECT tagR(card.L + 10.f, voiceR.B + 4.f, card.R - 10.f, mGeom.dossierPinA.T - 6.f);
+    const IRECT tagR(card.L + 10.f, voiceR.B + 3.f, card.R - 10.f, mGeom.dossierChRow.T - 4.f);
     DrawWrappedTwoLines(
-      g, tagR, tagline, IText(9.5f, VoLumColors::TEXT_MED, "Josefin-Sans", EAlign::Near, EVAlign::Top));
+      g, tagR, tagline, IText(10.f, VoLumColors::TEXT_MED, "Josefin-Sans", EAlign::Near, EVAlign::Top));
 
-    // Action buttons: [ Pin A ] [ Pin B ] [ Edit Rig > ]
+    // Inline Channel Buttons (audition focused lane channels directly in Atlas)
+    {
+      const IRECT chRow = mGeom.dossierChRow.As<IRECT>();
+      const bool supAccent = (mSnap.dualActive && mSnap.supportFocused);
+      g.DrawText(IText(9.5f, supAccent ? VoLumColors::TEAL_DIM : VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Near,
+                       EVAlign::Middle),
+                 "CH", IRECT(chRow.L, chRow.T + 1.f, chRow.L + 24.f, chRow.B));
+      const int chCount = std::min(static_cast<int>(mSnap.channelLabels.size()), 8);
+      if (chCount <= 0)
+      {
+        g.DrawText(IText(9.5f, VoLumColors::CREAM_DIM, "Josefin-Sans", EAlign::Near, EVAlign::Middle), "\xE2\x80\x94",
+                   IRECT(chRow.L + 26.f, chRow.T + 1.f, chRow.R, chRow.B));
+      }
+      else
+      {
+        for (int c = 0; c < chCount; ++c)
+        {
+          const IRECT pr = DossierChannelPillRect(c, chCount);
+          const bool sel = (c == mSnap.selectedChannelIdx);
+          const bool hov = (mHover.kind == HoverKind::DossierChannel && mHover.idx == c);
+          const IColor fill = sel ? (supAccent ? IColor(72, 48, 125, 118) : VoLumColors::SEL_BG)
+                                  : (hov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK);
+          const IColor border = sel ? (supAccent ? VoLumColors::TEAL : VoLumColors::GOLD)
+                                    : (hov ? VoLumColors::GOLD_DIM : VoLumColors::FRAME);
+          const IColor ink = sel ? (supAccent ? VoLumColors::TEAL : VoLumColors::GOLD)
+                                 : (hov ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED);
+          g.FillRoundRect(fill, pr, 3.f);
+          g.DrawRoundRect(border, pr, 3.f, nullptr, (sel || hov) ? 1.15f : 0.85f);
+          const IText chTxt(9.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+          const std::string fitCh =
+            FitTextToWidth(g, chTxt, mSnap.channelLabels[static_cast<size_t>(c)].c_str(), pr.W() - 4.f);
+          g.DrawText(chTxt, fitCh.c_str(), IRECT(pr.L, pr.T + 1.f, pr.R, pr.B));
+        }
+      }
+    }
+
+    // Action buttons: [ PIN A / PIN A x ] [ PIN B / PIN B x ] [ EDIT RIG > ]
     const auto ref = InspectedAmpRef();
-    const bool isA = ref.isCustom ? (mSnap.pinACustomId == ref.customId)
-                                  : (mSnap.pinACustomId.empty() && mSnap.pinAFactoryIdx == ref.factoryIdx);
-    const bool isB = ref.isCustom ? (mSnap.pinBCustomId == ref.customId)
-                                  : (mSnap.pinBCustomId.empty() && mSnap.pinBFactoryIdx == ref.factoryIdx);
+    const bool isA = mSnap.hasPinA
+                     && (ref.isCustom ? (mSnap.pinACustomId == ref.customId)
+                                      : (mSnap.pinACustomId.empty() && mSnap.pinAFactoryIdx == ref.factoryIdx));
+    const bool isB = mSnap.hasPinB
+                     && (ref.isCustom ? (mSnap.pinBCustomId == ref.customId)
+                                      : (mSnap.pinBCustomId.empty() && mSnap.pinBFactoryIdx == ref.factoryIdx));
 
     auto drawBtn = [&](const IRECT& r, const char* lbl, bool active, bool teal, bool hov) {
       const IColor fill = active ? (teal ? IColor(72, 48, 125, 118) : VoLumColors::SEL_BG)
@@ -769,11 +983,11 @@ private:
       g.FillRoundRect(fill, r, 3.f);
       g.DrawRoundRect(border, r, 3.f, nullptr, (active || hov) ? 1.2f : 1.f);
       g.DrawText(
-        IText(9.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl, IRECT(r.L, r.T + 1.f, r.R, r.B));
+        IText(9.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl, IRECT(r.L, r.T + 1.f, r.R, r.B));
     };
 
-    drawBtn(mGeom.dossierPinA.As<IRECT>(), isA ? "PIN A *" : "PIN A", isA, false, mHover.kind == HoverKind::PinA);
-    drawBtn(mGeom.dossierPinB.As<IRECT>(), isB ? "PIN B *" : "PIN B", isB, true, mHover.kind == HoverKind::PinB);
+    drawBtn(mGeom.dossierPinA.As<IRECT>(), isA ? "UNPIN A" : "PIN A", isA, false, mHover.kind == HoverKind::PinA);
+    drawBtn(mGeom.dossierPinB.As<IRECT>(), isB ? "UNPIN B" : "PIN B", isB, true, mHover.kind == HoverKind::PinB);
     drawBtn(mGeom.dossierEditBtn.As<IRECT>(), "EDIT RIG >", true, false, mHover.kind == HoverKind::EditRig);
   }
 
@@ -821,6 +1035,7 @@ private:
         continue;
 
       const bool sel = (mSnap.activeCustomIdx == i);
+      const bool supSel = (mSnap.dualActive && mSnap.supportCustomIdx == i);
       const bool hov = ((mHover.kind == HoverKind::CustomRow || mHover.kind == HoverKind::CustomEdit
                          || mHover.kind == HoverKind::CustomDelete)
                         && mHover.idx == i);
@@ -830,6 +1045,12 @@ private:
         g.FillRoundRect(VoLumColors::ITEM_SEL_BG, row, 3.f);
         g.DrawRoundRect(VoLumColors::ITEM_SEL_BORDER, row, 3.f);
         g.FillRect(VoLumColors::GOLD, IRECT(row.L, row.T + 2.f, row.L + 2.5f, row.B - 2.f));
+      }
+      else if (supSel)
+      {
+        g.FillRoundRect(IColor(42, 48, 125, 118), row, 3.f);
+        g.DrawRoundRect(VoLumColors::TEAL, row, 3.f);
+        g.FillRect(VoLumColors::TEAL, IRECT(row.L, row.T + 2.f, row.L + 2.5f, row.B - 2.f));
       }
       else if (hov)
       {
@@ -851,8 +1072,8 @@ private:
       const IRECT binR = CustomBinRect(row);
       const float nameRight = showActions ? (penR.L - 4.f) : (row.R - 6.f);
       const IRECT nameR(thumb.R + 6.f, row.T + 1.f, nameRight, row.B);
-      const IText nt(
-        10.5f, sel ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+      const IText nt(10.5f, sel ? VoLumColors::TEXT_BRIGHT : (supSel ? VoLumColors::TEAL : VoLumColors::TEXT_MED),
+                     "Josefin-Bold", EAlign::Near, EVAlign::Middle);
       const std::string fit = FitTextToWidth(g, nt, mSnap.customNames[static_cast<size_t>(i)].c_str(), nameR.W());
       g.DrawText(nt, fit.c_str(), nameR);
 
@@ -894,7 +1115,7 @@ private:
     const IRECT padR(holdR.L + 5.f, holdR.T + 4.f, holdR.L + 19.f, holdR.B - 4.f);
     volum::build_b::glyphs::DrawPadlock(
       g, padR, allLocked || partial, allLocked ? VoLumColors::GOLD : IColor(255, 166, 152, 134));
-    g.DrawText(IText(8.5f, allLocked ? VoLumColors::GOLD : VoLumColors::TEXT_MED, "Josefin-Bold", EAlign::Center,
+    g.DrawText(IText(9.5f, allLocked ? VoLumColors::GOLD : VoLumColors::TEXT_MED, "Josefin-Bold", EAlign::Center,
                      EVAlign::Middle),
                allLocked ? "PEDALS HELD" : "HOLD PEDALS", IRECT(padR.R + 2.f, holdR.T + 1.f, holdR.R - 3.f, holdR.B));
 
@@ -903,13 +1124,13 @@ private:
       {
         g.FillRoundRect(IColor(120, 10, 11, 16), r, 2.5f);
         g.DrawRoundRect(IColor(32, 200, 162, 78), r, 2.5f, nullptr, 0.8f);
-        g.DrawText(IText(7.5f, IColor(90, 166, 149, 124), "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl,
+        g.DrawText(IText(8.f, IColor(90, 166, 149, 124), "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl,
                    IRECT(r.L, r.T + 0.5f, r.R, r.B));
         return;
       }
       g.FillRoundRect(hov ? IColor(92, 48, 125, 118) : IColor(60, 48, 125, 118), r, 2.5f);
       g.DrawRoundRect(VoLumColors::TEAL, r, 2.5f, nullptr, 1.f);
-      g.DrawText(IText(7.5f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl,
+      g.DrawText(IText(8.f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle), lbl,
                  IRECT(r.L, r.T + 0.5f, r.R, r.B));
     };
     drawMiniStore(mGeom.auditionStorePreBtn.As<IRECT>(), "SAVE PRE", mSnap.preLocked && mSnap.preDirty,
@@ -923,25 +1144,33 @@ private:
       const auto u = static_cast<RackUnit>(i);
       const IRECT cr = mGeom.auditionChips[static_cast<size_t>(i)].As<IRECT>();
       const bool on = mSnap.fxActive[static_cast<size_t>(i)];
+      const bool armedEmpty = mSnap.fxArmedEmpty[static_cast<size_t>(i)];
+      const bool sounding = on && !armedEmpty;
       const bool hov = (mHover.kind == HoverKind::AuditionChip && mHover.idx == i);
       const IColor accent = RackUnitHasCapturePicker(u) ? VoLumColors::TEAL : VoLumColors::AMBER;
 
       g.FillRoundRect(
-        on ? accent.WithOpacity(0.18f) : (hov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK), cr, 3.5f);
-      g.DrawRoundRect(on ? accent : (hov ? VoLumColors::GOLD_DIM : IColor(52, 200, 162, 78)), cr, 3.5f, nullptr,
-                      (on || hov) ? 1.2f : 0.9f);
+        sounding ? accent.WithOpacity(0.18f) : (hov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK), cr, 3.5f);
+      const IColor border =
+        sounding ? accent
+                 : (armedEmpty ? VoLumColors::TEAL_DIM : (hov ? VoLumColors::GOLD_DIM : IColor(52, 200, 162, 78)));
+      g.DrawRoundRect(border, cr, 3.5f, nullptr, (sounding || hov) ? 1.2f : 0.9f);
 
-      // Top LED bar
-      if (on)
+      // Top LED bar (solid when sounding, hollow outline when armed-empty)
+      if (sounding)
         g.FillRoundRect(accent, IRECT(cr.L + 8.f, cr.T + 3.f, cr.R - 8.f, cr.T + 5.5f), 1.f);
+      else if (armedEmpty)
+        g.DrawRoundRect(
+          VoLumColors::TEAL_DIM, IRECT(cr.L + 8.f, cr.T + 3.f, cr.R - 8.f, cr.T + 5.5f), 1.f, nullptr, 0.9f);
 
-      g.DrawText(IText(9.5f, on ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center,
-                       EVAlign::Middle),
-                 RackUnitName(u), IRECT(cr.L + 2.f, cr.T + 8.f, cr.R - 2.f, cr.T + 25.f));
+      g.DrawText(
+        IText(10.f, sounding ? VoLumColors::TEXT_BRIGHT : (armedEmpty ? VoLumColors::TEAL_DIM : VoLumColors::CREAM_DIM),
+              "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+        RackUnitName(u), IRECT(cr.L + 2.f, cr.T + 8.f, cr.R - 2.f, cr.T + 25.f));
 
       const std::string& sub = mSnap.fxSubTag[static_cast<size_t>(i)];
-      const IText subTxt(
-        8.f, on ? accent : IColor(145, 166, 149, 124), "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+      const IText subTxt(9.f, sounding ? accent : (armedEmpty ? VoLumColors::TEAL_DIM : IColor(145, 166, 149, 124)),
+                         "Josefin-Bold", EAlign::Center, EVAlign::Middle);
       const IRECT subR(cr.L + 3.f, cr.T + 25.f, cr.R - 3.f, cr.B - 3.f);
       const std::string fitSub = FitTextToWidth(g, subTxt, sub.empty() ? (on ? "ON" : "OFF") : sub.c_str(), subR.W());
       g.DrawText(subTxt, fitSub.c_str(), subR);

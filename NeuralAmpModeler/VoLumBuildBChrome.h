@@ -18,6 +18,7 @@
 #include "VoLumSonicAtlasCatalog.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -257,7 +258,7 @@ public:
       }
       const IColor ink = active ? VoLumColors::GOLD : (hovered ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
       g.DrawText(
-        IText(9.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label, IRECT(r.L, r.T + 1.f, r.R, r.B));
+        IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label, IRECT(r.L, r.T + 1.f, r.R, r.B));
     };
 
     drawSeg(atlasR, "SONIC ATLAS", mAtlasOpen, mHoverSeg == 0);
@@ -321,7 +322,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Instant A <-> B Amp Compare button
+// Instant A/B Amp Compare button with explicit target amp readout
 // ---------------------------------------------------------------------------
 class VoLumCompareABControl : public IControl
 {
@@ -334,45 +335,66 @@ public:
   {
   }
 
-  // activeSlot: 0 = A active, 1 = B active, -1 = neither
-  void SetState(int activeSlot, const std::string& nameA, const std::string& nameB)
+  // targetName: amp that clicking A/B will jump to (empty when !canCompare).
+  // activePinSlot: 0 = currently on pinned A, 1 = on pinned B, -1 = unpinned/other.
+  void SetState(bool canCompare, const std::string& targetName, const std::string& tooltip, bool pinned,
+                int activePinSlot)
   {
-    if (mActiveSlot == activeSlot && mNameA == nameA && mNameB == nameB)
+    if (mCanCompare == canCompare && mTargetName == targetName && mTooltipText == tooltip && mPinned == pinned
+        && mActivePinSlot == activePinSlot)
       return;
-    mActiveSlot = activeSlot;
-    mNameA = nameA;
-    mNameB = nameB;
+    mCanCompare = canCompare;
+    mTargetName = targetName;
+    mTooltipText = tooltip;
+    mPinned = pinned;
+    mActivePinSlot = activePinSlot;
+    if (mHovered)
+      SetTooltip(mTooltipText.c_str());
     SetDirty(false);
   }
 
   void Draw(IGraphics& g) override
   {
-    g.FillRoundRect(mHovered ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK, mRECT, 4.f);
-    g.DrawRoundRect(mHovered ? VoLumColors::GOLD : VoLumColors::FRAME, mRECT, 4.f, nullptr, mHovered ? 1.2f : 1.f);
+    const bool hot = mHovered && mCanCompare;
+    const IColor bg = hot ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK;
+    const IColor border =
+      !mCanCompare
+        ? IColor(48, 200, 162, 78)
+        : (hot ? VoLumColors::GOLD
+               : (mPinned ? (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD) : VoLumColors::FRAME));
+    g.FillRoundRect(bg, mRECT, 4.f);
+    g.DrawRoundRect(border, mRECT, 4.f, nullptr, hot ? 1.25f : 1.f);
 
     const float pad = 3.f;
-    const float badgeW = 24.f;
-    const IRECT aRect(mRECT.L + pad, mRECT.T + pad, mRECT.L + pad + badgeW, mRECT.B - pad);
-    const IRECT bRect(mRECT.R - pad - badgeW, mRECT.T + pad, mRECT.R - pad, mRECT.B - pad);
-    const IRECT arrowRect(aRect.R + 4.f, mRECT.T + 4.f, bRect.L - 4.f, mRECT.B - 4.f);
+    const IRECT badgeR(mRECT.L + pad, mRECT.T + pad, mRECT.L + pad + 34.f, mRECT.B - pad);
+    const IColor badgeFill =
+      !mCanCompare
+        ? IColor(255, 16, 16, 22)
+        : (mActivePinSlot == 1 ? IColor(72, 48, 125, 118) : (mPinned ? VoLumColors::SEL_BG : IColor(36, 200, 162, 78)));
+    const IColor badgeBorder =
+      !mCanCompare ? IColor(42, 200, 162, 78) : (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD);
+    const IColor badgeInk =
+      !mCanCompare ? IColor(115, 166, 149, 124) : (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD);
+    g.FillRoundRect(badgeFill, badgeR, 3.f);
+    g.DrawRoundRect(badgeBorder, badgeR, 3.f, nullptr, mPinned ? 1.15f : 0.85f);
+    g.DrawText(IText(10.f, badgeInk, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "A/B",
+               IRECT(badgeR.L, badgeR.T + 1.f, badgeR.R, badgeR.B));
 
-    // Slot A badge (Gold)
-    const bool aOn = (mActiveSlot == 0);
-    g.FillRoundRect(aOn ? VoLumColors::SEL_BG : IColor(255, 16, 16, 22), aRect, 3.f);
-    g.DrawRoundRect(aOn ? VoLumColors::GOLD : IColor(60, 200, 162, 78), aRect, 3.f, nullptr, aOn ? 1.2f : 0.8f);
-    g.DrawText(
-      IText(10.5f, aOn ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-      "A", IRECT(aRect.L, aRect.T + 1.f, aRect.R, aRect.B));
+    // Pin indicator dot when explicit A or B pin is active
+    const float textRight = mPinned ? (mRECT.R - 13.f) : (mRECT.R - 6.f);
+    if (mPinned)
+    {
+      const IColor pinCol = (mActivePinSlot == 1) ? VoLumColors::TEAL : VoLumColors::GOLD;
+      g.FillCircle(pinCol, mRECT.R - 7.f, mRECT.MH(), 2.4f);
+    }
 
-    // Slot B badge (Teal)
-    const bool bOn = (mActiveSlot == 1);
-    g.FillRoundRect(bOn ? IColor(72, 48, 125, 118) : IColor(255, 16, 16, 22), bRect, 3.f);
-    g.DrawRoundRect(bOn ? VoLumColors::TEAL : IColor(60, 91, 196, 196), bRect, 3.f, nullptr, bOn ? 1.2f : 0.8f);
-    g.DrawText(
-      IText(10.5f, bOn ? VoLumColors::TEAL : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-      "B", IRECT(bRect.L, bRect.T + 1.f, bRect.R, bRect.B));
-
-    volum::build_b::glyphs::DrawCompareArrows(g, arrowRect, mHovered ? VoLumColors::GOLD : VoLumColors::GOLD_DIM);
+    const IRECT nameR(badgeR.R + 5.f, mRECT.T + 1.f, textRight, mRECT.B);
+    const IColor nameCol =
+      !mCanCompare ? IColor(110, 166, 149, 124) : (hot ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD);
+    const IText nameTxt(10.5f, nameCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const std::string raw = mCanCompare && !mTargetName.empty() ? mTargetName : "\xE2\x80\x94";
+    const std::string fit = FitTextToWidth(mTargetMemo, g, nameTxt, raw.c_str(), nameR.W());
+    g.DrawText(nameTxt, fit.c_str(), nameR);
   }
 
   void OnMouseDown(float, float, const IMouseMod&) override
@@ -380,7 +402,7 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
-    if (mCallback)
+    if (mCanCompare && mCallback)
       mCallback();
   }
 
@@ -395,10 +417,7 @@ public:
     if (!mHovered)
     {
       mHovered = true;
-      std::string tip = "A/B Compare";
-      if (!mNameA.empty() && !mNameB.empty())
-        tip = "Compare A (" + mNameA + ") <-> B (" + mNameB + ")";
-      SetTooltip(tip.c_str());
+      SetTooltip(mTooltipText.empty() ? "Visit another amp to enable A/B compare" : mTooltipText.c_str());
       SetDirty(false);
     }
   }
@@ -414,10 +433,13 @@ public:
   }
 
 private:
-  int mActiveSlot = 0;
-  std::string mNameA;
-  std::string mNameB;
+  bool mCanCompare = false;
+  std::string mTargetName;
+  std::string mTooltipText;
+  bool mPinned = false;
+  int mActivePinSlot = -1;
   bool mHovered = false;
+  volum::textfit::Memo mTargetMemo;
   CompareCallback mCallback;
   volum::ui::SecondPressGate mSecondPress;
 };
@@ -466,14 +488,14 @@ public:
     const IRECT subR(textArea.L, mRECT.T + 17.f, textArea.R, mRECT.B - 1.f);
     const IColor subCol =
       mSupportFocused ? VoLumColors::TEAL_DIM : (mIsCustom ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::CREAM_DIM);
-    const IText subTxt(8.5f, subCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const IText subTxt(9.5f, subCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
     const std::string fitSub = FitTextToWidth(mSubMemo, g, subTxt, mSubtitle.c_str(), subR.W());
     g.DrawText(subTxt, fitSub.c_str(), subR);
 
     // [ ATLAS ] pill button
     g.FillRoundRect(mHoverBtn ? VoLumColors::SEL_BG : IColor(24, 200, 162, 78), btn, 3.f);
     g.DrawRoundRect(mHoverBtn ? VoLumColors::GOLD : VoLumColors::FRAME, btn, 3.f, nullptr, mHoverBtn ? 1.25f : 1.f);
-    g.DrawText(IText(9.5f, mHoverBtn ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD, "Josefin-Bold", EAlign::Center,
+    g.DrawText(IText(10.f, mHoverBtn ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD, "Josefin-Bold", EAlign::Center,
                      EVAlign::Middle),
                "ATLAS", IRECT(btn.L, btn.T + 1.f, btn.R, btn.B));
   }
@@ -581,7 +603,9 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Gain Compass: 15 gain-ordered clickable amp dots (CLEAN -----> HI-GAIN)
+// Gain Compass: 15 gain-ordered clickable & sweepable amp dots (CLEAN -> HI-GAIN)
+// Mirrors the focused lane (MAIN = gold, Dual SUPPORT = teal), previews hovered
+// amp name + voice without loading, and supports held-sweep ~85ms dwell loads.
 // ---------------------------------------------------------------------------
 class VoLumGainCompassControl : public IControl
 {
@@ -594,14 +618,17 @@ public:
   {
   }
 
-  void SetState(int activeFactoryIdx, bool isCustomActive, int pinAFactoryIdx, int pinBFactoryIdx,
-                const std::string& customName)
+  void SetState(int activeFactoryIdx, bool isCustomActive, bool supportFocused, bool supportEmpty, int pinAFactoryIdx,
+                int pinBFactoryIdx, const std::string& customName)
   {
-    if (mActiveFactoryIdx == activeFactoryIdx && mIsCustomActive == isCustomActive && mPinAFactoryIdx == pinAFactoryIdx
-        && mPinBFactoryIdx == pinBFactoryIdx && mCustomName == customName)
+    if (mActiveFactoryIdx == activeFactoryIdx && mIsCustomActive == isCustomActive && mSupportFocused == supportFocused
+        && mSupportEmpty == supportEmpty && mPinAFactoryIdx == pinAFactoryIdx && mPinBFactoryIdx == pinBFactoryIdx
+        && mCustomName == customName)
       return;
     mActiveFactoryIdx = activeFactoryIdx;
     mIsCustomActive = isCustomActive;
+    mSupportFocused = supportFocused;
+    mSupportEmpty = supportEmpty;
     mPinAFactoryIdx = pinAFactoryIdx;
     mPinBFactoryIdx = pinBFactoryIdx;
     mCustomName = customName;
@@ -611,81 +638,94 @@ public:
   void Draw(IGraphics& g) override
   {
     DrawPanelDepth(g, mRECT, 3.f);
-    g.DrawRoundRect(VoLumColors::FRAME, mRECT, 3.f, nullptr, 1.f);
+    const IColor laneAccent = mSupportFocused ? VoLumColors::TEAL : VoLumColors::GOLD;
+    g.DrawRoundRect(
+      mSupportFocused ? VoLumColors::TEAL : VoLumColors::FRAME, mRECT, 3.f, nullptr, mSupportFocused ? 1.25f : 1.f);
 
-    // Top row: CLEAN | Hovered or Active Amp Name | HI-GAIN
-    const IRECT topRow(mRECT.L + 8.f, mRECT.T + 3.f, mRECT.R - 8.f, mRECT.T + 16.f);
-    g.DrawText(IText(8.f, VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "CLEAN", topRow);
-    g.DrawText(IText(8.f, VoLumColors::AMBER, "Josefin-Bold", EAlign::Far, EVAlign::Middle), "HI-GAIN", topRow);
+    // Top row: CLEAN | Hovered/Swept or Focused-Lane Amp Readout | HI-GAIN
+    const IRECT topRow(mRECT.L + 7.f, mRECT.T + 2.f, mRECT.R - 7.f, mRECT.T + 17.f);
+    g.DrawText(IText(9.f, VoLumColors::TEAL_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "CLEAN", topRow);
+    g.DrawText(IText(9.f, VoLumColors::AMBER, "Josefin-Bold", EAlign::Far, EVAlign::Middle), "HI-GAIN", topRow);
 
+    const int previewPos = mDragging ? mDragPos : mHoveredPos;
     std::string midLabel;
-    IColor midCol = VoLumColors::GOLD;
-    if (mHoveredPos >= 0 && mHoveredPos < volum::kAmpCount)
+    IColor midCol = laneAccent;
+    if (previewPos >= 0 && previewPos < volum::kAmpCount)
     {
-      const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(mHoveredPos)];
-      midLabel = volum::atlas::MetaForAmp(ampIdx).shortName;
+      const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(previewPos)];
+      const auto& meta = volum::atlas::MetaForAmp(ampIdx);
+      midLabel = std::string(meta.shortName) + " \xC2\xB7 " + meta.voice;
       midCol = VoLumColors::TEXT_BRIGHT;
+    }
+    else if (mSupportFocused && mSupportEmpty)
+    {
+      midLabel = "SUP: Choose support amp";
+      midCol = VoLumColors::TEAL;
     }
     else if (mIsCustomActive)
     {
-      midLabel = mCustomName.empty() ? "Custom Amp" : ("Custom: " + mCustomName);
-      midCol = VoLumColors::CUSTOM_ART_BRIGHT;
+      const std::string base = mCustomName.empty() ? "Custom Amp" : mCustomName;
+      midLabel = (mSupportFocused ? "SUP: " : "Custom: ") + base;
+      midCol = mSupportFocused ? VoLumColors::TEAL : VoLumColors::CUSTOM_ART_BRIGHT;
     }
     else if (mActiveFactoryIdx >= 0 && mActiveFactoryIdx < volum::kAmpCount)
     {
-      midLabel = volum::atlas::MetaForAmp(mActiveFactoryIdx).shortName;
-      midCol = VoLumColors::GOLD;
+      const auto& meta = volum::atlas::MetaForAmp(mActiveFactoryIdx);
+      midLabel = (mSupportFocused ? "SUP: " : "") + std::string(meta.shortName);
+      midCol = laneAccent;
     }
 
-    const IRECT midR(mRECT.L + 58.f, mRECT.T + 3.f, mRECT.R - 58.f, mRECT.T + 16.f);
-    const IText midTxt(9.f, midCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    const IRECT midR(mRECT.L + 50.f, mRECT.T + 2.f, mRECT.R - 52.f, mRECT.T + 17.f);
+    const IText midTxt(9.5f, midCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
     const std::string fitMid = FitTextToWidth(mLabelMemo, g, midTxt, midLabel.c_str(), midR.W());
     g.DrawText(midTxt, fitMid.c_str(), midR);
 
-    // Bottom spectrum rail + 15 clickable dots
-    const float railY = mRECT.B - 12.f;
+    // Bottom spectrum rail + 15 clickable / sweepable dots
+    const float railY = mRECT.B - 11.f;
     const float x0 = DotX(0);
     const float x1 = DotX(volum::kAmpCount - 1);
     g.PathClear();
     g.PathMoveTo(x0, railY);
     g.PathLineTo(x1, railY);
     g.PathStroke(IPattern::CreateLinearGradient(
-                   x0, railY, x1, railY, {{IColor(110, 91, 196, 196), 0.f}, {IColor(140, 232, 168, 92), 1.f}}),
-                 1.5f);
+                   x0, railY, x1, railY, {{IColor(115, 91, 196, 196), 0.f}, {IColor(150, 232, 168, 92), 1.f}}),
+                 1.6f);
 
     for (int pos = 0; pos < volum::kAmpCount; ++pos)
     {
       const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(pos)];
       const float cx = DotX(pos);
-      const bool active = (!mIsCustomActive && ampIdx == mActiveFactoryIdx);
-      const bool hovered = (pos == mHoveredPos);
-      const bool isPinA = (ampIdx == mPinAFactoryIdx);
-      const bool isPinB = (ampIdx == mPinBFactoryIdx);
+      const bool active = (!mIsCustomActive && !(mSupportFocused && mSupportEmpty) && ampIdx == mActiveFactoryIdx);
+      const bool hovered = (pos == previewPos);
+      const bool isPinA = (!mSupportFocused && ampIdx == mPinAFactoryIdx);
+      const bool isPinB = (!mSupportFocused && ampIdx == mPinBFactoryIdx);
 
       if (active)
       {
-        DrawSoftGlowCircle(g, cx, railY, 9.f, IColor(95, 252, 222, 145));
-        g.FillCircle(VoLumColors::GOLD, cx, railY, 4.8f);
-        g.DrawCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 4.8f, nullptr, 1.f);
+        const IColor glow = mSupportFocused ? IColor(95, 91, 196, 196) : IColor(95, 252, 222, 145);
+        DrawSoftGlowCircle(g, cx, railY, 9.5f, glow);
+        g.FillCircle(laneAccent, cx, railY, 5.0f);
+        g.DrawCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 5.0f, nullptr, 1.05f);
       }
       else if (hovered)
       {
-        g.FillCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 4.2f);
-        g.DrawCircle(VoLumColors::GOLD, cx, railY, 5.5f, nullptr, 1.f);
+        DrawSoftGlowCircle(g, cx, railY, 8.5f, mSupportFocused ? IColor(70, 91, 196, 196) : IColor(70, 232, 168, 92));
+        g.FillCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 4.4f);
+        g.DrawCircle(laneAccent, cx, railY, 5.8f, nullptr, 1.1f);
       }
       else
       {
         const float t = static_cast<float>(pos) / static_cast<float>(volum::kAmpCount - 1);
         const IColor dotCol(
-          220, static_cast<int>(120 + 112 * t), static_cast<int>(185 - 20 * t), static_cast<int>(188 - 102 * t));
-        g.FillCircle(dotCol, cx, railY, 3.0f);
+          225, static_cast<int>(120 + 112 * t), static_cast<int>(185 - 20 * t), static_cast<int>(188 - 102 * t));
+        g.FillCircle(dotCol, cx, railY, 3.2f);
       }
 
       // Subtle pin marker tick below dot for A (gold) / B (teal)
       if (isPinA || isPinB)
       {
         const IColor pCol = isPinA ? VoLumColors::GOLD : VoLumColors::TEAL;
-        g.FillCircle(pCol, cx, railY + 7.f, 1.6f);
+        g.FillCircle(pCol, cx, railY + 7.f, 1.7f);
       }
     }
   }
@@ -695,16 +735,64 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
-    const int pos = HitDot(x, y);
-    if (pos >= 0 && pos < volum::kAmpCount && mSelectAmp)
+    const int pos = HitDot(x, y, false);
+    if (pos >= 0 && pos < volum::kAmpCount)
+    {
+      mDragging = true;
+      mDragPos = pos;
+      mHoveredPos = pos;
+      mLastLoadedDragPos = -1;
+      mDragPosSince = std::chrono::steady_clock::now();
+      SetDirty(false);
+    }
+  }
+
+  void OnMouseDrag(float x, float y, float, float, const IMouseMod&) override
+  {
+    if (!mDragging)
+      return;
+    const int pos = HitDot(x, y, true);
+    if (pos < 0 || pos >= volum::kAmpCount)
+      return;
+    const auto now = std::chrono::steady_clock::now();
+    if (pos != mDragPos)
+    {
+      mDragPos = pos;
+      mHoveredPos = pos;
+      mDragPosSince = now;
+      SetDirty(false);
+      return;
+    }
+    if (pos != mLastLoadedDragPos)
+    {
+      const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - mDragPosSince).count();
+      if (elapsedMs >= kSweepDwellMs && mSelectAmp)
+      {
+        mLastLoadedDragPos = pos;
+        mSelectAmp(volum::atlas::kGainOrder[static_cast<size_t>(pos)]);
+      }
+    }
+  }
+
+  void OnMouseUp(float, float, const IMouseMod&) override
+  {
+    if (!mDragging)
+      return;
+    mDragging = false;
+    const int pos = mDragPos;
+    const int lastLoaded = mLastLoadedDragPos;
+    mDragPos = -1;
+    mLastLoadedDragPos = -1;
+    if (pos >= 0 && pos < volum::kAmpCount && pos != lastLoaded && mSelectAmp)
       mSelectAmp(volum::atlas::kGainOrder[static_cast<size_t>(pos)]);
+    SetDirty(false);
   }
 
   void OnMouseDblClick(float, float, const IMouseMod&) override { (void)mSecondPress.Take(); }
 
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
-    const int pos = HitDot(x, y);
+    const int pos = HitDot(x, y, false);
     if (pos != mHoveredPos)
     {
       mHoveredPos = pos;
@@ -712,12 +800,14 @@ public:
       {
         const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(pos)];
         const auto& meta = volum::atlas::MetaForAmp(ampIdx);
-        std::string tip = std::string(volum::kAmps[ampIdx].displayName) + " - " + meta.voice;
+        std::string tip = std::string(mSupportFocused ? "[SUPPORT] " : "") + volum::kAmps[ampIdx].displayName + " - "
+                          + meta.voice + " (click or sweep-pause to load)";
         SetTooltip(tip.c_str());
       }
       else
       {
-        SetTooltip("Gain Compass: click any dot to jump directly to an amp (Clean -> Hi-Gain)");
+        SetTooltip(mSupportFocused ? "Gain Compass (SUPPORT lane): click or drag-pause to assign support amp"
+                                   : "Gain Compass: click or drag-pause to jump cleanly across Clean -> Hi-Gain");
       }
       SetDirty(false);
     }
@@ -725,7 +815,7 @@ public:
 
   void OnMouseOut() override
   {
-    if (mHoveredPos != -1)
+    if (mHoveredPos != -1 && !mDragging)
     {
       mHoveredPos = -1;
       SetTooltip("");
@@ -734,6 +824,8 @@ public:
   }
 
 private:
+  static constexpr int64_t kSweepDwellMs = 85;
+
   float DotX(int pos) const
   {
     const float pad = 16.f;
@@ -741,12 +833,12 @@ private:
     return mRECT.L + pad + span * (static_cast<float>(pos) / static_cast<float>(volum::kAmpCount - 1));
   }
 
-  int HitDot(float x, float y) const
+  int HitDot(float x, float y, bool allowVerticalSlop) const
   {
-    if (y < mRECT.T + 12.f || y > mRECT.B)
+    if (!allowVerticalSlop && (y < mRECT.T + 10.f || y > mRECT.B))
       return -1;
     int best = -1;
-    float bestDist = 14.f;
+    float bestDist = allowVerticalSlop ? 1e6f : 14.f;
     for (int pos = 0; pos < volum::kAmpCount; ++pos)
     {
       const float d = std::abs(x - DotX(pos));
@@ -761,10 +853,16 @@ private:
 
   int mActiveFactoryIdx = 0;
   bool mIsCustomActive = false;
-  int mPinAFactoryIdx = 14;
-  int mPinBFactoryIdx = 3;
+  bool mSupportFocused = false;
+  bool mSupportEmpty = false;
+  int mPinAFactoryIdx = -1;
+  int mPinBFactoryIdx = -1;
   std::string mCustomName;
   int mHoveredPos = -1;
+  bool mDragging = false;
+  int mDragPos = -1;
+  int mLastLoadedDragPos = -1;
+  std::chrono::steady_clock::time_point mDragPosSince{};
   volum::textfit::Memo mLabelMemo;
   SelectAmpCallback mSelectAmp;
   volum::ui::SecondPressGate mSecondPress;
@@ -792,11 +890,11 @@ public:
   }
 
   void SetState(int preActiveCount, int postActiveCount, bool preLocked, bool postLocked, bool dualActive,
-                bool atlasOpen, bool expandedIsPre)
+                bool atlasOpen, int expandedSection /*-1=none, 0=pre, 1=post*/)
   {
     if (mPreCount == preActiveCount && mPostCount == postActiveCount && mPreLocked == preLocked
         && mPostLocked == postLocked && mDualActive == dualActive && mAtlasOpen == atlasOpen
-        && mExpandedIsPre == expandedIsPre)
+        && mExpandedSection == expandedSection)
       return;
     mPreCount = preActiveCount;
     mPostCount = postActiveCount;
@@ -804,7 +902,7 @@ public:
     mPostLocked = postLocked;
     mDualActive = dualActive;
     mAtlasOpen = atlasOpen;
-    mExpandedIsPre = expandedIsPre;
+    mExpandedSection = expandedSection;
     SetDirty(false);
   }
 
@@ -815,7 +913,7 @@ public:
 
     // "IN" meter header (actual VoLumMeterControl sits right below this label)
     const IRECT inLbl(mRECT.L + 4.f, mRECT.T + 5.f, mRECT.R - 4.f, mRECT.T + 19.f);
-    g.DrawText(IText(9.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "IN", inLbl);
+    g.DrawText(IText(10.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "IN", inLbl);
 
     // Signal flow vertical connectors
     const float cx = mRECT.MW();
@@ -827,29 +925,37 @@ public:
     drawArrowDown(mFlowPre.B + 1.f, mFlowAmp.T - 1.f, mPreCount > 0 ? VoLumColors::AMBER : VoLumColors::FRAME);
     drawArrowDown(mFlowAmp.B + 1.f, mFlowPost.T - 1.f, mPostCount > 0 ? VoLumColors::AMBER : VoLumColors::FRAME);
 
-    auto drawFlowBadge = [&](const IRECT& r, const std::string& txt, bool lit, bool accentTeal, bool hovered) {
+    // Strictly lit amber ONLY when DSP effects in that stage are actually active!
+    // An open drawer on an all-off section gets only a quiet border cue, never amber fill.
+    auto drawFlowBadge = [&](const IRECT& r, const std::string& txt, bool lit, bool drawerFocused, bool accentTeal,
+                             bool hovered) {
       const IColor fill =
         accentTeal ? IColor(68, 48, 125, 118)
                    : (lit ? IColor(52, 232, 168, 92) : (hovered ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK));
       const IColor border =
-        accentTeal ? VoLumColors::TEAL
-                   : (lit ? VoLumColors::AMBER : (hovered ? VoLumColors::GOLD_DIM : VoLumColors::BTN_OFF_BORDER));
-      const IColor ink = accentTeal ? VoLumColors::TEAL : (lit ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
+        accentTeal
+          ? VoLumColors::TEAL
+          : (lit
+               ? VoLumColors::AMBER
+               : (hovered ? VoLumColors::GOLD : (drawerFocused ? VoLumColors::GOLD_DIM : VoLumColors::BTN_OFF_BORDER)));
+      const IColor ink = accentTeal ? VoLumColors::TEAL
+                                    : (lit ? VoLumColors::TEXT_BRIGHT
+                                           : (drawerFocused ? VoLumColors::TEXT_MED : VoLumColors::CREAM_DIM));
       g.FillRoundRect(fill, r, 3.f);
       g.DrawRoundRect(border, r, 3.f, nullptr, hovered ? 1.25f : 1.f);
-      g.DrawText(
-        IText(9.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), txt.c_str(), IRECT(r.L, r.T + 1.f, r.R, r.B));
+      g.DrawText(IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), txt.c_str(),
+                 IRECT(r.L, r.T + 1.f, r.R, r.B));
     };
 
     char preBuf[24];
     std::snprintf(preBuf, sizeof(preBuf), mPreCount > 0 ? "PRE %d" : "PRE", mPreCount);
-    drawFlowBadge(mFlowPre, preBuf, mPreCount > 0 || (!mAtlasOpen && mExpandedIsPre), false, mHoverZone == 0);
+    drawFlowBadge(mFlowPre, preBuf, mPreCount > 0, !mAtlasOpen && mExpandedSection == 0, false, mHoverZone == 0);
 
-    drawFlowBadge(mFlowAmp, mDualActive ? "DUAL" : "AMP", true, mDualActive, mHoverZone == 1);
+    drawFlowBadge(mFlowAmp, mDualActive ? "DUAL" : "AMP", true, false, mDualActive, mHoverZone == 1);
 
     char postBuf[24];
     std::snprintf(postBuf, sizeof(postBuf), mPostCount > 0 ? "POST %d" : "POST", mPostCount);
-    drawFlowBadge(mFlowPost, postBuf, mPostCount > 0 || (!mAtlasOpen && !mExpandedIsPre), false, mHoverZone == 2);
+    drawFlowBadge(mFlowPost, postBuf, mPostCount > 0, !mAtlasOpen && mExpandedSection == 1, false, mHoverZone == 2);
 
     // Unified HOLD PEDALS master lock button
     const bool allLocked = mPreLocked && mPostLocked;
@@ -869,13 +975,13 @@ public:
       allLocked ? VoLumColors::GOLD : (partialLock ? VoLumColors::AMBER : IColor(255, 166, 152, 134));
     volum::build_b::glyphs::DrawPadlock(g, lockIcon, allLocked || partialLock, lockCol);
 
-    const IRECT line1(mHoldBtn.L + 2.f, mHoldBtn.T + 25.f, mHoldBtn.R - 2.f, mHoldBtn.T + 38.f);
+    const IRECT line1(mHoldBtn.L + 2.f, mHoldBtn.T + 24.f, mHoldBtn.R - 2.f, mHoldBtn.T + 38.f);
     const IRECT line2(mHoldBtn.L + 2.f, mHoldBtn.T + 37.f, mHoldBtn.R - 2.f, mHoldBtn.B - 3.f);
     const IColor txtCol = (allLocked || partialLock) ? VoLumColors::GOLD : VoLumColors::TEXT_DIM;
-    g.DrawText(IText(8.5f, txtCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "HOLD", line1);
+    g.DrawText(IText(10.f, txtCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "HOLD", line1);
     const char* sub = allLocked ? "LOCKED" : (mPreLocked ? "PRE ONLY" : (mPostLocked ? "POST ONLY" : "PEDALS"));
-    g.DrawText(IText(8.f, allLocked ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center,
-                     EVAlign::Middle),
+    g.DrawText(IText(9.5f, allLocked ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
+                     EAlign::Center, EVAlign::Middle),
                sub, line2);
   }
 
@@ -955,7 +1061,7 @@ private:
   bool mPostLocked = false;
   bool mDualActive = false;
   bool mAtlasOpen = false;
-  bool mExpandedIsPre = false;
+  int mExpandedSection = -1;
   int mHoverZone = -1;
   FocusSectionCallback mFocusSection;
   HoldToggleCallback mToggleHold;

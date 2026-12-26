@@ -22,6 +22,7 @@
 #include "VoLumTriptychMotifs.h"
 
 #include <array>
+#include <cmath>
 #include <functional>
 #include <string>
 
@@ -104,6 +105,7 @@ public:
   using CaptureMenuCallback = std::function<void(volum::build_b::RackUnit unit, const IRECT& anchor)>;
   using LockCallback = std::function<void(bool isPre)>;
   using StoreCallback = std::function<void(bool isPre)>;
+  using HeadlineDragCallback = std::function<void(volum::build_b::RackUnit unit, float deltaNorm, int phase)>;
 
   struct Callbacks
   {
@@ -113,6 +115,7 @@ public:
     CaptureMenuCallback onOpenCaptureMenu;
     LockCallback onToggleLock;
     StoreCallback onStore;
+    HeadlineDragCallback onDragHeadline;
   };
 
   VoLumLiveRackControl(const IRECT& bounds, Callbacks cbs)
@@ -154,13 +157,14 @@ public:
     for (int i = 0; i < kRackUnitCount; ++i)
     {
       const auto u = static_cast<RackUnit>(i);
-      const bool active = mSnap.units[static_cast<size_t>(i)].active;
-      const size_t slot = static_cast<size_t>(active ? i : (i + kRackUnitCount));
+      const auto& st = mSnap.units[static_cast<size_t>(i)];
+      const bool sounding = RackUnitHasCapturePicker(u) ? (st.active && st.captureLoaded) : st.active;
+      const size_t slot = static_cast<size_t>(sounding ? i : (i + kRackUnitCount));
       if (!g.CheckLayer(mMotifLayers[slot]))
       {
         const IRECT buildR(0.f, 0.f, 20.f, 20.f);
         g.StartLayer(this, buildR);
-        DrawEffectMotif(g, buildR, EffectFocusForRackUnit(u), !active, 0);
+        DrawEffectMotif(g, buildR, EffectFocusForRackUnit(u), !sounding, 0);
         mMotifLayers[slot] = g.EndLayer();
       }
     }
@@ -174,6 +178,23 @@ public:
     // Draw all 8 rack units
     for (int i = 0; i < kRackUnitCount; ++i)
       DrawUnit(g, static_cast<RackUnit>(i));
+
+    // When all drawers are collapsed, draw a subtle recessed studio bay prompt
+    if (!IsValidRackUnit(mSnap.expanded) && !mGeom.collapsedSpaceRect.Empty())
+    {
+      const IRECT sp = mGeom.collapsedSpaceRect.As<IRECT>();
+      DrawInsetWell(g, sp, 4.f);
+      g.DrawRoundRect(IColor(42, 200, 162, 78), sp, 4.f, nullptr, 1.f);
+      DrawCornerAccent(g, sp.L + 4.f, sp.T + 4.f, 8.f, false, false, IColor(72, 200, 162, 78));
+      DrawCornerAccent(g, sp.R - 4.f, sp.T + 4.f, 8.f, true, false, IColor(72, 200, 162, 78));
+      DrawCornerAccent(g, sp.L + 4.f, sp.B - 4.f, 8.f, false, true, IColor(72, 200, 162, 78));
+      DrawCornerAccent(g, sp.R - 4.f, sp.B - 4.f, 8.f, true, true, IColor(72, 200, 162, 78));
+      g.DrawText(IText(10.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+                 "ALL RACK DRAWERS COLLAPSED", IRECT(sp.L + 10.f, sp.MH() - 16.f, sp.R - 10.f, sp.MH() + 2.f));
+      g.DrawText(IText(9.5f, VoLumColors::CREAM_DIM, "Josefin-Sans", EAlign::Center, EVAlign::Middle),
+                 "Click any rack row to expand controls, or drag its readout to nudge",
+                 IRECT(sp.L + 10.f, sp.MH() + 2.f, sp.R - 10.f, sp.MH() + 20.f));
+    }
   }
 
   void OnMouseDown(float x, float y, const IMouseMod&) override
@@ -247,10 +268,64 @@ public:
         }
       }
 
-      // 4. Anywhere else on unit header: expand this unit
+      // 4. Direct one-axis drag on telemetry readout (plain click still expands/collapses)
+      if (mGeom.telemetryRects[static_cast<size_t>(i)].Contains(x, y))
+      {
+        mDragTelUnit = u;
+        mDragTelStartX = x;
+        mDragTelStartY = y;
+        mDragTelLastX = x;
+        mDragTelLastY = y;
+        mDragTelMoved = false;
+        return;
+      }
+
+      // 5. Anywhere else on unit header: toggle expand / collapse cleanly
       if (mCbs.onExpand)
-        mCbs.onExpand(u);
+        mCbs.onExpand((u == mSnap.expanded) ? RackUnit::None : u);
       return;
+    }
+  }
+
+  void OnMouseDrag(float x, float y, float, float, const IMouseMod& mod) override
+  {
+    using namespace volum::build_b;
+    if (!IsValidRackUnit(mDragTelUnit))
+      return;
+    if (!mDragTelMoved)
+    {
+      const float dist = std::hypot(x - mDragTelStartX, y - mDragTelStartY);
+      if (dist < 3.f)
+        return;
+      mDragTelMoved = true;
+      if (mCbs.onDragHeadline)
+        mCbs.onDragHeadline(mDragTelUnit, 0.f, 0);
+    }
+    const float deltaPx = (x - mDragTelLastX) - (y - mDragTelLastY);
+    mDragTelLastX = x;
+    mDragTelLastY = y;
+    const float sens = mod.S ? (1.f / 540.f) : (1.f / 160.f);
+    if (mCbs.onDragHeadline && std::fabs(deltaPx) > 0.01f)
+      mCbs.onDragHeadline(mDragTelUnit, deltaPx * sens, 1);
+  }
+
+  void OnMouseUp(float, float, const IMouseMod&) override
+  {
+    using namespace volum::build_b;
+    if (!IsValidRackUnit(mDragTelUnit))
+      return;
+    const RackUnit u = mDragTelUnit;
+    const bool moved = mDragTelMoved;
+    mDragTelUnit = RackUnit::None;
+    mDragTelMoved = false;
+    if (moved)
+    {
+      if (mCbs.onDragHeadline)
+        mCbs.onDragHeadline(u, 0.f, 2);
+    }
+    else if (mCbs.onExpand)
+    {
+      mCbs.onExpand((u == mSnap.expanded) ? RackUnit::None : u);
     }
   }
 
@@ -306,6 +381,7 @@ private:
     Bypass,
     ModePill,
     CaptureChip,
+    Telemetry,
     Header
   };
 
@@ -342,6 +418,8 @@ private:
           return {HoverKind::ModePill, i, m};
       if (RackUnitHasCapturePicker(u) && mGeom.CaptureChipRect(u).Contains(x, y))
         return {HoverKind::CaptureChip, i, -1};
+      if (mGeom.telemetryRects[static_cast<size_t>(i)].Contains(x, y))
+        return {HoverKind::Telemetry, i, -1};
       return {HoverKind::Header, i, -1};
     }
     return {};
@@ -365,7 +443,13 @@ private:
       case HoverKind::Bypass: SetTooltip("Toggle pedal ON / OFF"); break;
       case HoverKind::ModePill: SetTooltip("Switch effect mode and open drawer"); break;
       case HoverKind::CaptureChip: SetTooltip("Load or swap pre-amp NAM pedal capture"); break;
-      case HoverKind::Header: SetTooltip("Expand pedal controls in live rack"); break;
+      case HoverKind::Telemetry:
+        SetTooltip("Drag left/right or up/down to nudge main parameter; click to expand/collapse");
+        break;
+      case HoverKind::Header:
+        SetTooltip((mHover.unit == static_cast<int>(mSnap.expanded)) ? "Collapse pedal drawer"
+                                                                     : "Expand pedal controls in live rack");
+        break;
       default: SetTooltip(""); break;
     }
   }
@@ -378,7 +462,7 @@ private:
 
     const IRECT lblR(bar.L + 8.f, bar.T, (locked && dirty ? storeBtn.L : lockBtn.L) - 6.f, bar.B);
     g.DrawText(
-      IText(9.5f, locked ? VoLumColors::GOLD : VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle),
+      IText(10.5f, locked ? VoLumColors::GOLD : VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle),
       title, IRECT(lblR.L, lblR.T + 1.f, lblR.R, lblR.B));
 
     // Conditional teal STORE button when section is locked and modified
@@ -389,7 +473,7 @@ private:
       g.DrawRoundRect(VoLumColors::TEAL, storeBtn, 3.f, nullptr, hov ? 1.25f : 1.f);
       const IRECT iconR(storeBtn.L + 4.f, storeBtn.T + 2.f, storeBtn.L + 16.f, storeBtn.B - 2.f);
       volum::build_b::glyphs::DrawSaveDiskGlyph(g, iconR, VoLumColors::TEAL);
-      g.DrawText(IText(8.5f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "STORE",
+      g.DrawText(IText(9.5f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "STORE",
                  IRECT(iconR.R + 2.f, storeBtn.T + 1.f, storeBtn.R - 3.f, storeBtn.B));
     }
 
@@ -402,7 +486,7 @@ private:
     const IRECT padR(lockBtn.L + 4.f, lockBtn.T + 2.f, lockBtn.L + 16.f, lockBtn.B - 2.f);
     volum::build_b::glyphs::DrawPadlock(g, padR, locked, locked ? VoLumColors::GOLD : IColor(255, 152, 142, 128));
     g.DrawText(
-      IText(8.5f, locked ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+      IText(9.5f, locked ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
       locked ? "LOCKED" : (isPre ? "LOCK PRE" : "LOCK POST"),
       IRECT(padR.R + 1.f, lockBtn.T + 1.f, lockBtn.R - 2.f, lockBtn.B));
   }
@@ -413,7 +497,11 @@ private:
     const size_t idx = static_cast<size_t>(u);
     const auto& st = mSnap.units[idx];
     const bool expanded = (u == mSnap.expanded);
-    const bool hovHeader = (mHover.unit == static_cast<int>(idx) && mHover.kind == HoverKind::Header);
+    const bool isNamSlot = RackUnitHasCapturePicker(u);
+    const bool sounding = isNamSlot ? (st.active && st.captureLoaded) : st.active;
+    const bool armedEmpty = isNamSlot && st.active && !st.captureLoaded;
+    const bool hovHeader = (mHover.unit == static_cast<int>(idx)
+                            && (mHover.kind == HoverKind::Header || mHover.kind == HoverKind::Telemetry));
     const IRECT unitR = mGeom.unitRects[idx].As<IRECT>();
     const IRECT hdrR = mGeom.headerRects[idx].As<IRECT>();
 
@@ -421,41 +509,62 @@ private:
     if (expanded)
     {
       FillVGradient(g, unitR, IColor(255, 25, 25, 34), IColor(255, 14, 14, 21));
-      g.DrawRoundRect(st.active ? VoLumColors::SEL_BORDER : VoLumColors::GOLD_DIM, unitR, 4.f, nullptr, 1.25f);
+      const IColor expBorder = sounding ? (isNamSlot ? VoLumColors::TEAL : VoLumColors::SEL_BORDER)
+                                        : (armedEmpty ? VoLumColors::TEAL_DIM : VoLumColors::GOLD_DIM);
+      g.DrawRoundRect(expBorder, unitR, 4.f, nullptr, 1.25f);
     }
     else
     {
       FillVGradient(g, unitR, hovHeader ? IColor(255, 26, 26, 36) : IColor(255, 20, 20, 28), IColor(255, 13, 13, 20));
-      const IColor border =
-        st.active ? IColor(135, 232, 168, 92) : (hovHeader ? VoLumColors::GOLD_DIM : IColor(48, 200, 162, 78));
+      const IColor border = sounding ? (isNamSlot ? IColor(145, 91, 196, 196) : IColor(135, 232, 168, 92))
+                                     : (armedEmpty ? IColor(88, 91, 196, 196)
+                                                   : (hovHeader ? VoLumColors::GOLD_DIM : IColor(48, 200, 162, 78)));
       g.DrawRoundRect(border, unitR, 3.5f, nullptr, 1.f);
     }
 
-    // Active status accent bar on left edge
-    if (st.active)
+    // Active status accent bar on left edge (sounding = solid glow, armed-empty = hollow dashed cue)
+    if (sounding)
     {
-      const IColor barCol = RackUnitHasCapturePicker(u) ? VoLumColors::TEAL : VoLumColors::AMBER;
+      const IColor barCol = isNamSlot ? VoLumColors::TEAL : VoLumColors::AMBER;
       g.FillRoundRect(barCol, IRECT(unitR.L + 1.f, unitR.T + 3.f, unitR.L + 4.f, unitR.B - 3.f), 1.5f);
     }
+    else if (armedEmpty)
+    {
+      g.DrawRect(
+        VoLumColors::TEAL_DIM, IRECT(unitR.L + 1.5f, unitR.T + 6.f, unitR.L + 3.5f, unitR.B - 6.f), nullptr, 1.f);
+    }
 
-    // 1. Bypass LED pill
+    // 1. Bypass LED pill (armed-empty renders a distinct hollow ring rather than glowing solid LED)
     {
       const IRECT br = mGeom.bypassRects[idx].As<IRECT>();
       const bool hovByp = (mHover.kind == HoverKind::Bypass && mHover.unit == static_cast<int>(idx));
       const float cr = br.H() * 0.5f;
-      const IColor onCol = RackUnitHasCapturePicker(u) ? VoLumColors::TEAL : VoLumColors::AMBER;
-      g.FillRoundRect(st.active ? onCol.WithOpacity(0.32f) : VoLumColors::WELL_DARK, br, cr);
-      g.DrawRoundRect(st.active ? onCol : (hovByp ? VoLumColors::GOLD_DIM : IColor(90, 180, 165, 140)), br, cr, nullptr,
-                      hovByp ? 1.3f : 1.f);
-      const float knobR = br.H() * 0.34f;
-      const float kx = st.active ? (br.R - cr) : (br.L + cr);
-      g.FillCircle(st.active ? onCol : IColor(255, 110, 106, 98), kx, br.MH(), knobR);
+      const IColor onCol = isNamSlot ? VoLumColors::TEAL : VoLumColors::AMBER;
+      if (sounding)
+      {
+        g.FillRoundRect(onCol.WithOpacity(0.32f), br, cr);
+        g.DrawRoundRect(onCol, br, cr, nullptr, hovByp ? 1.35f : 1.05f);
+        g.FillCircle(onCol, br.R - cr, br.MH(), br.H() * 0.34f);
+      }
+      else if (armedEmpty)
+      {
+        g.FillRoundRect(VoLumColors::WELL_DARK, br, cr);
+        g.DrawRoundRect(hovByp ? VoLumColors::TEAL : VoLumColors::TEAL_DIM, br, cr, nullptr, hovByp ? 1.3f : 1.f);
+        g.DrawCircle(VoLumColors::TEAL_DIM, br.R - cr, br.MH(), br.H() * 0.32f, nullptr, 1.3f);
+      }
+      else
+      {
+        g.FillRoundRect(VoLumColors::WELL_DARK, br, cr);
+        g.DrawRoundRect(
+          hovByp ? VoLumColors::GOLD_DIM : IColor(90, 180, 165, 140), br, cr, nullptr, hovByp ? 1.3f : 1.f);
+        g.FillCircle(IColor(255, 110, 106, 98), br.L + cr, br.MH(), br.H() * 0.34f);
+      }
     }
 
-    // 2. Cached 20x20 motif icon
+    // 2. Cached 20x20 motif icon (dimmed when bypassed OR armed-empty)
     {
       const IRECT iconR = mGeom.iconRects[idx].As<IRECT>();
-      const size_t layerIdx = static_cast<size_t>(st.active ? idx : (idx + kRackUnitCount));
+      const size_t layerIdx = static_cast<size_t>(sounding ? idx : (idx + kRackUnitCount));
       if (mMotifLayers[layerIdx] && g.CheckLayer(mMotifLayers[layerIdx]))
         g.DrawFittedLayer(mMotifLayers[layerIdx], iconR, nullptr);
     }
@@ -463,7 +572,8 @@ private:
     // 3. Unit name
     {
       const IRECT nameR = mGeom.nameRects[idx].As<IRECT>();
-      const IColor nameCol = (st.active || expanded) ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM;
+      const IColor nameCol = (sounding || expanded) ? VoLumColors::TEXT_BRIGHT
+                                                    : (armedEmpty ? VoLumColors::TEAL_DIM : VoLumColors::CREAM_DIM);
       g.DrawText(IText(11.f, nameCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle), RackUnitName(u),
                  IRECT(nameR.L, nameR.T + 1.f, nameR.R, nameR.B));
     }
@@ -478,28 +588,45 @@ private:
         const bool isSel = (st.modeIdx == m);
         const bool isHov =
           (mHover.kind == HoverKind::ModePill && mHover.unit == static_cast<int>(idx) && mHover.pill == m);
-        if (!isSel)
+        IColor ink = isHov ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM;
+        if (isSel && sounding)
         {
-          g.FillRoundRect(IColor(175, 12, 13, 19), pr, 3.f);
-          g.DrawRoundRect(IColor(52, 200, 162, 78), pr, 3.f, nullptr, 0.8f);
+          DrawVoLumSelection(g, pr, true, isHov, VoLumSelectionStyle::AmberPicker, 3.f, 0.5f);
+          ink = SelectionInkColor(VoLumSelectionStyle::AmberPicker, true);
         }
-        DrawVoLumSelection(g, pr, isSel, isHov, VoLumSelectionStyle::AmberPicker, 3.f, 0.5f);
-        const IColor ink = isSel ? SelectionInkColor(VoLumSelectionStyle::AmberPicker, true)
-                                 : (isHov ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
-        g.DrawText(IText(8.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), RackUnitModeShortLabel(u, m),
+        else if (isSel)
+        {
+          // Bypassed row: muted selected pill so active bypass lamps dominate visual hierarchy.
+          g.FillRoundRect(isHov ? IColor(48, 232, 168, 92) : IColor(28, 200, 162, 78), pr, 3.f);
+          g.DrawRoundRect(isHov ? VoLumColors::GOLD : IColor(108, 200, 162, 78), pr, 3.f, nullptr, 0.9f);
+          ink = isHov ? VoLumColors::TEXT_BRIGHT : IColor(225, 206, 178, 132);
+        }
+        else
+        {
+          g.FillRoundRect(isHov ? VoLumColors::SEL_BG_SOFT : IColor(175, 12, 13, 19), pr, 3.f);
+          g.DrawRoundRect(isHov ? VoLumColors::GOLD_DIM : IColor(48, 200, 162, 78), pr, 3.f, nullptr, 0.8f);
+        }
+        g.DrawText(IText(9.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), RackUnitModeShortLabel(u, m),
                    IRECT(pr.L, pr.T + 1.f, pr.R, pr.B));
       }
     }
-    else if (RackUnitHasCapturePicker(u))
+    else if (isNamSlot)
     {
       const IRECT chip = mGeom.CaptureChipRect(u).As<IRECT>();
       const bool hovChip = (mHover.kind == HoverKind::CaptureChip && mHover.unit == static_cast<int>(idx));
-      g.FillRoundRect(st.captureLoaded ? IColor(48, 48, 125, 118) : VoLumColors::WELL_DARK, chip, 3.f);
-      g.DrawRoundRect(
-        hovChip ? VoLumColors::TEAL : (st.captureLoaded ? VoLumColors::TEAL_DIM : IColor(72, 91, 196, 196)), chip, 3.f,
-        nullptr, hovChip ? 1.25f : 1.f);
-      const std::string chipLbl = st.captureLoaded && !st.captureName.empty() ? st.captureName : "Pick NAM...";
-      const IText chipTxt(9.5f, st.captureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEAL_DIM, "Josefin-Bold",
+      const IColor chipFill = (st.captureLoaded && st.active)
+                                ? IColor(54, 48, 125, 118)
+                                : (st.captureLoaded ? IColor(28, 48, 125, 118) : VoLumColors::WELL_DARK);
+      const IColor chipBorder =
+        hovChip ? VoLumColors::TEAL
+                : ((st.captureLoaded && st.active) ? VoLumColors::TEAL
+                                                   : (armedEmpty ? VoLumColors::TEAL_DIM : IColor(68, 91, 196, 196)));
+      g.FillRoundRect(chipFill, chip, 3.f);
+      g.DrawRoundRect(chipBorder, chip, 3.f, nullptr, hovChip ? 1.25f : 1.f);
+      const std::string chipLbl = st.captureLoaded && !st.captureName.empty()
+                                    ? st.captureName
+                                    : (armedEmpty ? "Armed (Pick NAM)" : "Pick NAM...");
+      const IText chipTxt(10.f, st.captureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEAL_DIM, "Josefin-Bold",
                           EAlign::Near, EVAlign::Middle);
       const IRECT textR(chip.L + 6.f, chip.T + 1.f, chip.R - 16.f, chip.B);
       const std::string fit = FitTextToWidth(mCaptureMemos[idx], g, chipTxt, chipLbl.c_str(), textR.W());
@@ -508,13 +635,24 @@ private:
         g, IRECT(chip.R - 14.f, chip.T, chip.R - 3.f, chip.B), true, VoLumColors::TEAL_DIM, 1.2f);
     }
 
-    // 5. Live telemetry readout
+    // 5. Live telemetry readout (also a 1-axis direct drag handle!)
     {
       const IRECT telR = mGeom.telemetryRects[idx].As<IRECT>();
-      const IText telTxt(
-        9.5f, st.active ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Sans", EAlign::Far, EVAlign::Middle);
-      const std::string fit = FitTextToWidth(mTelemetryMemos[idx], g, telTxt, st.telemetry.c_str(), telR.W());
-      g.DrawText(telTxt, fit.c_str(), IRECT(telR.L, telR.T + 1.f, telR.R, telR.B));
+      const bool hovTel = (mHover.kind == HoverKind::Telemetry && mHover.unit == static_cast<int>(idx))
+                          || (mDragTelUnit == u && mDragTelMoved);
+      if (hovTel)
+      {
+        const IRECT pill(telR.L, telR.T + 5.f, telR.R, telR.B - 5.f);
+        g.FillRoundRect(IColor(32, 200, 162, 78), pill, 3.f);
+        g.DrawRoundRect(IColor(110, 200, 162, 78), pill, 3.f, nullptr, 0.85f);
+      }
+      const std::string telStr = armedEmpty ? "Empty" : st.telemetry;
+      const IColor telCol =
+        hovTel ? VoLumColors::TEXT_BRIGHT
+               : (sounding ? VoLumColors::GOLD : (armedEmpty ? VoLumColors::TEAL_DIM : VoLumColors::CREAM_DIM));
+      const IText telTxt(10.f, telCol, "Josefin-Sans", EAlign::Far, EVAlign::Middle);
+      const std::string fit = FitTextToWidth(mTelemetryMemos[idx], g, telTxt, telStr.c_str(), telR.W() - 4.f);
+      g.DrawText(telTxt, fit.c_str(), IRECT(telR.L, telR.T + 1.f, telR.R - 2.f, telR.B));
     }
 
     // 6. Expand/collapse chevron
@@ -541,6 +679,12 @@ private:
   volum::build_b::RackGeometry mGeom;
   Callbacks mCbs;
   HoverTarget mHover;
+  volum::build_b::RackUnit mDragTelUnit = volum::build_b::RackUnit::None;
+  float mDragTelStartX = 0.f;
+  float mDragTelStartY = 0.f;
+  float mDragTelLastX = 0.f;
+  float mDragTelLastY = 0.f;
+  bool mDragTelMoved = false;
   std::array<ILayerPtr, volum::build_b::kRackUnitCount * 2> mMotifLayers;
   std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mCaptureMemos;
   std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mTelemetryMemos;

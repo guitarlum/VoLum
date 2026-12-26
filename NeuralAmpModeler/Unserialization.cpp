@@ -917,6 +917,8 @@ int NeuralAmpModeler::_UnserializeStateWithKnownVersion(const iplug::IByteChunk&
     }
   }
 
+  mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());
+
   // Hosts also load state into an editor that is already open - project load with the
   // window up, undo, host preset switching - and that path never reached the applier,
   // so the cab row kept describing the state the chunk just replaced.

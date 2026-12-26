@@ -513,6 +513,7 @@ void NeuralAmpModeler::_VolumLoadSettingsFromFile()
     // on a bare amp. Same path as a MIDI recall of program 0. Standalone only:
     // in a plugin the idle drain could land after the project restore.
     mVolumMidiQueue.Enqueue(0);
+    mVolumBootPlayRecallPending = true;
 #endif
     _VolumNoteMachineKeysSynced();
     return;

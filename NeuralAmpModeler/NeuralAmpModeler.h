@@ -373,6 +373,11 @@ public:
   void _VolumToggleCompareAB();
   void _VolumPinCompareSlot(bool isSlotA, const volum::build_b::AmpRef& ref);
   void _VolumToggleHoldPedals();
+  void _VolumSelectFactoryAmpForFocusedLane(int ampIdx);
+  void _VolumSelectCustomAmpForFocusedLane(int customIdx);
+  void _VolumSelectFocusedLaneChannel(int channelIdx);
+  void _VolumSetAtlasDualFocus(bool supportFocused);
+  void _VolumAdjustRackHeadlineParam(volum::build_b::RackUnit unit, float deltaNorm, int phase);
   void _VolumOpenCustomAmpBuilder();
   void _VolumEditCustomAmp(int customIdx);
   void _VolumDeleteCustomAmp(int customIdx);
@@ -638,8 +643,12 @@ private:
   EVoLumSection mVolumExpandedSection = EVoLumSection::AMP;
   EVoLumEffectFocus mVolumFocusedEffect = EVoLumEffectFocus::AMP;
   bool mVolumBuildAtlasOpen = false;
+  bool mVolumAtlasPickingSupport = false;
   volum::build_b::RackUnit mVolumExpandedRackFx = volum::build_b::RackUnit::Delay;
   volum::build_b::CompareHistory mVolumCompareHistory;
+  bool mVolumBootPlayRecallPending = false;
+  int mVolumRackDragParam = -1;
+  double mVolumRackDragNorm = 0.0;
 
   struct VoLumBuildBKnobTriplet
   {

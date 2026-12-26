@@ -140,31 +140,29 @@ public:
 
     // No caret / no "PRESET" caption: only the cycle arrows (and optional save
     // button) reserve side space. Empty -> "No Preset". Clean -> name.
-    // Dirty -> "<name> (unsaved)".
+    // Dirty -> "<name>  (unsaved)", ALWAYS reserving the "(unsaved)" suffix
+    // width first so a long preset name never clips the dirty marker away.
     const IRECT mid = mRECT.GetReducedFromLeft(22.f).GetReducedFromRight(hasSave ? 46.f : 22.f);
-    std::string label;
-    IColor col;
-    if (mEmpty || mName.empty())
+    const IRECT nameR = mid.GetPadded(-2.f, 0.f, -2.f, 0.f);
+    const bool isEmpty = (mEmpty || mName.empty());
+    const IColor col = mDirtyEdit ? VoLumColors::AMBER : (isEmpty ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT);
+    const IText nameTxt(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    const std::string baseName = isEmpty ? "No Preset" : mName;
+
+    std::string finalLbl;
+    if (mDirtyEdit)
     {
-      label = mDirtyEdit ? "No Preset  (unsaved)" : "No Preset";
-      col = mDirtyEdit ? VoLumColors::AMBER : VoLumColors::CREAM_DIM;
-    }
-    else if (mDirtyEdit)
-    {
-      label = mName + "  (unsaved)";
-      col = VoLumColors::AMBER;
+      static constexpr const char* kUnsavedSuffix = "  (unsaved)";
+      const float suffixW = MeasureTextWidth(g, nameTxt, kUnsavedSuffix);
+      const float availBaseW = std::max(0.f, (nameR.W() - 2.f) - suffixW);
+      finalLbl = FitTextToWidth(mNameMemo, g, nameTxt, baseName.c_str(), availBaseW) + kUnsavedSuffix;
     }
     else
     {
-      label = mName;
-      col = VoLumColors::TEXT_BRIGHT;
+      finalLbl = FitTextToWidth(mNameMemo, g, nameTxt, baseName.c_str(), nameR.W() - 2.f);
     }
-    // Clip + ellipsize to the centre area so a very long preset name truncates cleanly.
-    const IRECT nameR = mid.GetPadded(-2.f, 0.f, -2.f, 0.f);
-    const IText nameTxt(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-    const std::string& fitLbl = FitTextToWidth(mNameMemo, g, nameTxt, label.c_str(), nameR.W() - 2.f);
     g.PathClipRegion(nameR);
-    g.DrawText(nameTxt, fitLbl.c_str(), nameR);
+    g.DrawText(nameTxt, finalLbl.c_str(), nameR);
     g.PathClipRegion();
   }
 

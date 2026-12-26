@@ -66,6 +66,8 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
 
   // Repair stale SUPPORT focus before anything reads mVolumDualAmpFocusedSupport.
   _VolumClampSupportFocus();
+  if (!mVolumBuildAtlasOpen || !GetParam(kDualAmpActive)->Bool())
+    mVolumAtlasPickingSupport = false;
 
   const bool atlasOpen = mVolumBuildAtlasOpen;
 

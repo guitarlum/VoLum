@@ -2093,7 +2093,8 @@ TEST_CASE("Deleting content that is playing moves the sounding rig, not just the
   RequireContains(source, "void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)");
   RequireContains(source, "if (snapshotOutgoing)");
   RequireContains(source, "_VolumSelectFactoryAmp(mVolumAmpIdx, /*snapshotOutgoing=*/false);");
-  RequireContains(source, "[this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); }");
+  RequireContains(source, "[this](int ampIdx) { _VolumSelectFactoryAmpForFocusedLane(ampIdx); }");
+  RequireContains(source, "  _VolumSelectFactoryAmp(ampIdx);");
 
   // The IR teardown is deferred so the lane does not expose a burst of raw,
   // cab-less amp while the baked-cab capture loads (VoLumDspStaging.h).

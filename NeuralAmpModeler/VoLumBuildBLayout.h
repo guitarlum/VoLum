@@ -50,6 +50,7 @@ inline Rect FromRect(const SourceRect& r)
 
 enum class RackUnit : int
 {
+  None = -1,
   Pitch = 0,
   Comp = 1,
   Nam1 = 2,
@@ -62,6 +63,12 @@ enum class RackUnit : int
 };
 
 inline constexpr int kRackUnitCount = static_cast<int>(RackUnit::Count);
+
+inline constexpr bool IsValidRackUnit(RackUnit u)
+{
+  const int i = static_cast<int>(u);
+  return i >= 0 && i < kRackUnitCount;
+}
 
 inline constexpr bool IsPreUnit(RackUnit u)
 {
@@ -261,6 +268,7 @@ struct RackGeometry
   std::array<Rect, kRackUnitCount> telemetryRects{};
   std::array<Rect, kRackUnitCount> chevronRects{};
   Rect expandedDrawerRect{};
+  Rect collapsedSpaceRect{};
   RackUnit expandedUnit = RackUnit::Delay;
 
   Rect ModePillRect(RackUnit u, int modeIdx) const
@@ -292,8 +300,9 @@ inline RackGeometry ComputeRackGeometry(const Rect& rackBounds, RackUnit expande
 {
   RackGeometry g;
   g.bounds = rackBounds;
-  g.expandedUnit = expanded;
+  g.expandedUnit = IsValidRackUnit(expanded) ? expanded : RackUnit::None;
 
+  const bool hasExpanded = IsValidRackUnit(g.expandedUnit);
   const float fixedH = 2.f * kRackHeaderH + 7.f * kRackUnitCollapsedH + 9.f * kRackGap + kRackSectionExtraGap;
   const float expandedH = std::max(kRackUnitCollapsedH + 110.f, rackBounds.H() - fixedH);
 
@@ -306,7 +315,7 @@ inline RackGeometry ComputeRackGeometry(const Rect& rackBounds, RackUnit expande
   y = g.preHeader.B + kRackGap;
 
   auto placeUnit = [&](int idx) {
-    const bool isExp = (idx == static_cast<int>(expanded));
+    const bool isExp = hasExpanded && (idx == static_cast<int>(g.expandedUnit));
     const float h = isExp ? expandedH : kRackUnitCollapsedH;
     const Rect uRect{rackBounds.L, y, rackBounds.R, y + h};
     const Rect hRect{rackBounds.L, y, rackBounds.R, y + kRackUnitCollapsedH};
@@ -342,6 +351,9 @@ inline RackGeometry ComputeRackGeometry(const Rect& rackBounds, RackUnit expande
   for (int i = 4; i < 8; ++i)
     placeUnit(i);
 
+  if (!hasExpanded && y + 16.f < rackBounds.B)
+    g.collapsedSpaceRect = {rackBounds.L, y + 4.f, rackBounds.R, rackBounds.B};
+
   return g;
 }
 
@@ -353,6 +365,8 @@ struct AtlasGeometry
   std::array<Rect, volum::kAmpCount> labelRects{};
   Rect dossierCard{};
   Rect dossierArt{};
+  Rect dossierLaneToggle{};
+  Rect dossierChRow{};
   Rect dossierPinA{};
   Rect dossierPinB{};
   Rect dossierEditBtn{};
@@ -379,11 +393,11 @@ inline AtlasGeometry ComputeAtlasGeometry(const Rect& atlasBounds)
   a.mapRect = {atlasBounds.L, atlasBounds.T, atlasBounds.R - dossierW - 6.f, topBot};
 
   // Place all 15 factory jewels inside the map with generous edge margins so
-  // no jewel or nameplate ever touches the axis labels or clips the frame.
-  const float padL = 40.f;
+  // no jewel or nameplate ever collides with the X/Y axis labels or frame.
+  const float padL = 48.f;
   const float padR = 44.f;
-  const float padT = 36.f;
-  const float padB = 46.f;
+  const float padT = 38.f;
+  const float padB = 48.f;
   const float innerW = std::max(40.f, a.mapRect.W() - padL - padR);
   const float innerH = std::max(40.f, a.mapRect.H() - padT - padB);
   const float jewelSz = 34.f;
@@ -396,16 +410,18 @@ inline AtlasGeometry ComputeAtlasGeometry(const Rect& atlasBounds)
     a.jewelRects[static_cast<size_t>(i)] = {
       cx - jewelSz * 0.5f, cy - jewelSz * 0.5f, cx + jewelSz * 0.5f, cy + jewelSz * 0.5f};
     a.labelRects[static_cast<size_t>(i)] = {
-      cx - 46.f, cy + jewelSz * 0.5f + 2.f, cx + 46.f, cy + jewelSz * 0.5f + 15.f};
+      cx - 46.f, cy + jewelSz * 0.5f + 2.f, cx + 46.f, cy + jewelSz * 0.5f + 16.f};
   }
 
   const float rightL = a.mapRect.R + 6.f;
-  const float dossierH = 222.f;
+  const float dossierH = 216.f;
   a.dossierCard = {rightL, atlasBounds.T, atlasBounds.R, atlasBounds.T + dossierH};
-  a.dossierArt = {a.dossierCard.L + 8.f, a.dossierCard.T + 8.f, a.dossierCard.R - 8.f, a.dossierCard.T + 94.f};
+  a.dossierArt = {a.dossierCard.L + 8.f, a.dossierCard.T + 8.f, a.dossierCard.R - 8.f, a.dossierCard.T + 74.f};
+  a.dossierLaneToggle = {a.dossierArt.R - 108.f, a.dossierArt.T + 4.f, a.dossierArt.R - 4.f, a.dossierArt.T + 22.f};
+  a.dossierChRow = {a.dossierCard.L + 8.f, a.dossierCard.T + 150.f, a.dossierCard.R - 8.f, a.dossierCard.T + 174.f};
 
-  const float btnY = a.dossierCard.B - 31.f;
-  const float btnH = 23.f;
+  const float btnY = a.dossierCard.B - 32.f;
+  const float btnH = 24.f;
   const float btnL = a.dossierCard.L + 8.f;
   const float btnR = a.dossierCard.R - 8.f;
   const float btnGap = 5.f;
@@ -499,11 +515,11 @@ inline BuildBGeometry ComputeBuildBGeometry(const Rect& bounds, RackUnit expande
   // Header controls on the exact same optical band [inkT..inkB] as PLAY/BUILD & tools.
   g.headerPlate = {bounds.L, bounds.T, bounds.R, chrome.plateB};
   g.logo = {bounds.L + 10.f, bounds.T + 4.f, bounds.L + 84.f, chrome.plateB - 4.f};
-  g.pivot = {bounds.L + 90.f, chrome.inkT, bounds.L + 256.f, chrome.inkB};
-  const float pivotMid = g.pivot.L + 86.f;
+  g.pivot = {bounds.L + 90.f, chrome.inkT, bounds.L + 252.f, chrome.inkB};
+  const float pivotMid = g.pivot.L + 84.f;
   g.pivotAtlas = {g.pivot.L + 2.f, g.pivot.T + 2.f, pivotMid, g.pivot.B - 2.f};
   g.pivotRack = {pivotMid + 2.f, g.pivot.T + 2.f, g.pivot.R - 2.f, g.pivot.B - 2.f};
-  g.compareAB = {g.pivot.R + 6.f, chrome.inkT, g.pivot.R + 98.f, chrome.inkB};
+  g.compareAB = {g.pivot.R + 6.f, chrome.inkT, g.pivot.R + 148.f, chrome.inkB};
   g.presetBar = {g.compareAB.R + 8.f, chrome.inkT, chrome.toggleL - 10.f, chrome.inkB};
 
   const float wsT = bounds.T + kWorkspaceTop;
@@ -616,44 +632,134 @@ struct AmpRef
 
 struct CompareHistory
 {
-  AmpRef slotA = AmpRef::Factory(14); // THC Sunset
-  AmpRef slotB = AmpRef::Factory(3); // Diezel Herbert Mk1 (clean vs high-gain default pair)
-  bool explicitPins = false;
+  bool hasCurrent = false;
+  AmpRef current{};
+  bool hasPrevious = false;
+  AmpRef previous{};
+  bool hasPinA = false;
+  AmpRef pinA{};
+  bool hasPinB = false;
+  AmpRef pinB{};
 
+  // Seed startup amp without inventing a ghost unvisited previous target.
+  void OnAmpInitialized(const AmpRef& initial)
+  {
+    current = initial;
+    hasCurrent = true;
+    hasPrevious = false;
+    previous = {};
+  }
+
+  // Strictly tracks current <-> previous visited amp on every real switch.
   void OnAmpSelected(const AmpRef& active)
   {
-    if (active == slotA || active == slotB)
-      return;
-    if (!explicitPins)
+    if (!hasCurrent)
     {
-      slotB = slotA;
-      slotA = active;
+      current = active;
+      hasCurrent = true;
+      return;
+    }
+    if (active != current)
+    {
+      previous = current;
+      hasPrevious = true;
+      current = active;
     }
   }
 
+  // Clicking an already-pinned slot with the same target UNPINs it; pinning an
+  // amp already assigned to the opposite slot clears the opposite slot so
+  // duplicate A == B pins can never exist.
   void PinSlot(bool isSlotA, const AmpRef& target)
   {
-    explicitPins = true;
     if (isSlotA)
-      slotA = target;
+    {
+      if (hasPinA && pinA == target)
+      {
+        hasPinA = false;
+        pinA = {};
+        return;
+      }
+      if (hasPinB && pinB == target)
+      {
+        hasPinB = false;
+        pinB = {};
+      }
+      pinA = target;
+      hasPinA = true;
+    }
     else
-      slotB = target;
+    {
+      if (hasPinB && pinB == target)
+      {
+        hasPinB = false;
+        pinB = {};
+        return;
+      }
+      if (hasPinA && pinA == target)
+      {
+        hasPinA = false;
+        pinA = {};
+      }
+      pinB = target;
+      hasPinB = true;
+    }
   }
 
-  AmpRef ToggleTarget(const AmpRef& current) const
+  bool IsPinnedA(const AmpRef& ref) const { return hasPinA && pinA == ref; }
+  bool IsPinnedB(const AmpRef& ref) const { return hasPinB && pinB == ref; }
+  bool AnyPinned() const { return hasPinA || hasPinB; }
+
+  AmpRef ToggleTarget(const AmpRef& cur) const
   {
-    if (current == slotA)
-      return slotB;
-    return slotA;
+    if (hasPinA && hasPinB)
+      return (cur == pinA) ? pinB : pinA;
+    if (hasPinA)
+    {
+      if (cur != pinA)
+        return pinA;
+      if (hasPrevious && previous != cur)
+        return previous;
+      return cur;
+    }
+    if (hasPinB)
+    {
+      if (cur != pinB)
+        return pinB;
+      if (hasPrevious && previous != cur)
+        return previous;
+      return cur;
+    }
+    if (hasPrevious && previous != cur)
+      return previous;
+    return cur;
   }
 
-  // When a custom amp is deleted, replace any stale reference cleanly.
-  void OnCustomDeleted(const std::string& deletedId, const AmpRef& fallback)
+  bool CanCompare(const AmpRef& cur) const { return ToggleTarget(cur) != cur; }
+
+  // When a custom amp is deleted, drop any stale references cleanly.
+  void OnCustomDeleted(const std::string& deletedId)
   {
-    if (slotA.isCustom && slotA.customId == deletedId)
-      slotA = fallback;
-    if (slotB.isCustom && slotB.customId == deletedId)
-      slotB = (fallback == AmpRef::Factory(3)) ? AmpRef::Factory(14) : AmpRef::Factory(3);
+    if (hasPinA && pinA.isCustom && pinA.customId == deletedId)
+    {
+      hasPinA = false;
+      pinA = {};
+    }
+    if (hasPinB && pinB.isCustom && pinB.customId == deletedId)
+    {
+      hasPinB = false;
+      pinB = {};
+    }
+    if (hasPrevious && previous.isCustom && previous.customId == deletedId)
+    {
+      hasPrevious = false;
+      previous = {};
+    }
+    if (hasCurrent && current.isCustom && current.customId == deletedId)
+    {
+      hasCurrent = false;
+      current = {};
+    }
   }
 };
 

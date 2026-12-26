@@ -431,6 +431,17 @@ private:
     const IText nameText(12.f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
     const std::string fitted = FitTextToWidth(g, nameText, name, nameR.W() - 6.f);
     g.DrawText(nameText, fitted.c_str(), nameR);
+
+    // Clear "PAN" micro-label perched directly above the Dual Amp PAN knob so
+    // the 24px pan dial is self-explanatory at a glance.
+    if (!empty)
+    {
+      const IRECT panSlot = PanKnobSlotInLane(r);
+      const IRECT panLbl(panSlot.L - 3.f, panSlot.T - 12.f, panSlot.R + 3.f, panSlot.T - 1.f);
+      g.FillRoundRect(IColor(195, 12, 12, 18), panLbl, 2.f);
+      g.DrawText(IText(8.5f, accent, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "PAN",
+                 IRECT(panLbl.L, panLbl.T + 0.5f, panLbl.R, panLbl.B));
+    }
   }
 
   // Trim `s` (appending an ellipsis) until it fits within maxW for the given

@@ -142,6 +142,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       mVolumSettingsDirty = true;
       mVolumNeedsLoad.store(true);
       _VolumMarkPresetDirty();
+      _VolumSyncBuildBControls();
     });
     channelStep->SetChannels(mVolumChannelLabels, mVolumChannelIdx);
     pGraphics->AttachControl(channelStep, kCtrlTagVoLumChannelStep, "AMP_KNOBS");
@@ -170,6 +171,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       mVolumSupportNeedsLoad.store(true);
       mVolumSettingsDirty = true;
       _VolumMarkPresetDirty();
+      _VolumSyncBuildBControls();
     });
     supChannelStep->SetChannels(mVolumSupportChannelLabels, GetParam(kSupportChannelIdx)->Int());
     pGraphics->AttachControl(supChannelStep, kCtrlTagVoLumSupportChannelStep, "SUPPORT_AMP_KNOBS");
@@ -314,9 +316,10 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     "SUPPORT_LANE_TOGGLES");
   pGraphics->AttachControl(new VoLumKnobLabelControl(geom.ampEqLabel.As<IRECT>(), "EQ"), -1, "SUPPORT_LANE_TOGGLES");
 
-  // Gain Compass: 15 gain-ordered clickable amp dots (Clean -> Hi-Gain)
+  // Gain Compass: 15 gain-ordered clickable & sweepable amp dots (routes to focused lane!)
   pGraphics->AttachControl(
-    new VoLumGainCompassControl(geom.gainCompass.As<IRECT>(), [this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); }),
+    new VoLumGainCompassControl(
+      geom.gainCompass.As<IRECT>(), [this](int ampIdx) { _VolumSelectFactoryAmpForFocusedLane(ampIdx); }),
     kCtrlTagVoLumGainCompass);
 
   // =========================================================================
@@ -386,6 +389,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       else
         _VolumStorePostToCurrentAmp();
       _VolumSyncBuildBControls();
+    };
+    rackCbs.onDragHeadline = [this](volum::build_b::RackUnit unit, float deltaNorm, int phase) {
+      _VolumAdjustRackHeadlineParam(unit, deltaNorm, phase);
     };
     pGraphics->AttachControl(
       new VoLumLiveRackControl(geom.rack.bounds.As<IRECT>(), std::move(rackCbs)), kCtrlTagVoLumLiveRack);
@@ -609,12 +615,12 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   {
     VoLumSonicAtlasControl::Callbacks atlasCbs;
     atlasCbs.onSelectFactory = [this](int factoryIdx, bool openRack) {
-      _VolumSelectFactoryAmp(factoryIdx);
+      _VolumSelectFactoryAmpForFocusedLane(factoryIdx);
       if (openRack)
         _VolumSetBuildAtlasOpen(false);
     };
     atlasCbs.onSelectCustom = [this](int customIdx, bool openRack) {
-      _VolumSelectCustomAmp(customIdx);
+      _VolumSelectCustomAmpForFocusedLane(customIdx);
       if (openRack)
         _VolumSetBuildAtlasOpen(false);
     };
@@ -623,6 +629,8 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     atlasCbs.onDeleteCustom = [this](int customIdx) { _VolumDeleteCustomAmp(customIdx); };
     atlasCbs.onPinAB = [this](bool isSlotA, const volum::build_b::AmpRef& ref) { _VolumPinCompareSlot(isSlotA, ref); };
     atlasCbs.onOpenRack = [this]() { _VolumSetBuildAtlasOpen(false); };
+    atlasCbs.onSelectChannel = [this](int chIdx) { _VolumSelectFocusedLaneChannel(chIdx); };
+    atlasCbs.onSetDualFocus = [this](bool supportFocused) { _VolumSetAtlasDualFocus(supportFocused); };
     atlasCbs.onToggleHoldPedals = [this]() { _VolumToggleHoldPedals(); };
     atlasCbs.onStoreSection = [this](bool isPre) {
       if (isPre)
@@ -1289,27 +1297,43 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     if (key.VK == kVK_UP || key.VK == kVK_DOWN)
     {
       // Navigate one combined list: factory amps [0..N-1] then custom amps [N..N+C-1].
+      // When Dual Amp SUPPORT is focused, route Up/Down to SUPPORT without touching MAIN!
       const int N = volum::kAmpCount;
       const int C = static_cast<int>(volum::custom::MockCustomAmps().size());
       const int total = N + C;
-      int cur = (mVolumCustomMainIdx >= 0 && mVolumCustomMainIdx < C) ? (N + mVolumCustomMainIdx) : mVolumAmpIdx;
+      const bool targetSupport =
+        GetParam(kDualAmpActive)->Bool()
+        && (mVolumDualAmpFocusedSupport || (mVolumBuildAtlasOpen && mVolumAtlasPickingSupport));
+      int cur = 0;
+      if (targetSupport)
+      {
+        const int supFactory = GetParam(kSupportAmpIdx)->Int();
+        cur = (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < C)
+                ? (N + mVolumCustomSupportIdx)
+                : ((supFactory >= 0 && supFactory < N) ? supFactory : 0);
+      }
+      else
+      {
+        cur = (mVolumCustomMainIdx >= 0 && mVolumCustomMainIdx < C) ? (N + mVolumCustomMainIdx) : mVolumAmpIdx;
+      }
       const int dir = (key.VK == kVK_UP) ? -1 : 1;
       const int newPos = ((cur + dir) % total + total) % total;
 
       _ClearVoLumKnobSelection();
-      _VolumSaveCurrentToSettings();
+      if (!targetSupport)
+        _VolumSaveCurrentToSettings();
 
       if (newPos >= N)
       {
         const int cIdx = newPos - N;
-        _VolumSelectCustomAmp(cIdx);
+        _VolumSelectCustomAmpForFocusedLane(cIdx);
         if (auto* pGfx = GetUI())
           if (auto* atlas = pGfx->GetControlWithTag(kCtrlTagVoLumSonicAtlas))
             atlas->As<VoLumSonicAtlasControl>()->ScrollToRevealCustom(cIdx);
         return true;
       }
 
-      _VolumSelectFactoryAmp(newPos);
+      _VolumSelectFactoryAmpForFocusedLane(newPos);
       return true;
     }
     if (key.VK == kVK_LEFT || key.VK == kVK_RIGHT)
