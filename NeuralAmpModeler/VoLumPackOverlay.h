@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <functional>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -485,13 +487,17 @@ private:
   {
     const auto plan = volum::pack::BuildExportPlan(volum::content::GlobalContentStore().reg(), _Selection());
     mAlsoIncluding.clear();
+    std::unordered_set<std::string_view> seenAlso;
+    seenAlso.reserve(plan.alsoIncluding.size());
     for (const auto& s : plan.alsoIncluding)
-      if (std::find(mAlsoIncluding.begin(), mAlsoIncluding.end(), s) == mAlsoIncluding.end())
+      if (seenAlso.insert(s).second)
         mAlsoIncluding.push_back(s);
+    const std::unordered_set<std::string_view> plannedAmps(plan.ampIds.begin(), plan.ampIds.end());
+    const std::unordered_set<std::string_view> plannedPresets(plan.presetIds.begin(), plan.presetIds.end());
     for (auto& r : mRows)
     {
-      const auto& ids = r.isAmp ? plan.ampIds : plan.presetIds;
-      r.required = !r.picked && std::find(ids.begin(), ids.end(), r.id) != ids.end();
+      const auto& ids = r.isAmp ? plannedAmps : plannedPresets;
+      r.required = !r.picked && ids.find(r.id) != ids.end();
     }
   }
 
@@ -651,17 +657,6 @@ private:
 
   // -- Import ------------------------------------------------------------------
 
-  static bool _Holds(const volum::pack::ImportTicks& ticks, volum::pack::ItemKind kind, const std::string& id)
-  {
-    switch (kind)
-    {
-      case volum::pack::ItemKind::Amp: return ticks.HasAmp(id);
-      case volum::pack::ItemKind::Ir: return ticks.HasIr(id);
-      case volum::pack::ItemKind::Pedal: return ticks.HasPedal(id);
-      default: return ticks.HasPreset(id);
-    }
-  }
-
   std::vector<std::string>& _UserIds(volum::pack::ItemKind kind)
   {
     switch (kind)
@@ -691,14 +686,15 @@ private:
   {
     mTicks = volum::pack::ApplyCompanionLock(mPack.library, mUserTicks);
     mLocks = volum::pack::CompanionLocks(mPack.library, mTicks);
-    if (mVerb == volum::pack::ImportVerb::Reset && !_ResetAllowed())
+    mResetAllowed = volum::pack::ResetAllowed(mPack, mUserTicks);
+    if (mVerb == volum::pack::ImportVerb::Reset && !mResetAllowed)
       mVerb = volum::pack::ImportVerb::Overwrite;
     _RebuildPreview();
   }
 
   // Companion closure can turn a row back on because a selected preset needs it;
   // that is import validity, not consent to Reset everything else in the library.
-  bool _ResetAllowed() const { return volum::pack::ResetAllowed(mPack, mUserTicks); }
+  bool _ResetAllowed() const { return mResetAllowed; }
 
   void _RebuildPreview()
   {
@@ -707,14 +703,43 @@ private:
       return;
     const auto& reg = volum::content::GlobalContentStore().reg();
 
+    struct TickLookup
+    {
+      std::unordered_set<std::string_view> amps;
+      std::unordered_set<std::string_view> irs;
+      std::unordered_set<std::string_view> pedals;
+      std::unordered_set<std::string_view> presets;
+
+      explicit TickLookup(const volum::pack::ImportTicks& t)
+      : amps(t.ampIds.begin(), t.ampIds.end())
+      , irs(t.irIds.begin(), t.irIds.end())
+      , pedals(t.pedalIds.begin(), t.pedalIds.end())
+      , presets(t.presetIds.begin(), t.presetIds.end())
+      {
+      }
+
+      bool Has(volum::pack::ItemKind kind, std::string_view id) const
+      {
+        switch (kind)
+        {
+          case volum::pack::ItemKind::Amp: return amps.find(id) != amps.end();
+          case volum::pack::ItemKind::Ir: return irs.find(id) != irs.end();
+          case volum::pack::ItemKind::Pedal: return pedals.find(id) != pedals.end();
+          default: return presets.find(id) != presets.end();
+        }
+      }
+    };
+    const TickLookup tickLookup(mTicks);
+    const TickLookup lockLookup(mLocks);
+
     for (const auto& item : volum::pack::ImportItems(reg, mPack, mSoundingIds))
     {
       ImportRow row;
       row.tickable = true;
       row.kind = item.kind;
       row.id = item.id;
-      row.ticked = _Holds(mTicks, item.kind, item.id);
-      row.locked = row.ticked && _Holds(mLocks, item.kind, item.id);
+      row.ticked = tickLookup.Has(item.kind, item.id);
+      row.locked = row.ticked && lockLookup.Has(item.kind, item.id);
       row.what = item.label;
       if (!row.ticked)
       {
@@ -763,7 +788,7 @@ private:
     else if (preview.replacesMidiSoundMap)
     {
       // A partial import only brings the switches of the Sounds it ticks (ApplyPack).
-      const bool partial = !mUserTicks.AllSelected(mPack);
+      const bool partial = !mResetAllowed && !mUserTicks.AllSelected(mPack);
       mImportRows.push_back({false, volum::pack::ItemKind::Amp, "", false, false, "Replace",
                              partial ? "MIDI slots of the ticked Sounds" : "MIDI slots", VoLumColors::AMBER});
     }
@@ -787,7 +812,8 @@ private:
     {
       head = volum::pack::PackSummaryLine(mPack);
       // Only when it is a subset: "importing 7 of 7" is noise on the default.
-      const size_t all = volum::pack::AllTicks(mPack).Count();
+      const size_t all = mPack.library.amps.size() + mPack.library.irs.size() + mPack.library.pedals.size()
+                         + volum::pack::PresetCount(mPack.library);
       if (mTicks.Count() != all)
         head += "  -  importing " + std::to_string(mTicks.Count()) + " of " + std::to_string(all);
     }
@@ -956,6 +982,7 @@ private:
   volum::pack::ImportTicks mUserTicks; // rows the user has on
   volum::pack::ImportTicks mTicks; // + companions, - presets of unticked amps
   volum::pack::ImportTicks mLocks; // the companions, which cannot be clicked off
+  bool mResetAllowed = false;
 
   ExportCallback mExport;
   PickPackCallback mPick;

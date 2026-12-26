@@ -6,6 +6,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -2976,4 +2978,639 @@ TEST_CASE("F-102 the Dual Amp sidecar is staged before the library commit")
               .ok);
     CHECK_FALSE(std::filesystem::exists(sidecar.path));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Indexed Pack closure equivalence, slicing-by-8 CRC32, bulk ReadWholeFile
+// ---------------------------------------------------------------------------
+
+namespace
+{
+uint32_t ReferenceBytewiseCrc32(const void* data, size_t size, uint32_t seed = 0)
+{
+  uint32_t table[256];
+  for (uint32_t i = 0; i < 256; ++i)
+  {
+    uint32_t c = i;
+    for (int k = 0; k < 8; ++k)
+      c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+    table[i] = c;
+  }
+  uint32_t crc = seed ^ 0xFFFFFFFFu;
+  const auto* p = static_cast<const unsigned char*>(data);
+  for (size_t i = 0; i < size; ++i)
+    crc = table[(crc ^ p[i]) & 0xFFu] ^ (crc >> 8);
+  return crc ^ 0xFFFFFFFFu;
+}
+
+ExportPlan BruteForceBuildExportPlan(const Registry& r, const ExportSelection& sel)
+{
+  auto findAmp = [&](const std::string& id) -> const CustomAmp* {
+    for (const auto& a : r.amps)
+      if (a.id == id)
+        return &a;
+    return nullptr;
+  };
+  auto findIr = [&](const std::string& id) -> const IRItem* {
+    for (const auto& ir : r.irs)
+      if (ir.id == id)
+        return &ir;
+    return nullptr;
+  };
+  auto findPedalByCap = [&](int cap) -> const PedalItem* {
+    if (cap < kCustomPedalIndexBase)
+      return nullptr;
+    for (const auto& p : r.pedals)
+      if (p.legacyIndex == cap)
+        return &p;
+    return nullptr;
+  };
+  auto findPreset = [&](const std::string& id, std::string& owner, size_t& at) -> bool {
+    for (const auto& bank : r.presetBanks)
+      for (size_t i = 0; i < bank.second.size(); ++i)
+        if (bank.second[i].id == id)
+        {
+          owner = bank.first;
+          at = i;
+          return true;
+        }
+    return false;
+  };
+  auto addUnique = [](std::vector<std::string>& v, const std::string& s) {
+    if (!s.empty() && std::find(v.begin(), v.end(), s) == v.end())
+      v.push_back(s);
+  };
+
+  ExportPlan plan;
+  plan.job = sel.everything ? Job::Everything : Job::Share;
+  plan.includeSettings = sel.everything;
+  plan.includeMidiSoundMap = sel.everything;
+  if (sel.everything)
+  {
+    for (const auto& a : r.amps)
+      plan.ampIds.push_back(a.id);
+    for (const auto& ir : r.irs)
+      plan.irIds.push_back(ir.id);
+    for (const auto& p : r.pedals)
+      plan.pedalIds.push_back(p.id);
+    for (const auto& bank : r.presetBanks)
+      for (const auto& pr : bank.second)
+        plan.presetIds.push_back(pr.id);
+    return plan;
+  }
+
+  for (const auto& id : sel.ampIds)
+    if (findAmp(id))
+      addUnique(plan.ampIds, id);
+  for (const auto& id : sel.presetIds)
+  {
+    std::string owner;
+    size_t at = 0;
+    if (!findPreset(id, owner, at))
+      continue;
+    addUnique(plan.presetIds, id);
+    if (const auto* amp = findAmp(owner))
+      if (std::find(plan.ampIds.begin(), plan.ampIds.end(), amp->id) == plan.ampIds.end())
+      {
+        plan.ampIds.push_back(amp->id);
+        plan.alsoIncluding.push_back("Custom amp \"" + amp->name + "\"");
+      }
+  }
+  for (const auto& ampId : plan.ampIds)
+  {
+    const auto bank = r.presetBanks.find(ampId);
+    if (bank == r.presetBanks.end())
+      continue;
+    for (const auto& pr : bank->second)
+      if (std::find(plan.presetIds.begin(), plan.presetIds.end(), pr.id) == plan.presetIds.end())
+      {
+        plan.presetIds.push_back(pr.id);
+        plan.alsoIncluding.push_back(PresetWithAmpLabel(r, pr.name, ampId));
+      }
+  }
+  auto pullSettings = [&](const volum::VoLumAmpSettings& s) {
+    for (const std::string* irId : {&s.activeIrId, &s.supportActiveIrId})
+      if (const auto* ir = findIr(*irId))
+        if (std::find(plan.irIds.begin(), plan.irIds.end(), ir->id) == plan.irIds.end())
+        {
+          plan.irIds.push_back(ir->id);
+          plan.alsoIncluding.push_back("IR \"" + ir->name + "\"");
+        }
+    for (int cap : {s.preNam1Capture, s.preNam2Capture})
+      if (const auto* p = findPedalByCap(cap))
+        if (std::find(plan.pedalIds.begin(), plan.pedalIds.end(), p->id) == plan.pedalIds.end())
+        {
+          plan.pedalIds.push_back(p->id);
+          plan.alsoIncluding.push_back("Pedal \"" + p->name + "\"");
+        }
+    if (const auto* amp = findAmp(s.supportCustomId))
+      if (std::find(plan.ampIds.begin(), plan.ampIds.end(), amp->id) == plan.ampIds.end())
+      {
+        plan.ampIds.push_back(amp->id);
+        plan.alsoIncluding.push_back("Custom amp \"" + amp->name + "\"");
+      }
+  };
+  for (size_t i = 0; i < plan.presetIds.size(); ++i)
+  {
+    std::string owner;
+    size_t at = 0;
+    if (findPreset(plan.presetIds[i], owner, at))
+      pullSettings(r.presetBanks.at(owner)[at].settings);
+  }
+  for (size_t i = 0; i < plan.ampIds.size(); ++i)
+  {
+    const auto bank = r.presetBanks.find(plan.ampIds[i]);
+    if (bank == r.presetBanks.end())
+      continue;
+    for (const auto& pr : bank->second)
+      if (std::find(plan.presetIds.begin(), plan.presetIds.end(), pr.id) == plan.presetIds.end())
+      {
+        plan.presetIds.push_back(pr.id);
+        plan.alsoIncluding.push_back(PresetWithAmpLabel(r, pr.name, plan.ampIds[i]));
+        pullSettings(pr.settings);
+      }
+  }
+  return plan;
+}
+
+ImportTicks BruteForceApplyCompanionLock(const Registry& incoming, ImportTicks ticks)
+{
+  auto addUnique = [](std::vector<std::string>& v, const std::string& s) {
+    if (!s.empty() && std::find(v.begin(), v.end(), s) == v.end())
+      v.push_back(s);
+  };
+  auto has = [](const std::vector<std::string>& v, const std::string& s) {
+    return std::find(v.begin(), v.end(), s) != v.end();
+  };
+  auto keepKnown = [&](std::vector<std::string>& ids, auto exists) {
+    std::vector<std::string> kept;
+    for (const auto& id : ids)
+      if (exists(id) && !has(kept, id))
+        kept.push_back(id);
+    ids = std::move(kept);
+  };
+  keepKnown(ticks.ampIds, [&](const std::string& id) {
+    return std::any_of(incoming.amps.begin(), incoming.amps.end(), [&](const auto& a) { return a.id == id; });
+  });
+  keepKnown(ticks.irIds, [&](const std::string& id) {
+    return std::any_of(incoming.irs.begin(), incoming.irs.end(), [&](const auto& i) { return i.id == id; });
+  });
+  keepKnown(ticks.pedalIds, [&](const std::string& id) {
+    return std::any_of(incoming.pedals.begin(), incoming.pedals.end(), [&](const auto& p) { return p.id == id; });
+  });
+  std::vector<std::string> presets;
+  for (const auto& id : ticks.presetIds)
+  {
+    std::string owner;
+    bool found = false;
+    for (const auto& bank : incoming.presetBanks)
+      for (const auto& pr : bank.second)
+        if (!found && pr.id == id)
+        {
+          owner = bank.first;
+          found = true;
+        }
+    if (!found || has(presets, id))
+      continue;
+    const bool ownerIsCustom =
+      std::any_of(incoming.amps.begin(), incoming.amps.end(), [&](const auto& a) { return a.id == owner; });
+    if (ownerIsCustom && !ticks.HasAmp(owner))
+      continue;
+    presets.push_back(id);
+  }
+  ticks.presetIds = std::move(presets);
+  for (size_t i = 0; i < ticks.presetIds.size(); ++i)
+  {
+    ExportSelection one;
+    one.everything = false;
+    one.presetIds = {ticks.presetIds[i]};
+    const auto plan = BruteForceBuildExportPlan(incoming, one);
+    for (const auto& id : plan.ampIds)
+      addUnique(ticks.ampIds, id);
+    for (const auto& id : plan.irIds)
+      addUnique(ticks.irIds, id);
+    for (const auto& id : plan.pedalIds)
+      addUnique(ticks.pedalIds, id);
+    for (const auto& id : plan.presetIds)
+      addUnique(ticks.presetIds, id);
+  }
+  return ticks;
+}
+
+ImportTicks BruteForceCompanionLocks(const Registry& incoming, const ImportTicks& ticks)
+{
+  auto addUnique = [](std::vector<std::string>& v, const std::string& s) {
+    if (!s.empty() && std::find(v.begin(), v.end(), s) == v.end())
+      v.push_back(s);
+  };
+  ImportTicks locked;
+  for (const auto& presetId : ticks.presetIds)
+  {
+    ExportSelection one;
+    one.everything = false;
+    one.presetIds = {presetId};
+    const auto plan = BruteForceBuildExportPlan(incoming, one);
+    for (const auto& id : plan.ampIds)
+      addUnique(locked.ampIds, id);
+    for (const auto& id : plan.irIds)
+      addUnique(locked.irIds, id);
+    for (const auto& id : plan.pedalIds)
+      addUnique(locked.pedalIds, id);
+    for (const auto& id : plan.presetIds)
+      if (id != presetId)
+        addUnique(locked.presetIds, id);
+  }
+  return locked;
+}
+
+std::set<std::string> ToSet(const std::vector<std::string>& v)
+{
+  return std::set<std::string>(v.begin(), v.end());
+}
+} // namespace
+
+TEST_CASE("Indexed Pack closure, locks and export plans match brute-force oracle on randomized graphs")
+{
+  std::mt19937 rng(0x50A3C10Du);
+  auto pick = [&](size_t n) -> size_t { return n ? (rng() % n) : 0; };
+
+  for (int trial = 0; trial < 40; ++trial)
+  {
+    Registry reg;
+    const size_t numAmps = 4 + pick(8);
+    const size_t numIrs = 3 + pick(8);
+    const size_t numPedals = 2 + pick(6);
+    const size_t numPresets = 6 + pick(25);
+
+    for (size_t i = 0; i < numAmps; ++i)
+    {
+      CustomAmp a;
+      a.id = "amp_" + std::to_string(i);
+      a.name = "Amp " + std::to_string(i);
+      CustomNamFile f;
+      f.file = a.id + ".nam";
+      f.storedPath = "amps/" + a.id + ".nam";
+      f.slot = kDirectSlot;
+      f.channel = 1;
+      a.files = {f};
+      reg.amps.push_back(std::move(a));
+    }
+    for (size_t i = 0; i < numIrs; ++i)
+    {
+      IRItem ir;
+      ir.id = "ir_" + std::to_string(i);
+      ir.name = "IR " + std::to_string(i);
+      ir.file = "ir/" + ir.id + ".wav";
+      reg.irs.push_back(std::move(ir));
+    }
+    for (size_t i = 0; i < numPedals; ++i)
+    {
+      PedalItem p;
+      p.id = "pedal_" + std::to_string(i);
+      p.name = "Pedal " + std::to_string(i);
+      p.file = "pedals/" + p.id + ".nam";
+      p.legacyIndex = kCustomPedalIndexBase + static_cast<int>(i);
+      reg.pedals.push_back(std::move(p));
+    }
+    reg.nextPedalIndex = kCustomPedalIndexBase + static_cast<int>(numPedals);
+
+    std::vector<std::string> allPresetIds;
+    for (size_t i = 0; i < numPresets; ++i)
+    {
+      Preset pr;
+      pr.id = "pr_" + std::to_string(i);
+      pr.name = "Sound " + std::to_string(i);
+      if (pick(2) == 0)
+        pr.settings.activeIrId = reg.irs[pick(numIrs)].id;
+      if (pick(4) == 0)
+        pr.settings.supportActiveIrId = reg.irs[pick(numIrs)].id;
+      if (pick(3) == 0)
+        pr.settings.preNam1Capture = reg.pedals[pick(numPedals)].legacyIndex;
+      if (pick(4) == 0)
+        pr.settings.preNam2Capture = reg.pedals[pick(numPedals)].legacyIndex;
+      // Include support chains and cycles across custom amps.
+      if (pick(3) == 0)
+        pr.settings.supportCustomId = reg.amps[pick(numAmps)].id;
+      const std::string owner =
+        (pick(3) != 0) ? reg.amps[pick(numAmps)].id : volum::content::FactoryOwnerKey(static_cast<int>(pick(8)));
+      reg.presetBanks[owner].push_back(std::move(pr));
+      allPresetIds.push_back("pr_" + std::to_string(i));
+    }
+
+    // Export plan equivalence (exact vectors including order and alsoIncluding).
+    ExportSelection sel;
+    sel.everything = false;
+    for (const auto& a : reg.amps)
+      if (pick(4) == 0)
+        sel.ampIds.push_back(a.id);
+    for (const auto& id : allPresetIds)
+      if (pick(3) == 0)
+        sel.presetIds.push_back(id);
+    if (pick(2) == 0)
+      sel.presetIds.push_back("nonexistent_preset");
+    const auto gotPlan = BuildExportPlan(reg, sel);
+    const auto refPlan = BruteForceBuildExportPlan(reg, sel);
+    REQUIRE(gotPlan.ampIds == refPlan.ampIds);
+    REQUIRE(gotPlan.irIds == refPlan.irIds);
+    REQUIRE(gotPlan.pedalIds == refPlan.pedalIds);
+    REQUIRE(gotPlan.presetIds == refPlan.presetIds);
+    REQUIRE(gotPlan.alsoIncluding == refPlan.alsoIncluding);
+
+    // Import companion closure + locks equivalence (including unclosed + duplicate ticks).
+    ImportTicks user;
+    for (const auto& a : reg.amps)
+      if (pick(2) == 0)
+        user.ampIds.push_back(a.id);
+    for (const auto& ir : reg.irs)
+      if (pick(2) == 0)
+        user.irIds.push_back(ir.id);
+    for (const auto& p : reg.pedals)
+      if (pick(2) == 0)
+        user.pedalIds.push_back(p.id);
+    for (const auto& id : allPresetIds)
+      if (pick(2) == 0)
+        user.presetIds.push_back(id);
+    if (!user.presetIds.empty() && pick(2) == 0)
+      user.presetIds.push_back(user.presetIds.front()); // duplicate tick
+    user.ampIds.push_back("ghost_amp");
+    user.presetIds.push_back("ghost_preset");
+
+    const auto gotClosed = ApplyCompanionLock(reg, user);
+    const auto refClosed = BruteForceApplyCompanionLock(reg, user);
+    REQUIRE(ToSet(gotClosed.ampIds) == ToSet(refClosed.ampIds));
+    REQUIRE(ToSet(gotClosed.irIds) == ToSet(refClosed.irIds));
+    REQUIRE(ToSet(gotClosed.pedalIds) == ToSet(refClosed.pedalIds));
+    REQUIRE(ToSet(gotClosed.presetIds) == ToSet(refClosed.presetIds));
+    REQUIRE(gotClosed.ampIds.size() == refClosed.ampIds.size());
+    REQUIRE(gotClosed.irIds.size() == refClosed.irIds.size());
+    REQUIRE(gotClosed.pedalIds.size() == refClosed.pedalIds.size());
+    REQUIRE(gotClosed.presetIds.size() == refClosed.presetIds.size());
+
+    // Compare CompanionLocks on BOTH closed ticks AND raw unclosed ticks (with duplicates).
+    const ImportTicks* samples[2] = {&gotClosed, &user};
+    for (const ImportTicks* sample : samples)
+    {
+      const auto gotLocks = CompanionLocks(reg, *sample);
+      const auto refLocks = BruteForceCompanionLocks(reg, *sample);
+      REQUIRE(ToSet(gotLocks.ampIds) == ToSet(refLocks.ampIds));
+      REQUIRE(ToSet(gotLocks.irIds) == ToSet(refLocks.irIds));
+      REQUIRE(ToSet(gotLocks.pedalIds) == ToSet(refLocks.pedalIds));
+      REQUIRE(ToSet(gotLocks.presetIds) == ToSet(refLocks.presetIds));
+      REQUIRE(gotLocks.ampIds.size() == refLocks.ampIds.size());
+      REQUIRE(gotLocks.irIds.size() == refLocks.irIds.size());
+      REQUIRE(gotLocks.pedalIds.size() == refLocks.pedalIds.size());
+      REQUIRE(gotLocks.presetIds.size() == refLocks.presetIds.size());
+    }
+  }
+}
+
+TEST_CASE("Duplicate preset ids across banks preserve bank-specific dependencies in closure and locks")
+{
+  volum::content::Registry reg;
+
+  volum::custom::CustomAmp ampA;
+  ampA.id = "amp-a";
+  ampA.name = "Amp A";
+  reg.amps.push_back(ampA);
+
+  volum::custom::CustomAmp ampB;
+  ampB.id = "amp-b";
+  ampB.name = "Amp B";
+  reg.amps.push_back(ampB);
+
+  volum::content::IRItem irX;
+  irX.id = "ir-x";
+  irX.name = "IR X";
+  reg.irs.push_back(irX);
+
+  // Banks A and B share preset id "p", but only B's copy references IR X.
+  volum::content::Preset pInA;
+  pInA.id = "p";
+  pInA.name = "Shared A";
+  reg.presetBanks["amp-a"].push_back(pInA);
+
+  volum::content::Preset pInB;
+  pInB.id = "p";
+  pInB.name = "Shared B";
+  pInB.settings.activeIrId = "ir-x";
+  reg.presetBanks["amp-b"].push_back(pInB);
+
+  // Factory preset F supports custom amp B.
+  volum::content::Preset factoryF;
+  factoryF.id = "factory-f";
+  factoryF.name = "Factory F";
+  factoryF.settings.supportCustomId = "amp-b";
+  reg.presetBanks[volum::content::FactoryOwnerKey(0)].push_back(factoryF);
+
+  ExportSelection sel;
+  sel.everything = false;
+  sel.presetIds = {"factory-f"};
+  const auto gotPlan = BuildExportPlan(reg, sel);
+  const auto refPlan = BruteForceBuildExportPlan(reg, sel);
+  CHECK(gotPlan.ampIds == refPlan.ampIds);
+  CHECK(gotPlan.irIds == refPlan.irIds);
+  CHECK(gotPlan.presetIds == refPlan.presetIds);
+  CHECK(ToSet(gotPlan.irIds).count("ir-x") == 1u);
+
+  ImportTicks user;
+  user.presetIds = {"factory-f"};
+  const auto gotClosed = ApplyCompanionLock(reg, user);
+  const auto refClosed = BruteForceApplyCompanionLock(reg, user);
+  CHECK(ToSet(gotClosed.ampIds) == ToSet(refClosed.ampIds));
+  CHECK(ToSet(gotClosed.irIds) == ToSet(refClosed.irIds));
+  CHECK(ToSet(gotClosed.pedalIds) == ToSet(refClosed.pedalIds));
+  CHECK(ToSet(gotClosed.presetIds) == ToSet(refClosed.presetIds));
+  CHECK(ToSet(gotClosed.irIds).count("ir-x") == 1u);
+
+  const auto gotLocks = CompanionLocks(reg, gotClosed);
+  const auto refLocks = BruteForceCompanionLocks(reg, gotClosed);
+  CHECK(ToSet(gotLocks.ampIds) == ToSet(refLocks.ampIds));
+  CHECK(ToSet(gotLocks.irIds) == ToSet(refLocks.irIds));
+  CHECK(ToSet(gotLocks.pedalIds) == ToSet(refLocks.pedalIds));
+  CHECK(ToSet(gotLocks.presetIds) == ToSet(refLocks.presetIds));
+  CHECK(ToSet(gotLocks.irIds).count("ir-x") == 1u);
+
+  // Exporting bank B (either directly or via factory-f) must serialize B's copy
+  // of preset "p" (with IR X) into bank "amp-b", never A's copy into "amp-a".
+  const auto subsetViaFactory = PackRegistrySubset(reg, gotPlan);
+  CHECK(subsetViaFactory.presetBanks.count("amp-a") == 0u);
+  REQUIRE(subsetViaFactory.presetBanks.count("amp-b") == 1u);
+  REQUIRE(subsetViaFactory.presetBanks.at("amp-b").size() == 1u);
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(subsetViaFactory.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+
+  ExportSelection selB;
+  selB.everything = false;
+  selB.ampIds = {"amp-b"};
+  const auto planB = BuildExportPlan(reg, selB);
+  const auto subsetB = PackRegistrySubset(reg, planB);
+  CHECK(subsetB.presetBanks.count("amp-a") == 0u);
+  REQUIRE(subsetB.presetBanks.count("amp-b") == 1u);
+  REQUIRE(subsetB.presetBanks.at("amp-b").size() == 1u);
+  CHECK(subsetB.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(subsetB.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(subsetB.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+
+  // Full WritePack -> OpenPack round-trip with real payloads on disk.
+  const auto root = TestBase("dup_preset_id_roundtrip");
+  ContentStore store(root / "lib");
+  const auto ampASrc = WriteSrc(root / "src", "amp-a.nam", "{\"version\":\"0.5.4\",\"a\":1}");
+  const auto ampBSrc = WriteSrc(root / "src", "amp-b.nam", "{\"version\":\"0.5.4\",\"b\":2}");
+  const auto irXSrc = WriteSrc(root / "src", "ir-x.wav", "RIFF....WAVEfmt ");
+
+  auto makeStoredAmp = [&](const std::string& id, const std::string& name, const std::filesystem::path& src) {
+    CustomAmp amp;
+    amp.id = id;
+    amp.name = name;
+    CustomNamFile f;
+    f.file = src.filename().string();
+    f.slot = kDirectSlot;
+    f.channel = 1;
+    f.storedPath = store.ImportFileCopy(src, "amps", id + "_0");
+    amp.files = {f};
+    return amp;
+  };
+  store.reg().amps.push_back(makeStoredAmp("amp-a", "Amp A", ampASrc));
+  store.reg().amps.push_back(makeStoredAmp("amp-b", "Amp B", ampBSrc));
+
+  IRItem storedIr;
+  storedIr.id = "ir-x";
+  storedIr.name = "IR X";
+  storedIr.file = store.ImportFileCopy(irXSrc, "ir", "ir-x");
+  store.reg().irs.push_back(storedIr);
+
+  Preset dupA;
+  dupA.id = "p";
+  dupA.name = "Shared A";
+  store.reg().presetBanks["amp-a"].push_back(dupA);
+
+  Preset dupB;
+  dupB.id = "p";
+  dupB.name = "Shared B";
+  dupB.settings.activeIrId = "ir-x";
+  store.reg().presetBanks["amp-b"].push_back(dupB);
+  REQUIRE(store.Save());
+
+  ExportSelection exportB;
+  exportB.everything = false;
+  exportB.ampIds = {"amp-b"};
+  const auto packPath = root / "bank-b.volumpack";
+  std::string writeErr;
+  REQUIRE_MESSAGE(WritePack(store, BuildExportPlan(store.reg(), exportB), "", packPath, &writeErr), writeErr);
+  const auto opened = OpenPack(packPath);
+  REQUIRE_MESSAGE(opened.ok, opened.error);
+  REQUIRE(opened.library.amps.size() == 1u);
+  CHECK(opened.library.amps[0].id == "amp-b");
+  REQUIRE(opened.library.irs.size() == 1u);
+  CHECK(opened.library.irs[0].id == "ir-x");
+  CHECK(opened.library.presetBanks.count("amp-a") == 0u);
+  REQUIRE(opened.library.presetBanks.count("amp-b") == 1u);
+  REQUIRE(opened.library.presetBanks.at("amp-b").size() == 1u);
+  CHECK(opened.library.presetBanks.at("amp-b")[0].id == "p");
+  CHECK(opened.library.presetBanks.at("amp-b")[0].name == "Shared B");
+  CHECK(opened.library.presetBanks.at("amp-b")[0].settings.activeIrId == "ir-x");
+  std::error_code rmEc;
+  std::filesystem::remove_all(root, rmEc);
+}
+
+TEST_CASE("Slicing-by-8 CRC32 matches IEEE 802.3 test vectors, unaligned inputs and multi-MB oracle")
+{
+  CHECK(Crc32(std::string()) == 0x00000000u);
+  CHECK(Crc32(std::string("123456789")) == 0xCBF43926u);
+  CHECK(Crc32(nullptr, 0) == 0x00000000u);
+
+  // Every size 1..63 and unaligned start offsets 0..7.
+  std::string sample(80, '\0');
+  for (size_t i = 0; i < sample.size(); ++i)
+    sample[i] = static_cast<char>((i * 73u + 19u) & 0xFFu);
+  for (size_t offset = 0; offset < 8; ++offset)
+    for (size_t len = 1; len <= 63; ++len)
+      REQUIRE(Crc32(sample.data() + offset, len) == ReferenceBytewiseCrc32(sample.data() + offset, len));
+
+  // Seed chaining matches full-buffer CRC across arbitrary split points.
+  for (size_t split : {size_t{0}, size_t{1}, size_t{7}, size_t{8}, size_t{9}, size_t{31}, size_t{64}})
+  {
+    const uint32_t part1 = Crc32(sample.data(), split, 0);
+    const uint32_t chained = Crc32(sample.data() + split, sample.size() - split, part1);
+    REQUIRE(chained == ReferenceBytewiseCrc32(sample.data(), sample.size()));
+  }
+
+  // Multi-MB pseudo-random buffer matches bytewise reference oracle.
+  std::string big(4u * 1024u * 1024u + 13u, '\0');
+  std::mt19937 rng(0xC0FFEE42u);
+  for (size_t i = 0; i + 4 <= big.size(); i += 4)
+  {
+    const uint32_t v = rng();
+    std::memcpy(&big[i], &v, 4);
+  }
+  big[big.size() - 1] = '\xA5';
+  CHECK(Crc32(big) == ReferenceBytewiseCrc32(big.data(), big.size()));
+}
+
+TEST_CASE("Streaming WriteArchiveToFile is byte-identical to BuildArchive")
+{
+  const auto dir = TestBase("zip-byte-identity");
+  std::vector<ArchiveEntry> entries;
+  entries.push_back({"manifest.json", "{\"contractVersion\":1,\"job\":\"share\"}"});
+  entries.push_back({"payload/empty.bin", ""});
+  entries.push_back({"payload/odd.nam", std::string("123456789\0\xff", 11)});
+  std::string big(256u * 1024u + 17u, '\0');
+  for (size_t i = 0; i < big.size(); ++i)
+    big[i] = static_cast<char>((i * 131u) & 0xFFu);
+  entries.push_back({"payload/big.wav", big});
+
+  const std::string built = BuildArchive(entries);
+  REQUIRE_FALSE(built.empty());
+
+  const auto filePath = dir / "streamed.volumpack";
+  std::string err;
+  REQUIRE_MESSAGE(WriteArchiveToFile(filePath, entries, nullptr, &err), err);
+
+  std::string onDisk;
+  REQUIRE(ReadWholeFile(filePath, onDisk));
+  CHECK(onDisk == built);
+
+  const auto parsed = ReadArchiveFromFile(filePath);
+  REQUIRE(parsed.ok);
+  REQUIRE(parsed.entries.size() == entries.size());
+  for (const auto& e : entries)
+  {
+    const std::string* got = parsed.Find(e.name);
+    REQUIRE(got != nullptr);
+    CHECK(*got == e.data);
+  }
+}
+
+TEST_CASE("Bulk ReadWholeFile roundtrips multi-MB files and handles missing, empty and directory paths")
+{
+  const auto dir = TestBase("read-whole-file-edges");
+
+  // Multi-MB roundtrip.
+  std::string payload(8u * 1024u * 1024u + 37u, '\0');
+  for (size_t i = 0; i < payload.size(); ++i)
+    payload[i] = static_cast<char>((i * 29u + 7u) & 0xFFu);
+  const auto bigPath = dir / "big.bin";
+  REQUIRE(WriteWholeFile(bigPath, payload));
+  std::string got = "stale";
+  REQUIRE(ReadWholeFile(bigPath, got));
+  CHECK(got.size() == payload.size());
+  CHECK(got == payload);
+
+  // Empty 0-byte file clears prior output and returns true.
+  const auto emptyPath = dir / "empty.bin";
+  REQUIRE(WriteWholeFile(emptyPath, ""));
+  got = "stale";
+  REQUIRE(ReadWholeFile(emptyPath, got));
+  CHECK(got.empty());
+
+  // Missing file clears output and returns false.
+  got = "stale";
+  CHECK_FALSE(ReadWholeFile(dir / "does-not-exist.bin", got));
+  CHECK(got.empty());
+
+  // Directory path returns false without hanging or throwing.
+  got = "stale";
+  CHECK_FALSE(ReadWholeFile(dir, got));
+  CHECK(got.empty());
 }
