@@ -1294,7 +1294,8 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       return renderResampling(wrapped);
     };
 
-    for (const auto [slimSize, bias, passes] : std::vector<std::tuple<double, float, int>>{{1.0, 9.5f, 3}, {0.0, 9.4f, 4}})
+    for (const auto [slimSize, bias, passes] :
+         std::vector<std::tuple<double, float, int>>{{1.0, 9.5f, 3}, {0.0, 9.4f, 4}})
     {
       bool singlePrewarm = true;
       volum::nam_cache::LegacyLstmPrewarmPlan plan;

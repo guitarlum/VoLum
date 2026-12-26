@@ -2216,7 +2216,8 @@ TEST_CASE("VoLum NAM cache builds without mutating shared dspData or redundant p
   // inside BuildDspFromData (no redundant SetSlimmableSize calls), and both
   // paths catch std::exception to guard against malformed JSON/version errors.
   RequireContains(namData, "BuildDspFromData(const nam::dspData& conf,");
-  RequireContains(loader, "return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm, &lstmPlan);");
+  RequireContains(
+    loader, "return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm, &lstmPlan);");
   RequireDoesNotContain(loader, "nam::get_dsp(");
   RequireDoesNotContain(loader, "->SetSlimmableSize(");
   RequireContains(loader, "catch (const std::exception& e)");
