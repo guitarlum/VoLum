@@ -36,7 +36,6 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   pGraphics->LoadFont("Josefin-Bold", JOSEFINSANS_BOLD_FN);
 #endif
 
-  const auto knobBackgroundBitmap = pGraphics->LoadBitmap(KNOBBACKGROUND_FN);
   const auto switchHandleBitmap = pGraphics->LoadBitmap(SLIDESWITCHHANDLE_FN);
   const auto meterBackgroundBitmap = pGraphics->LoadBitmap(METERBACKGROUND_FN);
 
@@ -178,7 +177,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
           doDelete();
       });
   }
-  const IRECT speakerArea(388, 288, 888, 323);
+  const IRECT speakerArea(630, 279, 888, 311);
   pGraphics->AttachControl(
     new VoLumSpeakerRowControl(
       speakerArea,
@@ -293,9 +292,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       menu->Hide(false);
     });
   auto* triptych =
-    new VoLumTriptychControl(IRECT(9, 329, 799, 570), [this](EVoLumSection sec) { _SwitchVoLumKeyboardSection(sec); });
+    new VoLumTriptychControl(IRECT(9, 317, 797, 570), [this](EVoLumSection sec) { _SwitchVoLumKeyboardSection(sec); });
   pGraphics->AttachControl(triptych, kCtrlTagVoLumTriptych);
-  const IRECT heroArea(10, 155, 376, 325);
+  const auto heroArea = volum::triptych_layout::Window().As<IRECT>();
   auto* hero = new VoLumHeroImageControl(
     heroArea,
     [this](bool supportFocused) {
@@ -383,18 +382,13 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     _UpdateVoLumLayout();
   };
   volum::dial::AttachMixer(pGraphics, volumKnobStyle, onPedalClick);
-  pGraphics->AttachControl(new VoLumSubRowTextControl(IRECT(24, 292, 362, 320)), kCtrlTagVoLumSubRowText);
+  pGraphics->AttachControl(new VoLumSubRowTextControl(IRECT(286, 273, 614, 314)), kCtrlTagVoLumSubRowText);
   const auto drawKnobCol = [&](int slot, const char* label, int paramId, const char* suffix, const char* group) {
-    const float cx = 430.f + (slot - 1) * 83.f;
-    pGraphics->AttachControl(new VoLumKnobLabelControl(IRECT(cx - 40, 192, cx + 40, 211), label), -1, group);
-    auto* knob =
-      new VoLumDialKnobControl(IRECT(cx - 27, 211, cx + 27, 265), paramId, "", volumKnobStyle, knobBackgroundBitmap);
+    auto* knob = new VoLumDialKnobControl(slot - 1, paramId, label, suffix, volumKnobStyle);
     pGraphics->AttachControl(knob, -1, group);
     knob->SetSelectedForKeyboard(mVolumSelectedKnobParamIdx == paramId);
-    pGraphics->AttachControl(new VoLumParamValueControl(IRECT(cx - 38, 267, cx + 38, 286), paramId, suffix), -1, group);
   };
-  pGraphics->AttachControl(new VoLumKnobLabelControl(IRECT(390, 159, 420, 189), "CH"));
-  const IRECT channelRect(420, 161, 588, 188);
+  const auto channelRect = volum::triptych_layout::Channels().As<IRECT>();
   {
     auto* channelStep = new VoLumChannelStepControl(channelRect, [this](int newIdx) {
       // When a custom MAIN amp is focused, the stepper lists the amp-WIDE gain
@@ -424,12 +418,12 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     channelStep->SetChannels(mVolumChannelLabels, mVolumChannelIdx);
     pGraphics->AttachControl(channelStep, kCtrlTagVoLumChannelStep, "AMP_KNOBS");
   }
-  drawKnobCol(1, "INPUT", kInputLevel, "dB", "AMP_KNOBS");
-  drawKnobCol(2, "GATE", kNoiseGateThreshold, "dB", "AMP_KNOBS");
+  drawKnobCol(1, "INPUT", kInputLevel, " dB", "AMP_KNOBS");
+  drawKnobCol(2, "Threshold", kNoiseGateThreshold, " dB", "AMP_KNOBS");
   drawKnobCol(3, "BASS", kToneBass, "", "AMP_KNOBS");
   drawKnobCol(4, "MID", kToneMid, "", "AMP_KNOBS");
   drawKnobCol(5, "TREBLE", kToneTreble, "", "AMP_KNOBS");
-  drawKnobCol(6, "OUTPUT", kOutputLevel, "dB", "AMP_KNOBS");
+  drawKnobCol(6, "OUTPUT", kOutputLevel, " dB", "AMP_KNOBS");
   {
     auto* supChannelStep = new VoLumChannelStepControl(channelRect, [this](int newIdx) {
       // Custom SUPPORT partner: the stepper lists the amp-WIDE gain stages
@@ -462,48 +456,29 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     supChannelStep->SetChannels(mVolumSupportChannelLabels, GetParam(kSupportChannelIdx)->Int());
     pGraphics->AttachControl(supChannelStep, kCtrlTagVoLumSupportChannelStep, "SUPPORT_AMP_KNOBS");
   }
-  drawKnobCol(1, "INPUT", kSupportInputLevel, "dB", "SUPPORT_AMP_KNOBS");
-  drawKnobCol(2, "GATE", kSupportNoiseGateThreshold, "dB", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(1, "INPUT", kSupportInputLevel, " dB", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(2, "Threshold", kSupportNoiseGateThreshold, " dB", "SUPPORT_AMP_KNOBS");
   drawKnobCol(3, "BASS", kSupportToneBass, "", "SUPPORT_AMP_KNOBS");
   drawKnobCol(4, "MID", kSupportToneMid, "", "SUPPORT_AMP_KNOBS");
   drawKnobCol(5, "TREBLE", kSupportToneTreble, "", "SUPPORT_AMP_KNOBS");
-  drawKnobCol(6, "OUTPUT", kSupportOutputLevel, "dB", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(6, "OUTPUT", kSupportOutputLevel, " dB", "SUPPORT_AMP_KNOBS");
   pGraphics->AttachControl(
     new VoLumBuildInputControl(IRECT(9, 577, 144, 597), meterBackgroundBitmap, volumStyle), kCtrlTagInputMeter);
   pGraphics->AttachControl(
     new VoLumMasterFaderControl(volum::master_bay::BuildBayRect(890, 356, 568).As<IRECT>(), false),
     kCtrlTagVoLumMasterFader);
-  const float ngX = 597, eqX = 765, toggleY = 158, switchW = 60, switchH = 34;
-  // MAIN lane toggles (NOISE GATE / EQ bound to MAIN params)
-  pGraphics->AttachControl(new NAMSwitchControl(IRECT(ngX, toggleY, ngX + switchW, toggleY + switchH), kNoiseGateActive,
-                                                "", volumToggleStyle, switchHandleBitmap),
-                           kCtrlTagVoLumNoiseGate, "MAIN_LANE_TOGGLES");
-  pGraphics->AttachControl(
-    new VoLumKnobLabelControl(
-      IRECT(ngX + switchW + 4.f, toggleY, ngX + switchW + 90.f, toggleY + switchH), "NOISE GATE"),
-    -1, "MAIN_LANE_TOGGLES");
-  pGraphics->AttachControl(new NAMSwitchControl(IRECT(eqX, toggleY, eqX + switchW, toggleY + switchH), kEQActive, "",
-                                                volumToggleStyle, switchHandleBitmap),
-                           kCtrlTagVoLumEQ, "MAIN_LANE_TOGGLES");
-  pGraphics->AttachControl(
-    new VoLumKnobLabelControl(IRECT(eqX + switchW + 4.f, toggleY, eqX + switchW + 46.f, toggleY + switchH), "EQ"), -1,
-    "MAIN_LANE_TOGGLES");
-
-  // SUPPORT lane toggles (identical positions, bound to SUPPORT params).
-  pGraphics->AttachControl(new NAMSwitchControl(IRECT(ngX, toggleY, ngX + switchW, toggleY + switchH),
-                                                kSupportNoiseGateActive, "", volumToggleStyle, switchHandleBitmap),
-                           -1, "SUPPORT_LANE_TOGGLES");
-  pGraphics->AttachControl(
-    new VoLumKnobLabelControl(
-      IRECT(ngX + switchW + 4.f, toggleY, ngX + switchW + 90.f, toggleY + switchH), "NOISE GATE"),
-    -1, "SUPPORT_LANE_TOGGLES");
-  pGraphics->AttachControl(new NAMSwitchControl(IRECT(eqX, toggleY, eqX + switchW, toggleY + switchH), kSupportEQActive,
-                                                "", volumToggleStyle, switchHandleBitmap),
-                           -1, "SUPPORT_LANE_TOGGLES");
-  pGraphics->AttachControl(
-    new VoLumKnobLabelControl(IRECT(eqX + switchW + 4.f, toggleY, eqX + switchW + 46.f, toggleY + switchH), "EQ"), -1,
-    "SUPPORT_LANE_TOGGLES");
-
+  for (bool support : {false, true})
+  {
+    const char* group = support ? "SUPPORT_LANE_TOGGLES" : "MAIN_LANE_TOGGLES";
+    pGraphics->AttachControl(new VoLumMixerSwitchControl(volum::triptych_layout::Switch(true).As<IRECT>(),
+                                                         support ? kSupportNoiseGateActive : kNoiseGateActive,
+                                                         "Noise Gate", "Noise Gate on/off"),
+                             support ? -1 : kCtrlTagVoLumNoiseGate, group);
+    pGraphics->AttachControl(
+      new VoLumMixerSwitchControl(volum::triptych_layout::Switch(false).As<IRECT>(),
+                                  support ? kSupportEQActive : kEQActive, "Tone EQ", "Tone stack on/off"),
+      support ? -1 : kCtrlTagVoLumEQ, group);
+  }
   pGraphics->AttachControl(new VoLumFooterControl(IRECT(144, 575, 494, 599)), kCtrlTagVoLumFooter);
   pGraphics->AttachControl(new VoLumKeyboardHintControl(IRECT(494, 575, 881, 599)), kCtrlTagVoLumKeyboardHint);
   // The shelf and station preview paint above the amp bay but below all menus.

@@ -31,7 +31,7 @@ VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **
 1. **Gitarre anschließen.** Öffne in der Standalone-App die Einstellungen (das Zahnrad oben rechts), bleib auf **SIGNAL** und klicke **Audio & MIDI devices...**. Wähle dein Audio-Interface, einen Mono-Eingang für die Gitarre und deine Ausgänge. In einer DAW legst du VoLum auf eine Spur, die deine Gitarre aufnimmt.
 2. **Spielen.** VoLum öffnet in PLAY, fünf Sounds liegen schon auf den Programmen 0 bis 4. Klicke einen an oder schalte mit den Pfeiltasten oder einem MIDI-Fußcontroller durch.
 3. **Sound anpassen.** Klicke den Schalter oben rechts oder drücke **P**, um BUILD zu öffnen. Beim ersten Mal zeigt ein Hinweis **Tweak your sound** darauf. Wähle einen Amp auf der Skala oben, dann Kanal und Cab.
-4. **Pedale und Effekte hinzufügen.** Klicke den Schalter oben im Pedalstreifen. Ziehe an einem Wert darunter, um den Klang einzustellen.
+4. **Pedale und Effekte hinzufügen.** Klicke auf den runden Fußschalter unten links am Pedal. Ziehe an einem Wert, um den Klang einzustellen.
 5. **Sound speichern.** Drücke **Strg+S**, gib einen Namen ein und drücke Enter. Zurück in PLAY legt **+ Add this sound** ihn auf die nächste freie Programmnummer.
 
 ## Die BUILD-Ansicht
@@ -40,17 +40,19 @@ VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **
 
 In BUILD baust du einen Sound.
 
-1. **Amp-Skala:** 15 mitgelieferte Amps, nach Klang gruppiert. **All amps** zeigt die vollständigen Namen, **Custom** öffnet deine eigene Sammlung.
-2. **Amp-Panel:** der Amp, den du bearbeitest. Mit Dual Amp teilt es sich in **MAIN** und **SUPPORT**.
-3. **CH und Cabs:** Wähle den Kanal über den Amp-Reglern und das Cab oder die IR darunter.
-4. **Mixer:** Alle acht Pedale bleiben unter dem Amp in Signalreihenfolge sichtbar. Leuchtet der Schalter, ist das Pedal an.
+1. **Amp-Skala:** Über den Amps steht der Gain-Bereich, unter jedem Namen ein Hinweis zum Klangcharakter. **All amps** zeigt die vollständigen Namen, **Custom** öffnet deine eigene Sammlung.
+2. **Amp-Fenster:** der Amp, den du bearbeitest. Mit Dual Amp teilt es sich in **MAIN** und **SUPPORT**.
+3. **Kanal- und Cab-Tasten:** Wähle links den Kanal und rechts das Cab oder die IR.
+4. **Pedalboard:** Lies beide Reihen von links nach rechts. Die obere Reihe liegt vor dem Amp, die untere dahinter. Leuchtet der Fußschalter, ist das Pedal an.
 5. **PRE → AMP → POST:** Mit `1`, `2`, `3` verschiebst du den Tastaturfokus, ohne andere Regler auszublenden.
 6. **Master-Feld (unten rechts):** globaler **MASTER**-Fader (+6 bis −40 dB / OFF) über zwei Live-Stereo-OUT-Metern, mit einer **MUTE**-Taste, die sich die Fader-Position merkt (schaltet das Gitarren-Rig stumm, während das Metronom hörbar bleibt). Ein Doppelklick springt zurück auf `0.0 dB` (Unity); Ziehen mit `Shift` oder `Strg` stellt fein ein. Der Master ist global und wird nie in Presets gespeichert, sodass deine Abhörlautstärke beim Amp- oder Preset-Wechsel gleich bleibt.
 7. **Toolbar (oben rechts):** PLAY/BUILD-Umschalter, Tuner, Metronom und Einstellungen.
 
 Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets. Für eine Kopie klickst du auf **Save as** und gibst einen neuen Namen ein.
 
-**Regler und unterstrichene Werte:** nach oben oder unten ziehen oder das Mausrad nutzen. Bei Pedalwerten kannst du auch nach rechts ziehen, um den Wert zu erhöhen, und nach links, um ihn zu senken. Halte `Shift` für die Feineinstellung. Ein Doppelklick setzt den Wert zurück. Für eine genaue Eingabe klickst du einmal und drückst `Enter` oder klickst mit der rechten Maustaste auf einen Pedalwert. Zeigt dein VST3-Host ein Menü an, wähle **Enter exact value**. Du kannst auch ausgeschaltete Pedale einstellen.
+**Zeiger, Schieberegler und Pedalwerte:** nach oben oder unten ziehen oder das Mausrad nutzen. Bei Pedalwerten kannst du auch nach rechts ziehen, um den Wert zu erhöhen, und nach links, um ihn zu senken. Halte `Shift` für die Feineinstellung. Ein Doppelklick setzt den Wert zurück. Für eine genaue Eingabe klickst du einmal und drückst `Enter` oder klickst mit der rechten Maustaste auf einen Pedalwert. Zeigt dein VST3-Host ein Menü an, wähle **Enter exact value**. Du kannst auch ausgeschaltete Pedale einstellen.
+
+**Pedalmodi:** Klicke auf die Pfeile neben dem Modusnamen, um weiter- oder zurückzuschalten. Ein Klick auf den Namen öffnet die ganze Liste. Von **Hall** zu **Plate** kommst du mit einem Klick auf den rechten Pfeil.
 
 ### Jeder Amp merkt sich sein Rig
 
@@ -71,7 +73,7 @@ Fahre mit der Maus über einen Amp auf der Skala, um seinen vollständigen Namen
 
 **Cabs:** **No Cab** (nur der Amp), **G12**, **G65**, **V30** oder **Custom IR** für dein eigenes Cab (siehe [Eigene IRs](#eigene-irs)). `S` / `Shift+S` schalten durch No Cab, G12, G65 und V30 (Custom IR wählst du mit seiner eigenen Schaltfläche).
 
-**Regler:** **INPUT**, **GATE** (Noise Gate), **BASS**, **MID**, **TREBLE** und **OUTPUT**. **OUTPUT** ganz zu (`−∞`) schaltet den Amp stumm.
+**Amp-Regler:** Die Zeiger für **INPUT** und **OUTPUT** zeigen die eingestellte Verstärkung, nicht den Live-Pegel. Ziehe an den Zeigern, um die Verstärkung zu ändern. Mit den Schiebereglern stellst du die Schwelle des Noise Gates (**Threshold**) sowie **BASS**, **MID** und **TREBLE** ein. **Noise Gate** und **Tone EQ** schalten den jeweiligen Bereich ein oder aus. **OUTPUT** ganz zu (`−∞`) schaltet den Amp stumm.
 
 Alle mitgelieferten Amps, Cabs und PRE-Pedale sind NAM-A2-Captures. Kommt dein Rechner nicht mit, probiere **LITE** in den [Einstellungen](#signal-tab).
 
@@ -110,7 +112,7 @@ Die Regler sind **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** und **LEVEL*
 
 ![VoLum POST-Bereich](user-guide-post.png)
 
-POST-Effekte liegen hinter dem Amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Klicke auf den Modus unter dem Pedalbild und ziehe an den Werten darunter. Jeder Modus merkt sich seine eigenen Einstellungen. `3` setzt den Tastaturfokus auf POST.
+POST-Effekte liegen hinter dem Amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Wähle den Modus oben am Pedal und ziehe an den Werten darunter. Jeder Modus merkt sich seine eigenen Einstellungen. `3` setzt den Tastaturfokus auf POST.
 
 ### Chorus
 

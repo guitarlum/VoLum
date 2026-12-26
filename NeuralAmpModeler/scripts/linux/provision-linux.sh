@@ -212,6 +212,7 @@ pkgs=(
   x11-apps
   x11-utils
   imagemagick
+  ffmpeg
   alsa-utils
   zenity
   tesseract-ocr

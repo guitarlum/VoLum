@@ -17,6 +17,7 @@
 #include "VoLumDualAmpInput.h"
 #include "VoLumFractalArt.h"
 #include "VoLumSecondPress.h"
+#include "VoLumReceiver.h"
 
 #include <algorithm>
 #include <cstring>
@@ -185,11 +186,7 @@ public:
     {
       case ClickAction::OpenPicker:
         if (mPickerCallback)
-        {
-          const float gap = 8.f;
-          const float mid = mRECT.MW();
-          mPickerCallback(IRECT(mid + gap / 2.f, mRECT.T, mRECT.R, mRECT.B));
-        }
+          mPickerCallback(volum::triptych_layout::Half(true).As<IRECT>());
         break;
       case ClickAction::DismissPicker:
         if (mDismissPickerCallback)
@@ -246,37 +243,12 @@ public:
       mBitmap = GetUI()->GetScaledBitmap(mBitmap);
   }
 
-  // Reserve a square slot in the bottom-right of each lane for a PAN knob attached at the IGraphics
-  // level (NAMKnobControl). Only the dual-mode lanes need it; mono mode has no PAN.
-  IRECT GetMainPanKnobSlot() const
-  {
-    const float gap = 8.f;
-    const float mid = mRECT.MW();
-    const IRECT lane(mRECT.L, mRECT.T, mid - gap / 2.f, mRECT.B);
-    return PanKnobSlotInLane(lane);
-  }
-
-  IRECT GetSupportPanKnobSlot() const
-  {
-    const float gap = 8.f;
-    const float mid = mRECT.MW();
-    const IRECT lane(mid + gap / 2.f, mRECT.T, mRECT.R, mRECT.B);
-    return PanKnobSlotInLane(lane);
-  }
-
-  IRECT GetSupportPolarityToggleSlot() const
-  {
-    const float gap = 8.f;
-    const float mid = mRECT.MW();
-    const IRECT lane(mid + gap / 2.f, mRECT.T, mRECT.R, mRECT.B);
-    return PolarityToggleSlotInLane(lane);
-  }
+  IRECT GetMainPanKnobSlot() const { return volum::triptych_layout::Pan(false).As<IRECT>(); }
+  IRECT GetSupportPanKnobSlot() const { return volum::triptych_layout::Pan(true).As<IRECT>(); }
+  IRECT GetSupportPolarityToggleSlot() const { return volum::triptych_layout::Phase().As<IRECT>(); }
 
 private:
   /* ---------- geometry helpers ---------- */
-
-  static constexpr float kChipW = 82.f;
-  static constexpr float kChipH = 22.f;
 
   // A lane holds an amp when it points at a factory entry or renders a custom
   // partner. Drives both the empty-lane art and the click protocol, so the two
@@ -286,30 +258,7 @@ private:
     return mSupportCustomMode || (mSupportAmpIdx >= 0 && mSupportAmpIdx < volum::kAmpCount);
   }
 
-  IRECT DualChipRect() const
-  {
-    if (mDualAmpActive)
-    {
-      const float gap = 8.f;
-      const float mid = mRECT.MW();
-      const float right = mid - gap / 2.f; // right edge of MAIN panel
-      return IRECT(right - kChipW - 6.f, mRECT.T + 6.f, right - 6.f, mRECT.T + 6.f + kChipH);
-    }
-    return IRECT(mRECT.R - kChipW - 6.f, mRECT.T + 6.f, mRECT.R - 6.f, mRECT.T + 6.f + kChipH);
-  }
-
-  static IRECT PanKnobSlotInLane(const IRECT& lane)
-  {
-    return IRECT(lane.MW() - 50.f, lane.B - 58.f, lane.MW() + 50.f, lane.B - 31.f);
-  }
-
-  static IRECT PolarityToggleSlotInLane(const IRECT& lane)
-  {
-    const float size = 24.f;
-    const float right = lane.R - 8.f;
-    const float top = lane.T + 8.f;
-    return IRECT(right - size, top, right, top + size);
-  }
+  IRECT DualChipRect() const { return volum::triptych_layout::DualKey(mDualAmpActive).As<IRECT>(); }
 
   /* ---------- draw helpers ---------- */
 
@@ -354,23 +303,16 @@ private:
 
   void DrawMonoHero(IGraphics& g)
   {
-    DrawPanelDepth(g, mRECT);
-    g.DrawRect(VoLumColors::HERO_BORDER, mRECT);
-    const float cs = 16.f;
-    const float m = 6.f;
-    DrawCornerAccent(g, mRECT.L + m, mRECT.T + m, cs, false, false, VoLumColors::HERO_CORNER);
-    // Top-right corner skipped — DUAL chip lives there
-    DrawCornerAccent(g, mRECT.L + m, mRECT.B - m, cs, false, true, VoLumColors::HERO_CORNER);
-    DrawCornerAccent(g, mRECT.R - m, mRECT.B - m, cs, true, true, VoLumColors::HERO_CORNER);
-
-    const IRECT artRect = mRECT.GetPadded(-6.f, -6.f, -6.f, -33.f);
+    g.FillRect(VoLumColors::HERO_BG, mRECT);
+    const IRECT artRect = mRECT.GetReducedFromBottom(42.f);
     if (!g.CheckLayer(mMonoArtLayer) || mCachedMonoAmpIdx != mAmpIdx)
     {
       g.StartLayer(this, artRect);
       if (mCustomMode)
         DrawCustomAmpArt(g, artRect, mCustomArt);
       else
-        DrawHeroFractalArt(g, artRect, FractalCaseForAmp(mAmpIdx));
+        volum::dial::ReceiverPortrait(g, artRect, FractalCaseForAmp(mAmpIdx));
+      volum::dial::Crown(g, artRect);
       mMonoArtLayer = g.EndLayer();
       mCachedMonoAmpIdx = mAmpIdx;
     }
@@ -407,7 +349,7 @@ private:
       else if (!mainLane && mSupportCustomMode)
         DrawCustomAmpArt(g, artRect, mSupportCustomArt);
       else
-        DrawHeroFractalArt(g, artRect, FractalCaseForAmp(clampedAmpIdx));
+        volum::dial::ReceiverPortrait(g, artRect, FractalCaseForAmp(clampedAmpIdx));
       layer = g.EndLayer();
       cachedAmpIdx = clampedAmpIdx;
       cachedEmpty = empty;
@@ -455,10 +397,9 @@ private:
 
   void DrawDualHero(IGraphics& g)
   {
-    const float gap = 8.f;
     const float mid = mRECT.MW();
-    const IRECT left(mRECT.L, mRECT.T, mid - gap / 2.f, mRECT.B);
-    const IRECT right(mid + gap / 2.f, mRECT.T, mRECT.R, mRECT.B);
+    const auto left = volum::triptych_layout::Half(false).As<IRECT>();
+    const auto right = volum::triptych_layout::Half(true).As<IRECT>();
     DrawLane(g, left, mAmpIdx, "MAIN", mName.c_str(), !mSupportFocused, VoLumColors::GOLD,
              /*drawChip=*/true, /*empty=*/false);
     const bool hasFactorySupport = mSupportAmpIdx >= 0 && mSupportAmpIdx < volum::kAmpCount;

@@ -11,6 +11,7 @@
 #include "VoLumCustomModel.h"
 #include "VoLumImportNaming.h"
 #include "VoLumSecondPress.h"
+#include "VoLumReceiver.h"
 
 #include <algorithm>
 #include <cmath>
@@ -93,124 +94,15 @@ public:
   void Draw(IGraphics& g) override
   {
     const std::string labels[] = {"No Cab", mCabNames[0], mCabNames[1], mCabNames[2]};
-    const float noCabW = 64.f;
-    const float btnW = 52.f;
-    const float irBtnW = 104.f;
-    const float btnH = 26.f;
-    const float gap = 6.f;
-    const float divGap = 12.f;
-
-    // Single row, no section captions: [No Cab] | [cab1] [cab2] [cab3] | [~ Custom IR]
-    const float cabsW = 3.f * btnW + 2.f * gap;
-    const float totalW = noCabW + divGap + cabsW + divGap + irBtnW;
-    float x = mRECT.MW() - totalW / 2.f;
-    const float btnY = mRECT.MH() - btnH / 2.f;
-    // IV/Josefin bold caps sit visually high in short rects - nudge text area down for optical centering
-    const float btnTextNudgeY = 3.f;
-
-    // "No Cab" button (index 0) -- teal/cyan accent when active (was "AMP"). When
-    // the selected channel owns no DIRECT capture it greys out like an empty cab.
+    for (int i = 0; i < 4; ++i)
     {
-      IRECT btn(x, btnY, x + noCabW, btnY + btnH);
-      if (!mNoCabEnabled)
-      {
-        g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
-        g.DrawRoundRect(IColor(50, 200, 162, 70), btn, 3.f, nullptr, 1.f);
-        g.DrawText(IText(13.f, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-                   labels[0].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
-      }
-      else
-      {
-        bool isOn = (0 == mSelected) && !mIrCabActive;
-        bool isHovered = (0 == mHovered);
-        if (isOn)
-          g.FillRoundRect(VoLumColors::SEL_GLOW, btn.GetPadded(2.5f), 5.f);
-        g.FillRoundRect(ButtonFill(isOn, isHovered, true), btn, 3.f);
-        g.DrawRoundRect(ButtonBorder(isOn, isHovered, true), btn, 3.f, nullptr, isHovered ? 1.35f : 1.f);
-        IText btnText(13.f, ButtonText(isOn, isHovered), "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        g.DrawText(btnText, labels[0].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
-      }
-      mBtnRects[0] = btn;
-      x += noCabW;
+      mBtnRects[i] = volum::triptych_layout::Speaker(i).As<IRECT>();
+      volum::dial::Keytop(g, mBtnRects[i], labels[i].empty() ? "--" : labels[i].c_str(),
+                          i == mSelected && !mIrCabActive, mHovered == i, Selectable(i));
     }
-
-    // Divider
-    float divX = x + divGap / 2.f;
-    g.DrawLine(IColor(60, 200, 162, 78), divX, btnY + 4.f, divX, btnY + btnH - 4.f);
-    x += divGap;
-
-    // Cab buttons (indices 1-3) — factory G12/G65/V30, or a custom amp's named
-    // cabs. An empty label means the slot has no capture and is disabled.
-    for (int i = 1; i < 4; i++)
-    {
-      IRECT btn(x, btnY, x + btnW, btnY + btnH);
-      const bool empty = labels[i].empty();
-      bool isOn = (i == mSelected) && !mIrCabActive;
-      bool isHovered = (i == mHovered) && !empty;
-      if (empty)
-      {
-        g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
-        g.DrawRoundRect(IColor(50, 200, 162, 70), btn, 3.f, nullptr, 1.f);
-        g.DrawText(IText(13.f, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle), "--",
-                   IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
-      }
-      else
-      {
-        if (isOn)
-          g.FillRoundRect(VoLumColors::SEL_GLOW, btn.GetPadded(2.5f), 5.f);
-        g.FillRoundRect(isOn ? ButtonFill(true, isHovered, false) : ButtonFill(false, isHovered, false), btn, 3.f);
-        g.DrawRoundRect(isOn ? ButtonBorder(true, isHovered, false) : ButtonBorder(false, isHovered, false), btn, 3.f,
-                        nullptr, isHovered ? 1.35f : 1.f);
-        IColor cabTextCol = ButtonText(isOn, isHovered);
-        IText btnTextCab(14.f, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        g.DrawText(btnTextCab, FitTextToWidth(g, btnTextCab, labels[i].c_str(), btn.W() - 6.f).c_str(),
-                   IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
-      }
-      mBtnRects[i] = btn;
-      x += btnW + gap;
-    }
-
-    // Divider before the Custom IR cab dropdown
-    float divX2 = (x - gap) + divGap / 2.f;
-    g.DrawLine(IColor(60, 200, 162, 78), divX2, btnY + 4.f, divX2, btnY + btnH - 4.f);
-    x += divGap - gap;
-
-    // Custom IR cab dropdown button (F7) with an impulse-response glyph. When
-    // active it is the selected cab and shows the IR name.
-    {
-      IRECT btn(x, btnY, x + irBtnW, btnY + btnH);
-      const bool isHovered = (4 == mHovered) && mIrEnabled;
-      if (!mIrEnabled)
-      {
-        // No DIRECT capture on this custom amp: render disabled like an empty cab
-        // slot so the user can see the IR cab is unavailable here.
-        g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
-        g.DrawRoundRect(IColor(50, 196, 122, 70), btn, 3.f, nullptr, 1.f);
-        const IColor dim(90, 196, 150, 120);
-        DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), dim);
-        g.DrawText(IText(12.f, dim, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "Custom IR",
-                   IRECT(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B));
-        mIrBtnRect = btn;
-      }
-      else
-      {
-        // Custom IR gets its own copper accent when active, distinct from the teal
-        // "No Cab" and the gold stock cabs.
-        const IColor fill = mIrCabActive ? VoLumColors::BTN_IR_ON_BG : ButtonFill(false, isHovered, false);
-        const IColor border = mIrCabActive ? VoLumColors::BTN_IR_ON_BORDER : ButtonBorder(false, isHovered, false);
-        if (mIrCabActive)
-          g.FillRoundRect(IColor(70, 196, 122, 80), btn.GetPadded(2.5f), 5.f);
-        g.FillRoundRect(fill, btn, 3.f);
-        g.DrawRoundRect(border, btn, 3.f, nullptr, isHovered ? 1.35f : 1.f);
-        const IColor txt = mIrCabActive ? VoLumColors::BTN_IR_ON_TEXT : ButtonText(false, isHovered);
-        DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), txt);
-        std::string label = mIrCabActive && !mIrName.empty() ? TruncatedIr() : "Custom IR";
-        const IText font(mIrCabActive ? 11.f : 12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        const IRECT ink(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B);
-        g.DrawText(font, FitTextToWidth(g, font, label.c_str(), ink.W()).c_str(), ink);
-        mIrBtnRect = btn;
-      }
-    }
+    mIrBtnRect = volum::triptych_layout::Speaker(4).As<IRECT>();
+    const std::string label = mIrCabActive && !mIrName.empty() ? TruncatedIr() : "Custom IR";
+    volum::dial::Keytop(g, mIrBtnRect, label.c_str(), mIrCabActive, mHovered == 4, mIrEnabled, true);
   }
 
   void OnMouseOver(float x, float y, const IMouseMod& mod) override
@@ -230,7 +122,7 @@ public:
       else if (next >= 1 && next <= 3)
         tip = mCabNames[next - 1].empty() ? "" : "Cabinet";
       else if (next == 4)
-        tip = mIrEnabled ? "Custom IR - use your own impulse response"
+        tip = mIrEnabled ? (mIrCabActive ? mIrName.c_str() : "Custom IR - use your own impulse response")
                          : (mIrDisabledHint.empty() ? "Custom IR needs a DIRECT capture" : mIrDisabledHint.c_str());
       SetTooltip(tip);
       SetDirty(false);
@@ -321,22 +213,6 @@ public:
   void SetSupportAccent(bool /*support*/) {}
 
 private:
-  // Tiny impulse-response icon: a spike that decays to the right over a baseline.
-  static void DrawIrGlyph(IGraphics& g, const IRECT& r, const IColor& col)
-  {
-    const float base = r.B;
-    const float x0 = r.L;
-    const float w = r.W();
-    g.DrawLine(IColor(col.A / 2, col.R, col.G, col.B), r.L, base, r.R, base, nullptr, 1.f);
-    const int n = 5;
-    for (int i = 0; i < n; i++)
-    {
-      const float bx = x0 + (w * i) / (float)n;
-      const float h = r.H() * std::pow(0.55f, (float)i);
-      g.DrawLine(col, bx, base, bx, base - h, nullptr, i == 0 ? 1.7f : 1.f);
-    }
-  }
-
   std::string TruncatedIr() const { return volum::custom::IrChipLabel(mIrName); }
 
   // No Cab (index 0) is gated by DIRECT availability on the current channel; cab
@@ -357,36 +233,6 @@ private:
       if (mBtnRects[i].Contains(x, y))
         return i;
     return -1;
-  }
-
-  // Codified selection language: one brass treatment marks the active cab in the
-  // row (No Cab + the three cabs alike). Custom IR keeps its copper BYO identity
-  // (handled inline). The ampButton flag is retained for call-site parity only.
-  static IColor ButtonFill(bool active, bool hovered, bool /*ampButton*/)
-  {
-    if (active)
-      return VoLumColors::SEL_BG;
-    if (hovered)
-      return VoLumColors::SEL_BG_SOFT;
-    return VoLumColors::BTN_OFF_BG;
-  }
-
-  static IColor ButtonBorder(bool active, bool hovered, bool /*ampButton*/)
-  {
-    if (active)
-      return VoLumColors::SEL_BORDER;
-    if (hovered)
-      return VoLumColors::GOLD_DIM;
-    return VoLumColors::BTN_OFF_BORDER;
-  }
-
-  static IColor ButtonText(bool active, bool hovered)
-  {
-    if (active)
-      return VoLumColors::SEL_TEXT;
-    if (hovered)
-      return VoLumColors::TEXT_BRIGHT;
-    return VoLumColors::BTN_OFF_TEXT;
   }
 
   int mSelected = 3;

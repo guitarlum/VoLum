@@ -1115,7 +1115,7 @@ function Test-SaveDialog {
   $settings | Add-Member -NotePropertyName volumUiMode -NotePropertyValue "build" -Force
   $settings | ConvertTo-Json -Depth 60 | Set-Content $settingsPath -Encoding UTF8
   Remove-Item $logPath -Force -ErrorAction SilentlyContinue
-  $preKnob = @(439, 437)   # COMP INPUT, the first knob of the PRE focus that key 1 lands on
+  $preKnob = @(288, 384)   # COMP INPUT, the first knob of the PRE focus that key 1 lands on
   $build = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
     $h = [VoLumE2eUi]::PlugWindow($proc.MainWindowHandle)
@@ -1184,7 +1184,7 @@ function Test-SaveDialog {
 
   # One-slot rail: Add sits under the thumb (VoLumPlaySurface AddRect), centre ~803,161.
   $railAdd = @(803, 161)
-  $preKnob = @(439, 437)   # COMP INPUT under PRE focus (same as BUILD Ctrl+S case)
+  $preKnob = @(288, 384)   # COMP INPUT under PRE focus (same as BUILD Ctrl+S case)
   $named = "factory add sound"
   $factory = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
@@ -1288,7 +1288,7 @@ function Invoke-SaveOnLiveSwitch {
 
   $presetsBefore = (Get-PresetRows (Read-Json $contentPath)).Count
   Remove-Item $logPath -Force -ErrorAction SilentlyContinue
-  $preKnob = @(439, 437)   # COMP INPUT under PRE focus
+  $preKnob = @(288, 384)   # COMP INPUT under PRE focus
   $tweak = [bool]$TweakThenPlay
   $run = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
@@ -2045,14 +2045,14 @@ function Test-Chrome {
   Write-Host "`n[chrome] no menu bar, dark caption, Settings opens the skinned Preferences and closes on an outside press" -ForegroundColor Cyan
   $sandbox = New-Sandbox "chrome"
   Write-SandboxAudioConfig $sandbox
-  # A fresh install opens on PLAY; the outside press below needs the BUILD sidebar.
+  # A fresh install opens on PLAY; the outside press below needs the BUILD station scale.
   [IO.File]::WriteAllText((Join-Path $sandbox "VoLum\volum-settings.json"), '{"volumUiMode":"build"}', (New-Object Text.UTF8Encoding $false))
   $build = [VoLumE2eChrome]::Build()
   # Mirrors VoLumDarkCaptionAttribute (VoLumWinChromeModel.h).
   $darkAttr = if ($build -ge 18985) { 20 } elseif ($build -ge 17763) { 19 } else { 0 }
 
   $gear = @(869, 22); $signalTab = @(300, 113); $audioDevices = @(450, 386)
-  $sidebarRow = @(20, 309)  # BUILD sidebar "Marshall 2204", under the Settings dim (panel starts at x 36)
+  $station = @(28, 105)  # Sebago station, under the Settings dim (panel starts at x 36)
   $logPath = Join-Path $sandbox "VoLum\volum.log"
   $IDCANCEL = 2; $WM_COMMAND = 0x0111; $ID_PREFERENCES = 40006
   $run = Invoke-VoLumRun -SandboxRoot $sandbox -Drive {
@@ -2101,9 +2101,9 @@ function Test-Chrome {
     $mainReads = { if (Test-Path $logPath) { ([regex]::Matches((Get-Content $logPath -Raw), "\[model\] MAIN read ")).Count } else { 0 } }
     Start-Sleep -Milliseconds 500
     $r.readsOpen = & $mainReads
-    [VoLumE2eUi]::Click($plug, $sidebarRow[0], $sidebarRow[1]); Start-Sleep -Milliseconds 1500
+    [VoLumE2eUi]::Click($plug, $station[0], $station[1]); Start-Sleep -Milliseconds 1500
     $r.readsAfterOutside = & $mainReads
-    [VoLumE2eUi]::Click($plug, $sidebarRow[0], $sidebarRow[1]); Start-Sleep -Milliseconds 2000
+    [VoLumE2eUi]::Click($plug, $station[0], $station[1]); Start-Sleep -Milliseconds 2000
     $r.readsAfterSecond = & $mainReads
     return $r
   }
@@ -2381,15 +2381,14 @@ function Test-Midi {
 # the identical copy skipped. Runs for IRs and for pedals.
 #
 # VOLUM_IMPORT_OPEN_PATHS stands in for the native multi-select Open dialog
-# (VoLumHarnessEnv.h). Canvas coordinates (900x600, BUILD): Custom IR cab
-# (665, 80); its menu's only row on an empty library is Manage (first row
-# ~(690, 108)); PRE NAM1 card (455, 230), clicked twice, opens the pedal chooser,
-# whose last row is Manage (490, 576) with no custom pedals; the Manage panel's
+# (VoLumHarnessEnv.h). On an empty library the Custom IR key offers only
+# Manage. The NAM 1 caption opens the pedal picker with Manage at the bottom.
+# Targets below use the 900x600 BUILD canvas; the Manage panel's
 # Import button spans y 161-189 (VoLumCustomOverlay.h PanelRect / DrawManage).
 # --------------------------------------------------------------------------
 $script:ImportUi = @{
-  irCab = @(665, 80); irManage = @(690, 108)
-  preKey = 0x31; nam1 = @(455, 230); pedalManage = @(490, 576)
+  irCab = @(845, 295); irManage = @(744, 330)
+  preKey = 0x31; nam1 = @(526, 354); pedalManage = @(655, 576)
   importBtn = @(450, 175); firstRow = @(300, 216)
 }
 
@@ -2510,8 +2509,7 @@ function Test-Import {
   } -OpenManage {
     param($h)
     [VoLumE2eUi]::Key($h, $ui.preKey); Start-Sleep -Milliseconds 400
-    # The default rig has a capture in NAM1: the first click focuses, the second opens the chooser.
-    [VoLumE2eUi]::Click($h, $ui.nam1[0], $ui.nam1[1]); Start-Sleep -Milliseconds 500
+    # Click the capture name to open the chooser beside NAM 1.
     [VoLumE2eUi]::Click($h, $ui.nam1[0], $ui.nam1[1]); Start-Sleep -Milliseconds 600
     Save-PackShot $cap "07-import-pedal-menu"
     [VoLumE2eUi]::Click($h, $ui.pedalManage[0], $ui.pedalManage[1]); Start-Sleep -Milliseconds 600
@@ -2747,42 +2745,42 @@ function Test-MasterVolume {
       [VoLumE2eUi]::Click($plug, 743, 23)
       Start-Sleep -Milliseconds 500
       & $captureFrame ($(if ($VideoOut) { 10 } else { 2 })) "07-build-unity"
-      $metrics.buildLitUnity = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
-      $metrics.buildDiamondUnity = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
+      $metrics.buildLitUnity = Measure-LitMeterPixels $script:mvLastBmp 826 427 840 524
+      $metrics.buildDiamondUnity = Measure-UnityDiamondPixels $script:mvLastBmp 811 413 816 418
 
-      # Drag BUILD fader down from 0 dB (432) to OFF (-40 dB, 483)
-      & $dragCaptured $plug 825 432 483 10 ""
+      # Drag BUILD fader down from 0 dB (416) to OFF (-40 dB, 524)
+      & $dragCaptured $plug 833 416 524 10 ""
       Start-Sleep -Milliseconds 450
       & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "08-build-off"
-      # Check upper uncovered slot (413..472) while cap sits at OFF (476..489)
-      $metrics.buildLitOff = Measure-LitMeterPixels $script:mvLastBmp 817 413 833 472
+      # Check upper uncovered slot (382..510) while cap sits at OFF (514..527)
+      $metrics.buildLitOff = Measure-LitMeterPixels $script:mvLastBmp 826 382 840 510
 
-      # Drag BUILD fader up to +6 dB (417) then down to -12 dB (454)
-      & $dragCaptured $plug 825 483 417 10 "09-build-boost"
-      & $dragCaptured $plug 825 417 454 8 "10-build-minus12"
-      $metrics.buildDiamondDragged = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
+      # Drag BUILD fader up to +6 dB (384) then down to -12 dB (460)
+      & $dragCaptured $plug 833 524 384 10 "09-build-boost"
+      & $dragCaptured $plug 833 384 460 8 "10-build-minus12"
+      $metrics.buildDiamondDragged = Measure-UnityDiamondPixels $script:mvLastBmp 811 413 816 418
 
       # Double-click BUILD fader -> snap to 0.0 dB unity detent
-      [VoLumE2eUi]::DoubleClick($plug, 825, 454)
+      [VoLumE2eUi]::DoubleClick($plug, 833, 460)
       Start-Sleep -Milliseconds 650
       & $captureFrame ($(if ($VideoOut) { 8 } else { 1 })) "11-build-snap-unity"
-      $metrics.buildLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
-      $metrics.buildDiamondSnapped = Measure-UnityDiamondPixels $script:mvLastBmp 803 429 808 434
+      $metrics.buildLitSnapped = Measure-LitMeterPixels $script:mvLastBmp 826 427 840 524
+      $metrics.buildDiamondSnapped = Measure-UnityDiamondPixels $script:mvLastBmp 811 413 816 418
 
-      # Click BUILD MUTE (836, 519) -> red MUTED + zero meters
-      [VoLumE2eUi]::Click($plug, 836, 519)
+      # Click BUILD MUTE (844, 558) -> red MUTED + zero meters
+      [VoLumE2eUi]::Click($plug, 844, 558)
       Start-Sleep -Milliseconds 500
       & $captureFrame ($(if ($VideoOut) { 10 } else { 1 })) "12-build-muted"
-      $metrics.buildLitMuted = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+      $metrics.buildLitMuted = Measure-LitMeterPixels $script:mvLastBmp 826 427 840 524
 
       # Click BUILD MUTE again -> unmute
-      [VoLumE2eUi]::Click($plug, 836, 519)
+      [VoLumE2eUi]::Click($plug, 844, 558)
       Start-Sleep -Milliseconds 450
       & $captureFrame ($(if ($VideoOut) { 6 } else { 1 })) "13-build-unmuted"
-      $metrics.buildLitUnmuted = Measure-LitMeterPixels $script:mvLastBmp 817 442 833 487
+      $metrics.buildLitUnmuted = Measure-LitMeterPixels $script:mvLastBmp 826 427 840 524
 
       # Drag BUILD fader to non-unity (~-6 to -9 dB) so persistence is proven across restart
-      & $dragCaptured $plug 825 432 446 6 "14-build-persisted"
+      & $dragCaptured $plug 833 416 441 6 "14-build-persisted"
       & $captureFrame ($(if ($VideoOut) { 8 } else { 1 }))
       return "ok"
     }

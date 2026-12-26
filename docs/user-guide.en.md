@@ -31,7 +31,7 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 1. **Connect your guitar.** In the standalone app, open Settings (the gear, top right), stay on **SIGNAL** and click **Audio & MIDI devices...**. Pick your audio interface, one mono input for the guitar, and your outputs. In a DAW, put VoLum on a track that records your guitar.
 2. **Play.** VoLum opens on PLAY with five Sounds ready on programs 0 to 4. Click one, or step through them with the arrow keys or a MIDI foot controller.
 3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp on the scale at the top, then a channel and a cab.
-4. **Add pedals and effects.** Click the switch at the top of a pedal strip. Drag a value below it to adjust the sound.
+4. **Add pedals and effects.** Click the round footswitch at the bottom left of a pedal. Drag a value to adjust the sound.
 5. **Save the tone.** Press **Ctrl+S**, type a name and press Enter. Back in PLAY, **+ Add this sound** puts it on the next free program number.
 
 ## The BUILD Screen
@@ -40,17 +40,19 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 
 BUILD is where you make a tone.
 
-1. **Amp scale:** 15 bundled amps grouped by sound. **All amps** lists full names; **Custom** opens your own collection.
-2. **Amp panel:** the amp you are editing. With Dual Amp on, it splits into **MAIN** and **SUPPORT**.
-3. **CH and cabs:** choose a channel above the amp knobs and a cab or IR below them.
-4. **Mixer:** all eight pedals stay in signal order below the amp. A lit switch means the pedal is on.
+1. **Amp scale:** find a gain range above the amps and a hint about each amp's character below its name. **All amps** lists full names; **Custom** opens your own collection.
+2. **Amp window:** the amp you are editing. With Dual Amp on, it splits into **MAIN** and **SUPPORT**.
+3. **Channel and cab keys:** choose a channel on the left and a cab or IR on the right.
+4. **Pedalboard:** read both rows from left to right. The top row feeds the amp; the bottom row follows it. A lit footswitch means the pedal is on.
 5. **PRE → AMP → POST:** press `1`, `2`, `3` to move keyboard focus without hiding other controls.
 6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
 7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
 
 The preset name sits in the middle of the header, with `<` and `>` to step through presets. To save a copy, click **Save as** and type a new name.
 
-**Knobs and underlined values:** drag up or down or use the mouse wheel. On a pedal value you can also drag right to increase or left to decrease. Hold `Shift` for fine control. Double-click to reset. To type an exact value, click and press `Enter` or right-click a pedal value. If your VST3 host shows a menu, choose **Enter exact value**. You can edit a pedal while it is off.
+**Gauges, sliders and pedal values:** drag up or down or use the mouse wheel. On a pedal value you can also drag right to increase or left to decrease. Hold `Shift` for fine control. Double-click to reset. To type an exact value, click and press `Enter` or right-click a pedal value. If your VST3 host shows a menu, choose **Enter exact value**. You can edit a pedal while it is off.
+
+**Pedal modes:** click the arrows on either side of a mode name to step through the choices, or click the name for the full list. For example, click the right arrow next to **Hall** once for **Plate**.
 
 ### Each Amp Remembers Its Rig
 
@@ -71,7 +73,7 @@ Hover over an amp on the scale to see its full name, artwork and character witho
 
 **Cabs:** **No Cab** (the amp alone), **G12**, **G65**, **V30**, or **Custom IR** for your own cabinet (see [Custom IRs](#custom-irs)). `S` / `Shift+S` step through No Cab, G12, G65 and V30 (pick Custom IR with its own button).
 
-**Knobs:** **INPUT**, **GATE** (noise gate), **BASS**, **MID**, **TREBLE** and **OUTPUT**. **OUTPUT** fully down (`−∞`) mutes the amp.
+**Amp controls:** the **INPUT** and **OUTPUT** needles show your gain settings, not live levels. Drag them to adjust gain. The sliders set the noise gate **Threshold** and **BASS**, **MID** and **TREBLE**. Use **Noise Gate** and **Tone EQ** to switch those sections on or off. **OUTPUT** fully down (`−∞`) mutes the amp.
 
 All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer struggles, try **LITE** in [Settings](#signal-tab).
 
@@ -79,7 +81,7 @@ All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer stru
 
 ![VoLum PRE section](user-guide-pre.png)
 
-PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Use each strip's switch and values directly. For keyboard control, click the artwork or press `1` and use `Tab` to select a pedal, then `Space` (`B` in a plug-in) to toggle it.
+PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Use each pedal's switch and values directly. For keyboard control, click the artwork or press `1` and use `Tab` to select a pedal, then `Space` (`B` in a plug-in) to toggle it.
 
 ### Pitch
 
@@ -110,7 +112,7 @@ The knobs are **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** and **LEVEL**.
 
 ![VoLum POST section](user-guide-post.png)
 
-POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Click the mode below the artwork and drag the values beneath it. Each mode remembers its own settings. `3` moves keyboard focus to POST.
+POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Choose a mode at the top of the pedal and drag the values beneath it. Each mode remembers its own settings. `3` moves keyboard focus to POST.
 
 ### Chorus
 

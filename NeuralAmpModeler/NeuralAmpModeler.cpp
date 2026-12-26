@@ -244,78 +244,56 @@ public:
       g.DrawCircle(accent.WithOpacity(0.8f), cx, cy, widgetRadius + 5.f, nullptr, 1.5f);
   }
 };
-// Layered "modern amp-sim" dial: drop shadow, metallic top-lit body, a hugging
-// value-arc ring with an active-lane glow, tick nubs, and an accent pointer.
-// Drop-in for NAMKnobControl - same interaction, keyboard nudge, exact entry and
-// selection ring; only the widget rendering changes. Lane identity rides on the
-// style's kX1/kX3 colours (gold = MAIN, teal = SUPPORT).
+// VoLum: the receiver instruments retain the same host-bound knob gestures.
 class VoLumDialKnobControl : public NAMKnobControl
 {
 public:
-  VoLumDialKnobControl(const IRECT& bounds, int paramIdx, const char* label, const IVStyle& style, IBitmap bitmap)
-  : NAMKnobControl(bounds, paramIdx, label, style, bitmap)
+  VoLumDialKnobControl(int slot, int param, const char* label, const char* suffix, const IVStyle& style)
+  : NAMKnobControl(volum::triptych_layout::Instrument(slot).As<IRECT>(), param, label, style, IBitmap())
+  , mSlot(slot)
+  , mLabel(label)
+  , mSuffix(suffix)
   {
+    SetGearing(108. / mRECT.H());
   }
-
-  void DrawWidget(IGraphics& g) override
+  void OnResize() override
   {
-    const auto knobRect = mWidgetBounds.GetCentredInside(mWidgetBounds.W(), mWidgetBounds.W());
-    const float cx = knobRect.MW(), cy = knobRect.MH();
-    const float R = knobRect.W() * 0.5f;
-    const float bodyR = R - 5.f;
-    const float arcR = R - 2.f;
-    const float angle = mAngle1 + (static_cast<float>(GetValue()) * (mAngle2 - mAngle1));
-    const bool active = mMouseIsOver || IsSelectedForKeyboard();
-    const IColor accent = GetColor(kX1);
-    const IColor accentHi = GetColor(kX3);
-
-    // (1) Tick nubs around the travel range (longer/brighter at the cardinal marks).
-    const int kTicks = 11;
-    for (int i = 0; i < kTicks; ++i)
-    {
-      const float t = mAngle1 + (mAngle2 - mAngle1) * (static_cast<float>(i) / (kTicks - 1));
-      const bool major = (i % 5 == 0);
-      const bool passed = t <= angle + 0.5f;
-      float pts[2][2];
-      RadialPoints(t, cx, cy, R - (major ? 1.5f : 0.5f), R + (major ? 2.0f : 1.0f), 2, pts);
-      g.DrawLine(passed ? accent.WithOpacity(0.9f) : IColor(70, 200, 162, 78), pts[0][0], pts[0][1], pts[1][0],
-                 pts[1][1], &mBlend, major ? 1.4f : 1.0f);
-    }
-
-    // (2) Value-arc track + filled arc (soft glow behind it when the dial is active).
-    g.DrawArc(IColor(46, 200, 162, 78), cx, cy, arcR, mAngle1, mAngle2, &mBlend, 2.0f);
+    SetTargetRECT(mRECT);
+    mWidgetBounds = mRECT;
+  }
+  void OnRescale() override { mScale = nullptr; }
+  void Draw(IGraphics& g) override
+  {
+    const auto accent = GetColor(kX1);
+    const bool active = IsSelectedForKeyboard() || mMouseIsOver;
     if (active)
-      g.DrawArc(accentHi.WithOpacity(0.28f), cx, cy, arcR, mAngle1, angle, &mBlend, 6.0f);
-    g.DrawArc(active ? accentHi : accent, cx, cy, arcR, mAngle1, angle, &mBlend, 2.6f);
-
-    // (3) Metallic body cap: drop shadow, top-lit radial gradient, accent rim + inner sheen.
-    // (The control's square kBG is transparent so this cap sits directly on the panel.)
-    g.FillCircle(IColor(150, 0, 0, 0), cx, cy + 1.5f, bodyR);
-    g.PathCircle(cx, cy, bodyR);
-    g.PathFill(IPattern::CreateRadialGradient(
-      cx, cy - bodyR * 0.45f, bodyR * 1.55f,
-      {{IColor(255, 60, 60, 73), 0.f}, {IColor(255, 31, 31, 41), 0.55f}, {IColor(255, 15, 15, 21), 1.f}}));
-    g.DrawCircle(accent.WithOpacity(active ? 0.7f : 0.4f), cx, cy, bodyR, &mBlend, 1.2f);
-    g.DrawCircle(IColor(34, 255, 255, 255), cx, cy, bodyR - 1.5f, &mBlend, 1.f);
-
-    // (4) Pointer: accent line from the cap centre out to a bright dot.
-    float pdot[2][2];
-    RadialPoints(angle, cx, cy, bodyR * 0.26f, bodyR * 0.86f, 2, pdot);
-    g.DrawLine(active ? accentHi : accent, pdot[0][0], pdot[0][1], pdot[1][0], pdot[1][1], &mBlend, 2.4f);
-    g.FillCircle(active ? accentHi : accent, pdot[1][0], pdot[1][1], 2.6f);
-    g.DrawCircle(COLOR_BLACK.WithOpacity(0.4f), pdot[1][0], pdot[1][1], 2.6f, &mBlend);
-
-    // (5) Keyboard selection ring.
-    if (IsSelectedForKeyboard())
-      g.DrawCircle(accent.WithOpacity(0.85f), cx, cy, R + 3.f, nullptr, 1.5f);
+      g.DrawRoundRect(accent, mRECT.GetPadded(-1), 4);
+    if (mSlot == 0 || mSlot == 5)
+    {
+      if (!g.CheckLayer(mScale))
+      {
+        g.StartLayer(this, mRECT);
+        volum::dial::GaugeScale(g, mRECT);
+        mScale = g.EndLayer();
+      }
+      g.DrawLayer(mScale);
+      volum::dial::GaugeNeedle(g, mRECT, float(GetValue()), accent);
+    }
+    else
+      volum::dial::Drawbar(g, mRECT, float(GetValue()), accent);
+    g.DrawText(IText(12, VoLumColors::CREAM, "Josefin-Bold"), mLabel, mRECT.GetFromTop(20));
+    WDL_String display;
+    GetParam()->GetDisplay(display);
+    display.Append(mSuffix);
+    g.DrawText(IText(14, active ? VoLumColors::CREAM : accent, "Josefin-Bold"), display.Get(), mRECT.GetFromBottom(22));
   }
+
+private:
+  ILayerPtr mScale;
+  int mSlot;
+  const char *mLabel, *mSuffix;
 };
 
-// kBG transparent (same reason as volumKnobStyle): the slide-switch pill sits on the
-// panel gradient instead of on a lighter (17,17,24) control-background square.
-const IVStyle volumToggleStyle =
-  volumStyle.WithShowLabel(false).WithShowValue(false).WithDrawFrame(false).WithWidgetFrac(1.0f).WithColor(
-    EVColor::kBG, COLOR_TRANSPARENT);
 /** Settings overlay: flat controls on top of VoLumSettingsBackdropControl (no “patch” panels). */
 const IVStyle volumSettingsStyle = volumStyle.WithDrawFrame(false)
                                      .WithDrawShadows(false)

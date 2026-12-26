@@ -1,6 +1,6 @@
 #pragma once
 
-// Mixer strip header: the power switch and the cached pedal motif.
+// The left side of a pedal: enamel motif and latching metal footswitch.
 
 #include "VoLumDialTone.h"
 #include "VoLumColorHelpers.h"
@@ -35,24 +35,24 @@ public:
     const bool bypassed = GetValue() < 0.5;
     if (mHovered)
       g.FillRect(VoLumColors::TEAL.WithOpacity(.08f), mRECT.GetPadded(-2));
-    const auto title = mRECT.GetFromTop(27).GetPadded(-6, 0, -31, 0);
-    g.DrawText(IText(12.f,
-                     mIsFocused ? VoLumColors::GOLD
-                     : bypassed ? VoLumColors::TEXT_MED
-                                : VoLumColors::CREAM,
-                     "Josefin-Bold", EAlign::Near),
-               volum::dial::kNames[volum::dial::Index(mEffect)], title);
-    const auto led = Power().GetCentredInside(23, 12);
-    g.FillRoundRect(bypassed ? VoLumColors::HERO_BG : VoLumColors::AMBER.WithOpacity(.5f), led, 6);
-    g.DrawRoundRect(bypassed ? VoLumColors::FRAME : VoLumColors::GOLD, led, 6);
-    g.FillCircle(
-      bypassed ? VoLumColors::CREAM_DIM : VoLumColors::GOLD, bypassed ? led.L + 6 : led.R - 6, led.MH(), 4.5f);
-    const auto artRect = mRECT.GetPadded(-7, -24, -7, -1);
+    const auto artRect = mRECT.GetPadded(-3, -24, -3, -43);
     const int variant = _MotifVariant();
     if (!g.CheckLayer(mArtLayer) || mCachedBypassed != bypassed || mCachedVariant != variant)
     {
-      g.StartLayer(this, artRect);
+      g.StartLayer(this, mRECT);
       _DrawFractalArt(g, artRect, bypassed);
+      const float x = Power().MW(), y = Power().MH();
+      const auto ink = bypassed ? VoLumColors::CREAM_DIM : VoLumColors::GOLD;
+      g.FillCircle(VoLumColors::HERO_BG, x, y + 1, 16);
+      g.DrawCircle(ink, x, y, 15, nullptr, bypassed ? 1 : 2);
+      g.PathCircle(x, y, 11);
+      g.PathFill(IPattern::CreateRadialGradient(
+        x - 3, y - 5, 16,
+        {{IColor(255, 210, 205, 186), 0.f}, {IColor(255, 100, 92, 80), .58f}, {IColor(255, 34, 31, 33), 1.f}}));
+      g.FillCircle(VoLumColors::HERO_BG, x, y, 7);
+      g.FillCircle(bypassed ? VoLumColors::FRAME : VoLumColors::AMBER, x, y, 5);
+      if (!bypassed)
+        g.FillCircle(VoLumColors::GOLD, x, y - 1, 3);
       mArtLayer = g.EndLayer();
       mCachedBypassed = bypassed;
       mCachedVariant = variant;
@@ -159,7 +159,7 @@ private:
   }
 
 
-  IRECT Power() const { return mRECT.GetFromTop(27).GetFromRight(34); }
+  IRECT Power() const { return volum::dial::Stomp(volum::dial::Index(mEffect)).As<IRECT>(); }
   EVoLumEffectFocus mEffect;
   bool mIsFocused = false;
   bool mHovered = false;

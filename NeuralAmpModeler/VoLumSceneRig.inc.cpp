@@ -260,7 +260,9 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   // With a long library the menu can span the whole window. Leave the
   // capture button reachable for a second press to dismiss the picker.
   const bool overlaps = menuT < anchorRect.B && menuT + menuH > anchorRect.T;
-  const float left = overlaps ? anchorRect.R + 5.f : anchorRect.L;
+  const float left = overlaps
+                       ? (anchorRect.R + 5.f + menuW <= uiBounds.R ? anchorRect.R + 5.f : anchorRect.L - 5.f - menuW)
+                       : std::min(anchorRect.L, uiBounds.R - 6.f - menuW);
   const IRECT menuRect(left, menuT, left + menuW, menuT + menuH);
 
   menu->SetTargetAndDrawRECTs(menuRect);

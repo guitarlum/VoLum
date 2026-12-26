@@ -29,6 +29,7 @@ add_executable(NeuralAmpModeler-Tests
   test_volum_diag_log.cpp
   test_volum_latency_report.cpp
   test_volum_amp_list_scroll.cpp
+  test_volum_dial_tone.cpp
   test_volum_dual_amp_input.cpp
   test_volum_amp_catalog.cpp
   test_volum_art_anim.cpp

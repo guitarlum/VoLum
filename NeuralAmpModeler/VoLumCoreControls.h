@@ -30,17 +30,21 @@ public:
   }
   void Draw(IGraphics& g) override
   {
-    // Main canvas: gentle top-lit vertical gradient + soft edge vignette so the
-    // large dark field reads as a lit panel instead of a flat fill.
-    FillVGradient(g, mRECT, IColor(255, 21, 21, 29), IColor(255, 12, 12, 18));
-    DrawVignette(g, mRECT, 72);
-
-
-    const IRECT chassis(384, 155, 890, 325);
-    DrawPanelDepth(g, chassis);
-    g.DrawRect(VoLumColors::FRAME, chassis);
-    g.DrawLine(VoLumColors::FRAME, 0, 574, 900, 574);
+    if (!g.CheckLayer(mCabinet))
+    {
+      g.StartLayer(this, mRECT);
+      FillVGradient(g, mRECT, IColor(255, 21, 21, 29), IColor(255, 12, 12, 18));
+      DrawVignette(g, mRECT, 72);
+      volum::dial::ReceiverCase(g);
+      g.DrawLine(VoLumColors::FRAME, 0, 574, 900, 574);
+      mCabinet = g.EndLayer();
+    }
+    g.DrawLayer(mCabinet);
   }
+  void OnRescale() override { mCabinet = nullptr; }
+
+private:
+  ILayerPtr mCabinet;
 };
 
 class VoLumKnobSelectionClearControl : public IControl
@@ -100,13 +104,11 @@ public:
     const auto* list = GetUI()->GetControlWithTag(kCtrlTagVoLumAmpList)->As<VoLumAmpListControl>();
     const int i = volum::dial::Position(list->GetSelected());
     const char* voice = list->GetCustomSelected() >= 0 || i < 0 ? "Custom" : volum::dial::kStations[i].voice;
-    const IText caption(11.5f, VoLumColors::CREAM_DIM, "Josefin-Sans", EAlign::Far);
-    const IText name(17, VoLumColors::GOLD, "Josefin-Bold", EAlign::Near);
-    IRECT size;
-    g.MeasureText(caption, voice, size);
-    const auto left = mRECT.GetReducedFromRight(size.W() + 9);
+    const IText caption(12, VoLumColors::TEXT_MED, "Josefin-Sans");
+    const IText name(20, VoLumColors::GOLD, "Josefin-Bold");
+    const auto left = mRECT.GetFromTop(24);
     g.DrawText(name, FitTextToWidth(g, name, mName.c_str(), left.W()).c_str(), left);
-    g.DrawText(caption, voice, mRECT);
+    g.DrawText(caption, voice, mRECT.GetFromBottom(17));
   }
 
   void SetName(const char* name, bool /*isAmp*/)
@@ -117,50 +119,6 @@ public:
 
 private:
   std::string mName;
-};
-
-class VoLumKnobLabelControl : public IControl
-{
-public:
-  VoLumKnobLabelControl(const IRECT& bounds, const char* label, bool isChannel = false)
-  : IControl(bounds)
-  , mLabel(label)
-  , mIsChannel(isChannel)
-  {
-    mIgnoreMouse = true;
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    const float size = mIsChannel ? 12.f : 13.f;
-    const IText text(size, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-    g.DrawText(text, mLabel.c_str(), mRECT);
-  }
-
-  // Allow swapping the displayed label at runtime for controls that reuse a label slot.
-  void SetLabel(const char* label)
-  {
-    if (label && mLabel != label)
-    {
-      mLabel = label;
-      SetDirty(false);
-    }
-  }
-
-  // Lane belonging is conveyed by the knob pointer-dot colour and value-text colour.
-  // Labels stay neutral so the row reads cleanly. Methods kept as no-ops for ABI parity.
-  enum class LaneAccent : int
-  {
-    None = 0,
-    Main = 1,
-    Support = 2
-  };
-  void SetLaneAccent(LaneAccent /*accent*/) {}
-  void SetSupportAccent(bool /*support*/) {}
-
-private:
-  std::string mLabel;
-  bool mIsChannel;
 };
 
 class VoLumFooterControl : public IControl

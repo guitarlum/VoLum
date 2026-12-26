@@ -3,6 +3,7 @@
 #include "VoLumColorHelpers.h"
 #include "VoLumDialTone.h"
 #include "VoLumFractalArt.h"
+#include "VoLumReceiver.h"
 
 namespace volum::dial
 {
@@ -46,38 +47,38 @@ inline void DrawShelfActions(IGraphics& g, const IRECT& cell)
   g.DrawLine(color, bin - 2, y - 6, bin + 2, y - 6, nullptr, 1.3f);
 }
 
-// A single cached face sits above the normal hero only while the pointer
-// is on a station. No rig callback, parameter, timer or file access.
+// Lazy per-station cache: a second pass over the scale needs no fractal work.
 struct StationPreview
 {
-  ILayerPtr art;
-  int cached = -1;
+  std::array<ILayerPtr, kCount> faces;
   void Draw(IGraphics& g, IControl* owner, int index, bool support)
   {
     const auto& station = kStations[index];
-    const IRECT panel(10, 155, 376, 325);
-    const IRECT picture(16, 178, 370, 280);
+    const auto panel = triptych_layout::Window().As<IRECT>();
+    const IRECT picture = panel.GetReducedFromBottom(42);
+    auto& art = faces[index];
     const IColor accent = support ? VoLumColors::TEAL : VoLumColors::GOLD;
     g.FillRect(VoLumColors::HERO_BG, panel);
-    g.DrawRect(accent, panel);
-    if (cached != index || !g.CheckLayer(art))
+    if (!g.CheckLayer(art))
     {
       g.StartLayer(owner, picture);
-      DrawHeroFractalArt(g, picture, FractalCaseForAmp(station.amp));
+      ReceiverPortrait(g, picture, FractalCaseForAmp(station.amp));
+      Crown(g, picture);
       art = g.EndLayer();
-      cached = index;
     }
     if (art)
       g.DrawFittedLayer(art, picture, nullptr);
+    g.DrawRect(accent, panel);
+    const auto ribbon = panel.GetFromTop(21);
+    g.FillRect(VoLumColors::HERO_BG.WithOpacity(.92f), ribbon.GetPadded(-1));
     const IText caption(11, accent, "Josefin-Bold", EAlign::Near);
-    g.DrawText(caption, support ? "PREVIEW   /   SUPPORT" : "PREVIEW   /   MAIN", IRECT(22, 158, 242, 178));
+    g.DrawText(caption, support ? "PREVIEW   /   SUPPORT" : "PREVIEW   /   MAIN", ribbon.GetReducedFromLeft(9));
     for (const auto& band : kBands)
       if (index >= band.first && index <= band.last)
-        g.DrawText(IText(11, accent, "Josefin-Bold", EAlign::Far), band.label, IRECT(244, 158, 364, 178));
-    g.DrawText(IText(17, accent, "Josefin-Bold"), kAmps[station.amp].folderName, IRECT(18, 281, 368, 305));
-    g.DrawText(IText(12, VoLumColors::CREAM, "Josefin-Sans"), station.voice, IRECT(18, 304, 368, 322));
-    DrawCornerAccent(g, panel.L + 6, panel.B - 6, 11, false, true, accent);
-    DrawCornerAccent(g, panel.R - 6, panel.B - 6, 11, true, true, accent);
+        g.DrawText(IText(11, accent, "Josefin-Bold", EAlign::Far), band.label, ribbon.GetReducedFromRight(9));
+    g.DrawText(
+      IText(18, accent, "Josefin-Bold"), kAmps[station.amp].folderName, panel.GetFromBottom(42).GetFromTop(24));
+    g.DrawText(IText(12, VoLumColors::CREAM, "Josefin-Sans"), station.voice, panel.GetFromBottom(18));
   }
 };
 } // namespace volum::dial

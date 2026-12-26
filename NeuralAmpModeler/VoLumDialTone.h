@@ -8,12 +8,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
 
 namespace volum::dial
 {
 using triptych_layout::Card;
 using triptych_layout::Rect;
 using triptych_layout::Row;
+using triptych_layout::Stomp;
 using triptych_layout::Strip;
 using Focus = EVoLumEffectFocus;
 
@@ -21,6 +23,7 @@ using Focus = EVoLumEffectFocus;
 // diagonals. Accumulate the first two pixels so a shaky start doesn't pick an axis.
 struct TrimDrag
 {
+  static double Gearing(float height) { return 152. / height; }
   enum class Axis
   {
     Undecided,
@@ -67,6 +70,10 @@ inline constexpr std::array<Station, 15> kStations{{{12, "Sebago", "Glassy pedal
                                                     {3, "Herbert", "Heavy lows, tight attack"},
                                                     {6, "Prom.", "Modern saturation"}}};
 inline constexpr int kCount = static_cast<int>(kStations.size());
+// Listening cues, not measured frequency responses.
+inline constexpr std::array<const char*, kCount> kVoices = {"Glass",  "Warm", "Chime",  "Hybrid", "Loose",
+                                                            "Woolly", "Open", "Bark",   "Roar",   "Wide",
+                                                            "Sing",   "Dry",  "Liquid", "Tight",  "Dense"};
 struct Band
 {
   int first, last;
@@ -84,12 +91,51 @@ struct Tuning
 {
   Lane main, partner;
   bool dual = false, support = false;
-  Lane Target() const { return dual && support ? partner : main; }
+  bool ToSupport() const { return dual && support; }
+  // Recalling a pair while sweeping MAIN changes the number of panels,
+  // not the gesture owner. Only crossing from one lane to the other cancels.
+  bool Retargets(bool nextDual, bool nextSupport) const { return ToSupport() != (nextDual && nextSupport); }
+  Lane Target() const { return ToSupport() ? partner : main; }
   int Preview(int hover, bool scrubbing) const
   {
     return !scrubbing && hover >= 0 && hover < kCount && kStations[hover].amp != Target().Code() ? hover : -1;
   }
 };
+// A deleted custom amp must never silently resolve to its old shelf index.
+struct History
+{
+  struct Entry
+  {
+    int factory = -1;
+    std::string custom;
+  };
+  std::array<Entry, 2> previous;
+  void Remember(const Tuning& tuning, int next, const std::string& id)
+  {
+    const Lane current = tuning.Target();
+    if (next != current.Code())
+      previous[tuning.ToSupport()] = current.custom < 0 ? Entry{current.factory, {}} : Entry{-1, id};
+  }
+  template <typename Resolve>
+  int Previous(const Tuning& tuning, Resolve resolve) const
+  {
+    const auto& entry = previous[tuning.ToSupport()];
+    const int i = entry.custom.empty() ? -1 : resolve(entry.custom);
+    return i < 0 ? entry.factory : kCount + i;
+  }
+};
+// The name opens the complete picker; its wings step directly. Division
+// and voice pickers use the whole compact touch target for their list.
+inline int ChoiceStep(float x, float width)
+{
+  if (width < 100 || x < 0 || x >= width)
+    return 0;
+  return x < 22 ? -1 : x >= width - 22 ? 1 : 0;
+}
+inline int StepChoice(int current, int first, int count, int delta)
+{
+  return first + (current - first + count + delta) % count;
+}
 inline int Position(int amp)
 {
   for (int i = 0; i < kCount; ++i)
@@ -212,8 +258,9 @@ inline bool KeepBoth(bool pre, bool post)
 }
 inline int ChannelAt(float x, int count)
 {
-  if (count < 1 || count > 6 || x < 420.f || x >= 420.f + count * 28.f)
+  const auto keys = triptych_layout::Channels();
+  if (count < 1 || count > 6 || x < keys.L || x >= keys.L + count * 32.f)
     return -1;
-  return static_cast<int>((x - 420.f) / 28.f);
+  return static_cast<int>((x - keys.L) / 32.f);
 }
 } // namespace volum::dial

@@ -69,8 +69,8 @@ inline void AttachMixer(IGraphics* ui, const IVStyle& style, const VoLumPedalCar
   trim(5, 4, kDelayAge, "Grit");
   const auto taps = Row(5, 5).As<IRECT>();
   ui->AttachControl(
-    new VoLumMixerSwitchControl(taps.GetFromLeft(51), kDelayPingPong, "Ping Pong", "Ping-Pong"), -1, "DELAY_PINGPONG");
-  ui->AttachControl(new VoLumMixerSwitchControl(taps.GetFromRight(31), kDelaySync, "Sync", "Tempo Sync"));
+    new VoLumMixerSwitchControl(taps.GetFromTop(18), kDelayPingPong, "Ping Pong", "Ping-Pong"), -1, "DELAY_PINGPONG");
+  ui->AttachControl(new VoLumMixerSwitchControl(taps.GetFromBottom(18), kDelaySync, "Sync", "Tempo Sync"));
   choice(6, -1, kReverbMode, {"Hall", "Plate", "Oktaverb"});
   trim(6, 0, kReverbMix, "Mix", "%");
   trim(6, 1, kReverbDecay, "Decay", "s");

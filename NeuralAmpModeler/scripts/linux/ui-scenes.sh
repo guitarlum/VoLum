@@ -8,7 +8,7 @@
 #   bash NeuralAmpModeler/scripts/linux/ui-scenes.sh --all --out DIR [--windows DIR] [--report DIR]
 #
 # With no arguments, a committed reference set under tests/linux-ui-refs/ is a
-# gate (fresh capture vs those PNGs, plus the shifted-sidebar proof). Until that
+# gate (fresh capture vs those PNGs and the live meter; --red shifts the scale). Until that
 # set exists the script prints a skip and exits 0, so verify-linux.sh can call
 # it before the references land.
 #
@@ -72,18 +72,12 @@ need() {
 }
 
 ssim() {
-  # Both versions print a distortion where 0 is identical. ImageMagick 7 puts
-  # the normalized distortion in parentheses. ImageMagick 6 prints that one
-  # number and nothing else. Return SSIM so a higher number is a closer match.
-  local out paren bare
-  out=$(compare -metric SSIM "$1" "$2" null: 2>&1) || true
-  paren=$(printf '%s\n' "$out" | awk -F'[()]' 'NF >= 2 { print $2; exit }')
-  if [[ -n "${paren:-}" ]]; then
-    awk -v d="$paren" 'BEGIN { printf "%.6f\n", 1 - d }'
-    return
-  fi
-  bare=$(printf '%s\n' "$out" | awk 'NF { print $1; exit }')
-  awk -v d="${bare:-1}" 'BEGIN { if (d+0 >= 0 && d+0 <= 1) printf "%.6f\n", 1 - d; else print "0" }'
+  # Ubuntu's ImageMagick 6 has no SSIM. Parsing its diagnostic as a numeric
+  # distortion turned a failed comparison into a 1.0 match. Require real data.
+  local out
+  out=$(LC_ALL=C ffmpeg -nostdin -v error -i "$1" -i "$2" -lavfi ssim=stats_file=- -f null -) || return 1
+  [[ "$out" =~ All:([0-9]+\.[0-9]+) ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 dims() { identify -format '%wx%h' "$1" 2>/dev/null || echo '?'; }
@@ -328,7 +322,6 @@ start_display() {
   need Xvfb
   need xdotool
   need convert
-  need compare
   need identify
   need jackd
   [[ -x "$APP" ]] || { echo "ui-scenes: no app at $APP" >&2; exit 2; }
@@ -351,7 +344,7 @@ start_display() {
   trap cleanup EXIT
   trap 'exit 1' INT TERM
   local n
-  for n in $(seq 90 189); do
+  for n in ${VOLUM_TEST_DISPLAY:-$(seq 90 189)}; do
     [[ -e "/tmp/.X$n-lock" ]] && continue
     Xvfb ":$n" -screen 0 3840x2160x24 -nolisten tcp -noreset >"$OUT/xvfb.log" 2>&1 &
     XVFB_PID=$!
@@ -372,7 +365,7 @@ start_display() {
   [[ -n "$XVFB_PID" ]] || { echo "ui-scenes: Xvfb did not start" >&2; exit 2; }
   echo "DISPLAY=$DISPLAY"
 
-  JACK_NAME="volum-ui-$$"
+  JACK_NAME="${VOLUM_TEST_JACK:-volum-ui-$$}"
   export JACK_DEFAULT_SERVER="$JACK_NAME"
   export JACK_NO_AUDIO_RESERVATION=1
   # Same real-time limits the audio smoke uses, on this process only.
@@ -413,7 +406,7 @@ capture_all() {
     run_scene "$scale" signal "" "key h" || fail "scene signal-s$scale"
     run_scene "$scale" system "" "key h" "click 600 113" || fail "scene system-s$scale"
     run_scene "$scale" tuner "" "key t" || fail "scene tuner-s$scale"
-    run_scene "$scale" custom "" "key Down" "click 122 575" || fail "scene custom-s$scale"
+    run_scene "$scale" custom "" "click 813 116" "click 191 96" || fail "scene custom-s$scale"
     run_scene "$scale" pack "" "key h" "click 600 113" "click 525 346" || fail "scene pack-s$scale"
   done
   for scale in $SCALES; do
@@ -430,11 +423,11 @@ rebuild_target() {
 
 prove_shift() {
   local ref="${1:-$OUT/main-s1.png}"
-  local layout="$ROOT/NeuralAmpModeler/VoLumLayoutBuild.inc.cpp"
-  local old='const IRECT ampListArea(b.L + 6.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
-  local new='const IRECT ampListArea(b.L + 24.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
+  local layout="$ROOT/NeuralAmpModeler/VoLumDialTone.h"
+  local old='const float l = 19.f + 50.f * i;'
+  local new='const float l = 37.f + 50.f * i;'
   [[ -f "$ref" ]] || { fail "shift proof has no reference $ref"; return; }
-  mutate_once "$layout" "$old" "$new" || { fail "shift proof could not edit the sidebar"; return; }
+  mutate_once "$layout" "$old" "$new" || { fail "shift proof could not edit the tuning scale"; return; }
   if ! rebuild_target VoLum-app; then
     fail "shift proof rebuild"
     return
@@ -449,12 +442,12 @@ prove_shift() {
   work=$(mktemp -d)
   apply_masks "$ref" "$work/a.png" main
   apply_masks "$OUT/main-s1-shifted.png" "$work/b.png" main
-  moved=$(ssim "$work/a.png" "$work/b.png")
+  moved=$(ssim "$work/a.png" "$work/b.png") || { rm -rf "$work"; fail "shift proof SSIM unavailable"; return; }
   rm -rf "$work"
-  echo "  SSIM reference vs shifted sidebar $moved"
+  echo "  SSIM reference vs shifted tuning scale $moved"
   awk -v b="$moved" 'BEGIN { exit !(b + 0 < 0.99) }' \
-    && pass "shifted sidebar is below 0.99 ($moved)" \
-    || fail "shifted sidebar stayed at or above 0.99 ($moved)"
+    && pass "shifted tuning scale is below 0.99 ($moved)" \
+    || fail "shifted tuning scale stayed at or above 0.99 ($moved)"
 }
 
 host_keys() {
@@ -716,10 +709,10 @@ host_text() {
   # Plugin editors open in PLAY. The header toggle is the BUILD switch.
   drive "click 743 22" || { fail "text entry: no editor window"; return; }
   sleep 0.8
-  # One wheel notch brings the custom row up to the pen.
-  drive "wheel 90 400 1" || { fail "text entry: no editor window"; return; }
+  # The Custom shelf exposes the first profile and its edit pen.
+  drive "click 813 116" || { fail "text entry: no editor window"; return; }
   sleep 0.4
-  drive "click 122 575" || { fail "text entry: no editor window"; return; }
+  drive "click 191 96" || { fail "text entry: no editor window"; return; }
   sleep 0.8
   CAP="$work/home/.local/share/VoLum/capture"
   grab reaper-text-builder || true
@@ -786,9 +779,9 @@ host_red() {
   if reaper_session "$work" ""; then
     drive "click 743 22" || true
     sleep 0.8
-    drive "wheel 90 400 1" || true
+    drive "click 813 116" || true
     sleep 0.4
-    drive "click 122 575" || true
+    drive "click 191 96" || true
     sleep 0.8
     drive "click 200 121" || true
     sleep 0.6
@@ -809,7 +802,7 @@ host_red() {
   rebuild_target VoLum-vst3 || fail "text red restore rebuild"
 }
 
-# Feed a 440 Hz tone and look at the BUILD OUT meter well (logical 789,430 10x40).
+# Feed a 440 Hz tone and look at the BUILD OUT meter well (logical 826,476 14x48).
 # want=lit expects the well to fill; want=dark expects the broken draw to stay empty.
 prove_meter() {
   local want="$1"
@@ -843,7 +836,7 @@ prove_meter() {
   TONE_PID=""
   quit_app
   local mean
-  mean=$(convert "$OUT/${tag}.png" -crop 10x40+789+430 -colorspace Gray -threshold 12% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
+  mean=$(convert "$OUT/${tag}.png" -crop 14x48+826+476 -colorspace Gray -threshold 45% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
   echo "  meter well mean $mean ($want)"
   local lit=0
   awk -v m="$mean" 'BEGIN { exit !(m + 0 > 0.08) }' && lit=1
@@ -880,7 +873,7 @@ scene_of() {
 
 # Paint manifest rectangles the same colour on both shots. Coordinates are
 # logical 900x600 and scale with the framebuffer. A shifted control leaves
-# the rectangle, so the 18 px sidebar proof still fails.
+# the rectangle, so the 18 px tuning scale proof still fails.
 apply_masks() {
   local src="$1" dest="$2" scene="$3"
   cp -f "$src" "$dest"
@@ -918,7 +911,7 @@ compare_pair() {
   work=$(mktemp -d)
   apply_masks "$a" "$work/a.png" "$scene"
   apply_masks "$b" "$work/b.png" "$scene"
-  score=$(ssim "$work/a.png" "$work/b.png")
+  score=$(ssim "$work/a.png" "$work/b.png") || { rm -rf "$work"; fail "$label SSIM unavailable"; return; }
   rm -rf "$work"
   echo "  SSIM $label $score ($da)"
   awk -v s="$score" -v m="$min" 'BEGIN { exit !(s+0 >= m+0) }' \
@@ -937,7 +930,9 @@ do_compare() {
         compare_pair "$W" "$L" "${name}-s${scale}" "$min"
       else
         if [[ -f "$L" && -f "$W" ]]; then
-          echo "  SSIM ${name}-s${scale} $(ssim "$W" "$L") ($(dims "$L"))"
+          local score
+          score=$(ssim "$W" "$L") || { fail "${name}-s${scale} SSIM unavailable"; continue; }
+          echo "  SSIM ${name}-s${scale} $score ($(dims "$L"))"
         else
           echo "  SSIM ${name}-s${scale} missing"
         fi

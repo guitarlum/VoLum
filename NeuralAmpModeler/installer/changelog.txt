@@ -1,3 +1,5 @@
+26/12/2026 - BUILD: Browse amps by gain and voice, set levels with the two needles, and shape tone with sliders and channel and cab keys.
+26/12/2026 - BUILD: Use two rows of footswitches and direct pedal controls. Step through modes with the arrows or click the name for the full list.
 26/12/2026 - BUILD: Drag pedal values horizontally or vertically, right-click for exact entry, and see full capture names on hover.
 26/12/2026 - BUILD: Preview amp artwork and voicing without loading, use Shift+wheel to switch amps, browse a larger Custom shelf, and target the focused Dual Amp lane.
 26/12/2026 - BUILD: Browse amps by sound, compare with A/B, carry both pedal sections with Keep FX, and edit all eight pedal strips without hiding the amp. PLAY, sound and saved rigs are unchanged.

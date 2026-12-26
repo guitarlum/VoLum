@@ -373,7 +373,10 @@ TEST_CASE("PLAY hero art maps through FractalCaseForAmp like the BUILD hero")
   const std::string play = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPlaySurface.h");
   const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
 
-  RequireContains(hero, "DrawHeroFractalArt(g, artRect, FractalCaseForAmp(");
+  const auto tuning = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTuningFace.h");
+  RequireContains(hero, "ReceiverPortrait(g, artRect, FractalCaseForAmp(mAmpIdx))");
+  RequireContains(hero, "ReceiverPortrait(g, artRect, FractalCaseForAmp(clampedAmpIdx))");
+  RequireContains(tuning, "ReceiverPortrait(g, picture, FractalCaseForAmp(station.amp))");
   RequireContains(play, "DrawHeroFractalArt(g, paint, FractalCaseForAmp(art));");
 }
 
@@ -1063,17 +1066,15 @@ TEST_CASE("A closed text editor cannot keep its cursor animation repainting the 
 
 TEST_CASE("Percent value labels render natural percent text")
 {
-  const std::string exactEntry = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumExactEntry.h");
   const std::string source = ReadPluginSource(); // layout now in VoLumLayoutBuild.inc.cpp
 
-  RequireContains(exactEntry, "std::strcmp(mSuffix, \"%\") == 0");
-  RequireContains(exactEntry, "const double percent = pParam->Value() * 100.0;");
-  RequireContains(exactEntry, "str.SetFormatted(16, \"%.0f%%\", percent);");
   const auto mixer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAttachMixer.h");
   const auto trim = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumMixerControls.h");
   RequireContains(source, "volum::dial::AttachMixer(");
+  RequireContains(trim, "std::strcmp(mUnit, \"%\") == 0");
   RequireContains(trim, "p->Value() * 100.");
   RequireContains(trim, "\"%.0f%%\"");
+  RequireContains(trim, "\"%.1f%%\"");
   RequireContains(mixer, "kDelayFeedback, \"Feedback\", \"%\"");
   RequireContains(mixer, "kDelayMix, \"Mix\", \"%\"");
   RequireContains(mixer, "kReverbMix, \"Mix\", \"%\"");
@@ -1087,8 +1088,11 @@ TEST_CASE("Support hero label remains centered with polarity glyph")
   const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
 
   RequireContains(hero, "Filled DAW-style polarity glyph");
-  RequireContains(hero, "const float right = lane.R - 8.f;");
-  RequireContains(hero, "const float top = lane.T + 8.f;");
+  RequireContains(hero, "volum::triptych_layout::Phase().As<IRECT>()");
+  const auto phase = volum::triptych_layout::Phase();
+  const auto support = volum::triptych_layout::Half(true);
+  CHECK(phase.R == support.R - 8);
+  CHECK(phase.T == support.T + 8);
   RequireContains(hero, "Flip polarity");
   RequireContains(hero, "Switch to Single Amp");
   RequireContains(hero, "Switch to Dual Amp");
@@ -1848,7 +1852,7 @@ TEST_CASE("Dial Tone support list shows only complete rows after opening, scroll
 TEST_CASE("Dial Tone pitch shares one movable Level and the signal divider separates both banks")
 {
   using namespace volum::dial;
-  CHECK(Strip(4).L - Strip(3).R >= 14);
+  CHECK(Strip(4).T - Strip(3).B >= 22);
   const auto source = ReadPluginSource();
   RequireContains(source, "Row(0, transpose ? 2 : 3)");
   const auto mixer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAttachMixer.h");
@@ -1883,11 +1887,11 @@ TEST_CASE("Dial Tone scale stations are a bijection, and arrows follow their vis
   CHECK(Step(6, 0, 50, -1) == 6);
   CHECK(Step(6, 49, 50, 1) == 12);
   CHECK(Step(12, -1, 50, -1) == 64);
-  CHECK(ChannelAt(419, 6) == -1);
-  CHECK(ChannelAt(420, 6) == 0);
-  CHECK(ChannelAt(587, 6) == 5);
-  CHECK(ChannelAt(588, 6) == -1);
-  CHECK(ChannelAt(476, 2) == -1);
+  CHECK(ChannelAt(71, 6) == -1);
+  CHECK(ChannelAt(72, 6) == 0);
+  CHECK(ChannelAt(263, 6) == 5);
+  CHECK(ChannelAt(264, 6) == -1);
+  CHECK(ChannelAt(136, 2) == -1);
 }
 
 TEST_CASE("Dial Tone rapid sweep coalesces, stops audition after dwell, and never drops release")
@@ -1976,22 +1980,18 @@ TEST_CASE("VoLum layer caches use the !g.CheckLayer idiom (re-render only when i
   // pedal-card art layer was thrashing on the same pattern). This test
   // pins the correct idiom in place so future cleanup does not flip it back.
   //
-  // NOTE: The hero-image art layer was intentionally removed when the Dual
-  // Amp UX added per-frame overlays (DUAL chip + per-lane PAN dot). Caching
-  // the hero art behind a layer made those overlays painful to keep in sync,
-  // and the procedural fractal is cheap enough to redraw each frame, so the
-  // hero now draws directly. This test no longer pins that specific cache.
+  // Keep the metalwork independent of hover and parameter changes.
   const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
   const std::string pedalCard = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
-  // mIconLayers lives in VoLumAmpListControl which moved to VoLumAmpList.h on
-  // the 1.0 hygiene split.
   const std::string ampList = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
   const std::string coreControls = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
 
   RequireContains(ampList, "if (!g.CheckLayer(mCustomArtLayers[art]))");
   RequireContains(
     pedalCard, "if (!g.CheckLayer(mArtLayer) || mCachedBypassed != bypassed || mCachedVariant != variant)");
-  RequireContains(ampList, "if (!g.CheckLayer(mIconLayers[i]))");
+  RequireContains(ampList, "if (!g.CheckLayer(mScale))");
+  RequireContains(triptych, "if (!g.CheckLayer(mEnamel))");
+  RequireContains(coreControls, "if (!g.CheckLayer(mCabinet))");
   RequireDoesNotContain(triptych, "|| g.CheckLayer(");
   RequireDoesNotContain(pedalCard, "|| g.CheckLayer(");
   RequireDoesNotContain(ampList, "|| g.CheckLayer(");
@@ -2021,16 +2021,17 @@ TEST_CASE("Cached thumbnails blit scale-invariant and invalidate on rescale (Q1)
   const std::string ampList = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
   const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
 
-  // Scale-invariant blits for the cached sidebar thumbnails + custom art.
-  RequireContains(ampList, "g.DrawFittedLayer(mIconLayers[i], iconArea, nullptr);");
+  // The scale blits at its native position; shelf art follows the scrolled cell.
+  RequireContains(ampList, "g.DrawLayer(mScale);");
   RequireContains(ampList, "g.DrawFittedLayer(mCustomArtLayers[art], iconArea, nullptr);");
   // The cached row thumbnails must never be blitted with DrawFittedBitmap.
-  RequireDoesNotContain(ampList, "DrawFittedBitmap(mIconLayers");
+  RequireDoesNotContain(ampList, "DrawFittedBitmap(mScale");
   RequireDoesNotContain(ampList, "DrawFittedBitmap(mCustomArtLayers");
 
   // OnRescale invalidation in the sidebar list...
   RequireContains(ampList, "void OnRescale() override");
-  RequireContains(ampList, "for (auto& l : mIconLayers)");
+  RequireContains(ampList, "mScale = nullptr;");
+  RequireContains(ampList, "mFace.faces = {};");
   RequireContains(ampList, "for (auto& l : mCustomArtLayers)");
   // ...and in the hero (mono + dual MAIN/SUPPORT art layers).
   RequireContains(hero, "void OnRescale() override");
@@ -2108,12 +2109,12 @@ TEST_CASE("VST3/AU reopen routes the chunk's custom amp + preset through the def
   RequireContains(plugin, "mVolumLastRecalledPlaySlot = idTail.lastPlaySlot;");
 }
 
-TEST_CASE("Dial Tone amp title stays readable beside its voice, including custom and empty names")
+TEST_CASE("Dial Tone amp title stays readable above its voice, including custom and empty names")
 {
   const auto core = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
   RequireContains(core, "mName = name && name[0] ? name : \"AMP\";");
   RequireContains(core, "FitTextToWidth(g, name, mName.c_str(), left.W())");
-  RequireContains(core, "g.MeasureText(caption, voice, size)");
+  RequireContains(core, "g.DrawText(caption, voice, mRECT.GetFromBottom(17))");
   RequireDoesNotContain(core, "mAmpSpineLayer");
 }
 
@@ -2135,22 +2136,27 @@ TEST_CASE("Dial Tone never overlaps its eight cards, selectors, six possible row
     const auto r = Strip(i);
     CHECK(r.L >= 10);
     CHECK(r.R < 798);
-    CHECK(r.T >= 355);
+    CHECK(r.T >= 340);
     CHECK(r.B < 574);
-    if (i > 0)
+    if (i % 4 != 0)
       CHECK(r.L > Strip(i - 1).R);
-    CHECK(Card(i).L == r.L);
-    CHECK(Card(i).R == r.R);
-    CHECK(Card(i).B < Row(i, -1).T);
-    for (int j = -1; j <= 5; j++)
+    CHECK(Card(i).L > r.L);
+    CHECK(Card(i).R <= Row(i, 0).L);
+    CHECK(Card(i).B < r.B);
+    const int count = i == 1 ? 4 : 6;
+    for (int j = -1; j < count; j++)
     {
       const auto row = Row(i, j);
       CHECK(row.L > r.L);
       CHECK(row.R < r.R);
       CHECK(row.B < r.B);
       CHECK(row.H() >= 18);
-      if (j < 5)
-        CHECK(row.B < Row(i, j + 1).T);
+      for (int n = j + 1; n < count; ++n)
+      {
+        const auto next = Row(i, n);
+        const bool apart = row.R <= next.L || row.B <= next.T;
+        CHECK(apart);
+      }
     }
   }
 }
@@ -2298,7 +2304,7 @@ TEST_CASE("IR staging passes the UTF-8 path into ImpulseResponse")
   RequireDoesNotContain(source, "irPathU8.string()");
 }
 
-TEST_CASE("PRE/POST lock header layout keeps store icon gated and amp-facing")
+TEST_CASE("PRE/POST lock headers gate Store and keep it beside the right lock")
 {
   const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
 
@@ -2308,8 +2314,14 @@ TEST_CASE("PRE/POST lock header layout keeps store icon gated and amp-facing")
     triptych, "Store(false).Contains(x, y) && plugin->_VolumIsPostLocked() && plugin->_VolumIsPostDirty()");
   RequireContains(triptych, "plugin->_VolumStorePreToCurrentAmp();");
   RequireContains(triptych, "plugin->_VolumStorePostToCurrentAmp();");
-  RequireContains(triptych, "IRECT(78, 331, 141, 353)");
-  RequireContains(triptych, "IRECT(658, 331, 721, 353)");
+  for (bool pre : {true, false})
+  {
+    const auto lock = volum::triptych_layout::Lock(pre);
+    const auto store = volum::triptych_layout::Store(pre);
+    CHECK(lock.R < store.L);
+    CHECK(lock.MH() == store.MH());
+    CHECK(store.B < volum::dial::Strip(pre ? 0 : 4).T);
+  }
   RequireContains(triptych, "Unlock to restore this amp's own settings.");
   RequireContains(triptych, "Store the locked section to this amp");
 }
@@ -3852,7 +3864,14 @@ TEST_CASE("tier2f the PAN rail ends above the full-width hero name")
   const auto lane = hero.find("void DrawLane(");
   REQUIRE(lane != std::string::npos);
   const std::string body = hero.substr(lane, 4000);
-  RequireContains(hero, "lane.B - 58.f, lane.MW() + 50.f, lane.B - 31.f");
+  for (bool support : {true, false})
+  {
+    const auto pan = volum::triptych_layout::Pan(support);
+    const auto panel = volum::triptych_layout::Half(support);
+    CHECK(pan.MW() == panel.MW());
+    CHECK(pan.T == panel.B - 58);
+    CHECK(pan.B < panel.B - 30);
+  }
   RequireContains(body, "const IRECT titleStrip(r.L + 8.f, r.B - 30.f, r.R - 8.f, r.B - 8.f);");
   RequireContains(body, "empty ? -38.f : -59.f");
   RequireContains(body, "nameR.W() - 6.f");

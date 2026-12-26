@@ -10,7 +10,7 @@
 // Extracted from VoLumCoreControls.h on the 1.0 hygiene split.
 
 #include "VoLumColorHelpers.h"
-#include "VoLumDialTone.h"
+#include "VoLumReceiver.h"
 #include "VoLumSecondPress.h"
 
 #include <algorithm>
@@ -58,14 +58,10 @@ public:
 
     if (n >= 1 && n <= 6)
     {
-      const auto style = VoLumSelectionStyle::Brass;
       for (int i = 0; i < n; ++i)
       {
-        const IRECT box(420.f + 28 * i, mRECT.T, 447.f + 28 * i, mRECT.B);
-        g.DrawRoundRect(VoLumColors::FRAME, box.GetPadded(-1), 3);
-        DrawVoLumSelection(g, box, i == mSelected, i == mHover, style);
-        const IText text(13, SelectionInkColor(style, i == mSelected), "Josefin-Bold");
-        g.DrawText(text, FitTextToWidth(g, text, mLabels[i].c_str(), box.W() - 4).c_str(), box);
+        const float x = mRECT.L + 32 * i;
+        volum::dial::Keytop(g, IRECT(x, mRECT.T, x + 30, mRECT.B), mLabels[i].c_str(), i == mSelected, i == mHover);
       }
       return;
     }

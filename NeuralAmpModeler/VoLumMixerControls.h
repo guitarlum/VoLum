@@ -14,8 +14,7 @@ public:
   , mLabel(label)
   , mUnit(unit)
   {
-    // Roughly 150 logical pixels for full travel, even in a 19 px row.
-    SetGearing(8.);
+    SetGearing(volum::dial::TrimDrag::Gearing(bounds.H()));
     SetTooltip("Drag right or up to increase. Shift/Ctrl fine. Right-click or Enter for an exact value.");
   }
   // iPlug routes right-clicks on bound controls here before OnMouseDown.
@@ -70,9 +69,12 @@ public:
       g.FillRect(color.WithOpacity(.13f), mRECT);
     if (focus)
       g.DrawRect(color, mRECT);
-    const float y = mRECT.B - 1;
-    g.DrawLine(VoLumColors::FRAME, mRECT.L, y, mRECT.R, y);
-    g.DrawLine(color.WithOpacity(.85f), mRECT.L, y, mRECT.L + float(GetValue()) * mRECT.W(), y);
+    const float x = mRECT.MW(), y = mRECT.T + 28;
+    const float end = -41 + float(GetValue()) * 82;
+    g.DrawArc(VoLumColors::CREAM_DIM.WithOpacity(.4f), x, y, 25, -41, 41, nullptr, 1.5f);
+    g.DrawArc(color, x, y, 25, -41, end, nullptr, 1.6f);
+    const float a = end * .01745329f;
+    g.FillCircle(focus ? color : VoLumColors::CREAM, x + 25 * std::sin(a), y - 25 * std::cos(a), 1.8f);
     WDL_String value;
     p->GetDisplay(value);
     if (std::strcmp(mUnit, "%") == 0)
@@ -89,19 +91,15 @@ public:
       const int mode = plugin->GetParam(kDelayMode)->Int();
       label = mode == volum::kVoLumDelayModeDigital ? "Grit" : mode == volum::kVoLumDelayModeAnalog ? "Wear" : "Bloom";
     }
-    IText text(11.5f, VoLumColors::CREAM, "Josefin-Bold", EAlign::Far);
-    IRECT measured;
-    g.MeasureText(text, value.Get(), measured);
-    const float width = std::min(52.f, measured.W() + 2);
-    if (measured.W() > width)
-      text.mSize *= width / measured.W();
-    IText name(11.5f, focus ? color : VoLumColors::TEXT_MED, "Josefin-Sans", EAlign::Near);
-    const IRECT ink = mRECT.GetPadded(-2, 0, -2, -1);
-    g.MeasureText(name, label, measured);
-    if (measured.W() > ink.W() - width)
-      name.mSize = std::max(9.5f, name.mSize * (ink.W() - width - 1.f) / measured.W());
-    g.DrawText(text, value.Get(), ink);
-    g.DrawText(name, FitTextToWidth(g, name, label, ink.W() - width).c_str(), ink);
+    const auto print = [&](const char* str, IText font, const IRECT& r) {
+      IRECT size;
+      g.MeasureText(font, str, size);
+      if (size.W() > r.W() - 3)
+        font.mSize *= (r.W() - 3) / size.W();
+      g.DrawText(font, str, r);
+    };
+    print(value.Get(), IText(12.5f, VoLumColors::CREAM, "Josefin-Bold"), mRECT.GetReducedFromTop(8).GetFromTop(15));
+    print(label, IText(11, focus ? color : VoLumColors::TEXT_MED, "Josefin-Sans"), mRECT.GetFromBottom(13));
   }
 
 private:
@@ -120,25 +118,43 @@ public:
   , mLabels(std::move(labels))
   , mFirst(first)
   {
+    SetTooltip(bounds.W() >= 100 ? "Click the name for all modes. Arrows step one mode." : "Click to choose");
   }
   void Draw(IGraphics& g) override
   {
     const int index = std::clamp(GetParam()->Int() - mFirst, 0, int(mLabels.size()) - 1);
     const bool div = GetParamIdx() == kDelayDivision || GetParamIdx() == kTremoloDivision;
-    g.FillRoundRect(VoLumColors::HERO_BG, mRECT, 2);
-    g.DrawRoundRect(mMouseIsOver ? VoLumColors::GOLD : VoLumColors::FRAME, mRECT, 2);
-    const auto col = div ? VoLumColors::TEAL : VoLumColors::AMBER;
-    const IText text(12, col, "Josefin-Bold", EAlign::Near);
-    const auto ink = mRECT.GetPadded(-4, 0, -13, 0);
-    const std::string label = (div ? "Div   " : "") + mLabels[index];
-    g.DrawText(text, FitTextToWidth(g, text, label.c_str(), ink.W()).c_str(), ink);
-    const float x = mRECT.R - 8, y = mRECT.MH();
-    g.DrawLine(col, x - 3, y - 1, x, y + 2);
-    g.DrawLine(col, x, y + 2, x + 3, y - 1);
+    const auto col = mMouseIsOver ? VoLumColors::GOLD : div ? VoLumColors::TEAL : VoLumColors::AMBER;
+    if (mRECT.W() >= 100)
+    {
+      for (int dir : {-1, 1})
+      {
+        const auto key = dir == 1 ? mRECT.GetFromRight(22) : mRECT.GetFromLeft(22);
+        const float x = key.MW(), y = key.MH();
+        g.DrawLine(col, x - dir * 2, y - 4, x + dir * 2, y, nullptr, 1.6f);
+        g.DrawLine(col, x - dir * 2, y + 4, x + dir * 2, y, nullptr, 1.6f);
+      }
+      g.DrawText(IText(13, col, "Josefin-Bold"), mLabels[index].c_str(), mRECT.GetHPadded(-22));
+      return;
+    }
+    IText text(11.5f, col, "Josefin-Bold");
+    IRECT measured;
+    g.MeasureText(text, mLabels[index].c_str(), measured);
+    if (measured.W() > mRECT.W() - 3)
+      text.mSize *= (mRECT.W() - 3) / measured.W();
+    g.DrawText(text, mLabels[index].c_str(), mRECT.GetReducedFromBottom(7));
+    g.DrawText(IText(10, col, "Josefin-Sans"), div ? "Division" : "v", mRECT.GetFromBottom(13));
   }
-  void OnMouseDown(float, float, const IMouseMod&) override
+  void OnMouseDown(float x, float, const IMouseMod&) override
   {
+    const auto pressed = mSecondPress.Press();
     ClearVoLumKnobSelection(this);
+    if (const int delta = volum::dial::ChoiceStep(x - mRECT.L, mRECT.W()))
+    {
+      const int next = volum::dial::StepChoice(GetParam()->Int(), mFirst, int(mLabels.size()), delta);
+      SetValueFromUserInput(GetParam()->ToNormalized(next));
+      return;
+    }
     auto* menu = GetUI()->GetControlWithTag(kCtrlTagVoLumDialMenu)->As<VoLumListMenuControl>();
     std::vector<VoLumListMenuControl::Row> rows;
     for (int i = 0; i < int(mLabels.size()); ++i)
@@ -155,9 +171,14 @@ public:
     });
     menu->Hide(false);
   }
-  void OnMouseDblClick(float, float, const IMouseMod&) override {}
+  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
+  {
+    if (mSecondPress.Take() && volum::dial::ChoiceStep(x - mRECT.L, mRECT.W()))
+      volum::ui::PressAgain(*this, x, y, mod);
+  }
 
 private:
+  volum::ui::SecondPressGate mSecondPress;
   std::vector<std::string> mLabels;
   int mFirst;
 };
@@ -174,14 +195,18 @@ public:
   void Draw(IGraphics& g) override
   {
     const bool on = GetValue() > .5;
-    g.DrawRoundRect(VoLumColors::FRAME, mRECT, 3);
-    DrawVoLumSelection(g, mRECT, on, mMouseIsOver, VoLumSelectionStyle::Brass);
+    const bool amp = mRECT.W() > 90;
+    const auto key = mRECT.GetPadded(-1);
+    g.DrawRoundRect(VoLumColors::FRAME, key, 3);
+    DrawVoLumSelection(g, key, on, mMouseIsOver, VoLumSelectionStyle::Brass);
+    if (amp)
+      g.FillCircle(on ? VoLumColors::TEAL : VoLumColors::GOLD_DIM, key.L + 12, key.MH(), 3);
     IText text(11.5f, SelectionInkColor(VoLumSelectionStyle::Brass, on), "Josefin-Bold");
     IRECT measured;
     g.MeasureText(text, mLabel, measured);
     if (measured.W() > mRECT.W() - 4)
       text.mSize *= (mRECT.W() - 4) / measured.W();
-    g.DrawText(text, mLabel, mRECT);
+    g.DrawText(text, mLabel, amp ? key.GetReducedFromLeft(12) : key);
   }
   void OnMouseDown(float, float, const IMouseMod&) override
   {

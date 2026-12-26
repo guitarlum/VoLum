@@ -69,7 +69,7 @@ public:
   }
   void SetLanes(bool dual, bool support, int factory, int custom)
   {
-    if (mTuning.support != support || mTuning.dual != dual)
+    if (mTuning.Retargets(dual, support))
     {
       mSweep = {};
       mScrubbing = false;
@@ -94,15 +94,17 @@ public:
     const auto current = mTuning.Target();
     if (code != current.Code())
     {
-      auto& previous = mHistory[mTuning.support];
-      previous.factory = current.custom < 0 ? current.factory : -1;
-      previous.custom = current.custom < 0 ? "" : volum::custom::CustomAmpIdAt(current.custom);
-      if (mTuning.support)
+      mHistory.Remember(mTuning, code, current.custom < 0 ? "" : volum::custom::CustomAmpIdAt(current.custom));
+      if (mTuning.ToSupport())
         mSupportCallback(code);
       else if (code < kCount)
         mCallback(code);
       else
         mCustomSelectCb(code - kCount);
+      // A recalled rig dirties disjoint channel, cab, key, pedal and footer
+      // regions. Composite those once on audition, never per needle movement.
+      if (mScrubbing)
+        GetUI()->SetAllControlsDirty();
     }
     mHover = -1;
     mShelf = false;
@@ -123,9 +125,7 @@ public:
   }
   int Previous() const
   {
-    const auto& previous = mHistory[mTuning.support];
-    const int i = previous.custom.empty() ? -1 : volum::custom::CustomAmpIndexById(previous.custom);
-    return i >= 0 ? volum::dial::kCount + i : previous.factory;
+    return mHistory.Previous(mTuning, [](const auto& id) { return volum::custom::CustomAmpIndexById(id); });
   }
   std::string PreviousName() const
   {
@@ -172,9 +172,8 @@ public:
   }
   void OnRescale() override
   {
-    mFace.art = nullptr;
-    for (auto& l : mIconLayers)
-      l = nullptr;
+    mFace.faces = {};
+    mScale = nullptr;
     for (auto& l : mCustomArtLayers)
       l = nullptr;
   }
@@ -336,32 +335,38 @@ private:
   void DrawScale(IGraphics& g)
   {
     using namespace volum::dial;
-    DrawBands(g);
     const auto accent = mTuning.support ? VoLumColors::TEAL : VoLumColors::GOLD;
     const auto style = mTuning.support ? VoLumSelectionStyle::ListTeal : VoLumSelectionStyle::Brass;
+    if (!g.CheckLayer(mScale))
+    {
+      g.StartLayer(this, mRECT.GetFromTop(94));
+      DrawBands(g);
+      for (int i = 0; i < kCount; ++i)
+      {
+        const auto r = StationRect(i).As<IRECT>();
+        const IRECT iconArea(r.MW() - 13, 76, r.MW() + 13, 102);
+        DrawSidebarMiniFractal(
+          g, iconArea, FractalCaseForAmp(kStations[i].amp), VoLumColors::TEAL, VoLumColors::GOLD_DIM);
+        g.DrawText(IText(10.5f, VoLumColors::TEAL, "Josefin-Sans"), kVoices[i], IRECT(r.L, 117, r.R, 132));
+        for (int j = -4; j <= 5; ++j)
+        {
+          const float x = r.MW() + j * 5;
+          g.DrawLine(VoLumColors::GOLD_DIM.WithOpacity(.7f), x, j == 0 ? 132 : 137, x, 140);
+        }
+      }
+      mScale = g.EndLayer();
+    }
+    g.DrawLayer(mScale);
     for (int i = 0; i < kCount; ++i)
     {
       const auto& s = kStations[i];
       const auto r = StationRect(i).As<IRECT>();
-      const IRECT iconArea(r.L + 7, 77, r.R - 7, 113);
       const bool selected = s.amp == TargetCode();
       DrawVoLumSelection(g, r.GetPadded(-1), selected, mHover == i, style);
-      if (!g.CheckLayer(mIconLayers[i]))
-      {
-        g.StartLayer(this, iconArea);
-        DrawSidebarMiniFractal(g, iconArea, FractalCaseForAmp(s.amp), VoLumColors::TEAL, VoLumColors::GOLD_DIM);
-        mIconLayers[i] = g.EndLayer();
-      }
-      if (mIconLayers[i])
-        g.DrawFittedLayer(mIconLayers[i], iconArea, nullptr);
       const IText name(11.5f, SelectionInkColor(style, selected), "Josefin-Bold");
-      g.DrawText(name, s.name, IRECT(r.L, 112, r.R, 131));
-      for (int j = -4; j <= 5; ++j)
-      {
-        const float x = r.MW() + j * 5;
-        g.DrawLine(j == 0 && selected ? accent : VoLumColors::GOLD_DIM.WithOpacity(.63f), x, j == 0 ? 131 : 136, x, 140,
-                   nullptr, j == 0 && selected ? 2.5f : 1.f);
-      }
+      g.DrawText(name, s.name, IRECT(r.L, 101, r.R, 118));
+      if (selected)
+        g.DrawLine(accent, r.MW(), 132, r.MW(), 140, nullptr, 2.5f);
       if (mTuning.dual && !selected && s.amp == (mTuning.support ? mTuning.main : mTuning.partner).Code())
         DrawDiamond(g, r.MW(), 136, 3, mTuning.support ? VoLumColors::GOLD : VoLumColors::TEAL);
     }
@@ -457,19 +462,14 @@ private:
   Action mLibrary, mCustomAddCb;
   volum::dial::Tuning mTuning;
   volum::dial::StationPreview mFace;
-  struct PreviousAmp
-  {
-    int factory = -1;
-    std::string custom;
-  };
-  std::array<PreviousAmp, 2> mHistory;
+  volum::dial::History mHistory;
   int mHover = -1;
   bool mShelf = false, mDraggingScrollbar = false, mScrubbing = false;
   float mScrollOffset = 0, mDragGrabDY = 0, mNeedleX = 0;
   std::string mTip;
   std::vector<std::string> mCustomNames;
   std::vector<int> mCustomArts;
-  std::array<ILayerPtr, volum::dial::kCount> mIconLayers;
+  ILayerPtr mScale;
   std::array<ILayerPtr, volum::custom::kNumCustomArts> mCustomArtLayers;
   volum::dial::Sweep mSweep;
   volum::ui::CapturePreview mPreview;

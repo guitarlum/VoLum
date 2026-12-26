@@ -22,9 +22,7 @@ using namespace iplug;
 using namespace igraphics;
 
 #include "VoLumDialTone.h"
-// The three signal sections no longer trade space. This backplate owns the
-// lock/store actions, direction arrows and persistent strip borders; pedal
-// headers and real parameter controls are separate hit targets above it.
+// Two wired rows. The casting and legends never change during a gesture.
 class VoLumTriptychControl : public IControl
 {
 public:
@@ -42,22 +40,45 @@ public:
       SetDirty(false);
     }
   }
+  void OnRescale() override { mEnamel = nullptr; }
   void Draw(IGraphics& g) override
   {
     using namespace volum::dial;
     auto* p = dynamic_cast<PLUG_CLASS_NAME*>(GetDelegate());
 
+    if (!g.CheckLayer(mEnamel))
+    {
+      g.StartLayer(this, mRECT);
+      const IColor enamel[] = {{255, 47, 60, 76}, {255, 77, 57, 43}, {255, 78, 49, 42}, {255, 45, 67, 51},
+                               {255, 29, 69, 74}, {255, 34, 57, 76}, {255, 65, 51, 80}, {255, 71, 46, 56}};
+      for (int i = 0; i < 8; ++i)
+      {
+        const auto r = Strip(i).As<IRECT>();
+        if (i % 4 != 3)
+        {
+          g.DrawLine(VoLumColors::GOLD_DIM, r.R, r.MH(), r.R + 8, r.MH(), nullptr, 4);
+          g.DrawLine(VoLumColors::GOLD, r.R, r.MH() - 1, r.R + 8, r.MH() - 1);
+        }
+        g.PathRoundRect(r, 8);
+        g.PathFill(IPattern::CreateLinearGradient(
+          r.L, r.T, r.L, r.B, {{enamel[i], 0.f}, {IColor(255, 24, 24, 31), .86f}, {VoLumColors::HERO_BG, 1.f}}));
+        g.DrawRoundRect(VoLumColors::CREAM_DIM.WithOpacity(.48f), r.GetPadded(-1), 7);
+        g.DrawLine(VoLumColors::CREAM_DIM.WithOpacity(.45f), r.L + 9, r.T + 3, r.R - 9, r.T + 3);
+        g.DrawLine(VoLumColors::BG, r.L + 44, r.T + 30, r.L + 44, r.B - 9);
+        g.DrawText(IText(13, VoLumColors::CREAM, "Josefin-Bold", EAlign::Near), kNames[i],
+                   IRECT(r.L + 9, r.T + 4, r.L + 70, r.T + 25));
+      }
+      mEnamel = g.EndLayer();
+    }
+    g.DrawLayer(mEnamel);
     for (int i = 0; i < 8; ++i)
     {
       const bool on = p->GetParam(kPower[i])->Bool();
       const auto r = Strip(i).As<IRECT>();
-      const auto border = mFocus == kOrder[i] ? VoLumColors::GOLD : on ? VoLumColors::TEAL_DIM : VoLumColors::FRAME;
-      FillVGradient(g, r, on ? IColor(255, 23, 41, 43) : VoLumColors::PANEL_TOP,
-                    on ? IColor(255, 15, 22, 26) : VoLumColors::PANEL_BOT);
-      g.DrawRect(border, r);
+      if (mFocus == kOrder[i])
+        g.DrawRoundRect(VoLumColors::GOLD, r.GetPadded(-1), 7, nullptr, 1.6f);
       if (on)
-        g.FillRect(VoLumColors::TEAL, r.GetFromTop(2));
-      DrawCornerAccent(g, r.R - 3, r.B - 3, 5, true, true, border);
+        g.DrawLine(VoLumColors::TEAL, r.L + 9, r.T + 24, r.L + 37, r.T + 24, nullptr, 2);
       if (i == 1)
         g.DrawText(IText(11.5f, VoLumColors::CREAM_DIM, "Josefin-Bold"), "FET  /  4:1", Row(i, -1).As<IRECT>());
       if (i == 2 || i == 3)
@@ -66,9 +87,9 @@ public:
         const std::string name = capture ? p->_VolumGetPreCaptureLabel(capture) : "+ Capture";
         const auto r = Row(i, -1).As<IRECT>();
         const IColor col = capture ? VoLumColors::AMBER : VoLumColors::TEAL;
-        g.FillRoundRect(VoLumColors::HERO_BG, r, 2);
-        g.DrawRoundRect(mHover == i ? col : VoLumColors::FRAME, r, 2);
-        IText text(12, col, "Josefin-Bold", EAlign::Near);
+        if (mHover == i)
+          g.FillRoundRect(VoLumColors::HERO_BG, r, 2);
+        IText text(13, col, "Josefin-Bold", EAlign::Far);
         const auto ink = r.GetPadded(-4, 0, -13, 0);
         IRECT measured;
         g.MeasureText(text, name.c_str(), measured);
@@ -96,23 +117,15 @@ public:
         _DrawStoreToAmpIcon(g, store.GetFromLeft(20).GetCentredInside(14, 14), mHover == (pre ? 12 : 13));
         g.DrawText(IText(12, VoLumColors::TEAL, "Josefin-Bold"), "Store", store.GetReducedFromLeft(17));
       }
-      const float l = pre ? (dirty ? 151.f : 85.f) : 435.f;
-      const float r = pre ? 368.f : (dirty ? 649.f : 719.f);
-      g.DrawLine(VoLumColors::FRAME, l, 342, r, 342);
-      g.DrawLine(VoLumColors::GOLD, r - 5, 337, r, 342);
-      g.DrawLine(VoLumColors::GOLD, r - 5, 347, r, 342);
-    }
-    g.DrawText(IText(11, VoLumColors::GOLD, "Michroma-Regular"), "AMP", IRECT(370, 329, 433, 354));
-    // Route the end of PRE up into AMP and back down into POST.
-    const float x = (Strip(3).R + Strip(4).L) / 2.f;
-    for (const float rail : {x - 3, x + 3})
-      g.DrawLine(VoLumColors::GOLD_DIM, rail, 355, rail, 567);
-    for (const float y : {371.f, 458.f, 545.f})
-      for (const float dx : {-2.f, 2.f})
+      const float y = lock.MH(), l = dirty ? 160 : 88;
+      g.DrawLine(VoLumColors::FRAME, l, y, 724, y);
+      for (float x : {204.f, 402.f, 600.f, 724.f})
       {
-        g.DrawLine(VoLumColors::GOLD, x - 3 + dx, y + 3, x - 3, y - 2);
-        g.DrawLine(VoLumColors::GOLD, x + 3 + dx, y - 3, x + 3, y + 2);
+        g.DrawLine(VoLumColors::GOLD, x - 4, y - 3, x, y);
+        g.DrawLine(VoLumColors::GOLD, x - 4, y + 3, x, y);
       }
+      g.DrawText(IText(11, VoLumColors::GOLD, "Josefin-Bold"), pre ? "AMP" : "MASTER", IRECT(726, y - 10, 794, y + 10));
+    }
   }
   void OnMouseDown(float x, float y, const IMouseMod&) override
   {
@@ -136,8 +149,10 @@ public:
       plugin->_VolumStorePreToCurrentAmp();
     else if (Store(false).Contains(x, y) && plugin->_VolumIsPostLocked() && plugin->_VolumIsPostDirty())
       plugin->_VolumStorePostToCurrentAmp();
-    else if (y < 355)
-      mCallback(x < 370 ? EVoLumSection::PRE : x > 433 ? EVoLumSection::POST : EVoLumSection::AMP);
+    else if (volum::triptych_layout::Rail(true).Contains(x, y))
+      mCallback(x >= 726 ? EVoLumSection::AMP : EVoLumSection::PRE);
+    else if (volum::triptych_layout::Rail(false).Contains(x, y))
+      mCallback(EVoLumSection::POST);
     if (auto* bar = GetUI()->GetControlWithTag(kCtrlTagVoLumDialActions))
       bar->SetDirty(false);
     SetDirty(false);
@@ -191,8 +206,9 @@ private:
     if (auto* hint = GetUI()->GetControlWithTag(kCtrlTagVoLumKeyboardHint))
       hint->As<VoLumKeyboardHintControl>()->SetCaptureHint(text);
   }
-  static IRECT Lock(bool pre) { return pre ? IRECT(10, 330, 76, 354) : IRECT(724, 330, 794, 354); }
-  static IRECT Store(bool pre) { return pre ? IRECT(78, 331, 141, 353) : IRECT(658, 331, 721, 353); }
+  ILayerPtr mEnamel;
+  static IRECT Lock(bool pre) { return volum::triptych_layout::Lock(pre).As<IRECT>(); }
+  static IRECT Store(bool pre) { return volum::triptych_layout::Store(pre).As<IRECT>(); }
   void _DrawLockIcon(IGraphics& g, const IRECT& r, bool locked, bool hovered)
   {
     const float cx = r.MW();
