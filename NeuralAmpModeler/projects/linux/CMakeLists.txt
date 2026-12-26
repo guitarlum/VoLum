@@ -197,6 +197,7 @@ function(volum_common_defs target)
     IGRAPHICS_NANOVG
     IGRAPHICS_GL2
     NAM_ENABLE_A2_FAST
+    NAM_DEFAULT_MAX_BUFFER_SIZE=128
     "GRAYED_ALPHA=0.5f"
     IPLUG_EDITOR=1
     IPLUG_DSP=1
@@ -207,7 +208,7 @@ endfunction()
 
 add_library(volum_dsp OBJECT ${VOLUM_DSP_SOURCES})
 volum_includes(volum_dsp)
-target_compile_definitions(volum_dsp PRIVATE NAM_ENABLE_A2_FAST)
+target_compile_definitions(volum_dsp PRIVATE NAM_ENABLE_A2_FAST NAM_DEFAULT_MAX_BUFFER_SIZE=128)
 
 # IControl derives from Steinberg::FObject only under VST3_API, so these
 # sources are compiled once per plug-in API. Sharing one object set between the

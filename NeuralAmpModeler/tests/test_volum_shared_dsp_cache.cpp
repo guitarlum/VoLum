@@ -1,10 +1,13 @@
 #include "third_party/doctest.h"
+#include "VoLumTestAllocTrack.h"
 #include "VoLumTestTempDir.h"
 
 #include "../VoLumSharedDspCache.h"
 
 #include "activations.h"
+#include "dsp.h"
 #include "get_dsp.h"
+#include "slimmable.h"
 
 #include <algorithm>
 #include <atomic>
@@ -371,4 +374,98 @@ TEST_CASE("Shared NAM cache: parse cost and memory of a full cache (info)")
                    << " ms each, copy " << ms(t3 - t2) << " ms, build " << ms(t4 - t3) << " ms; full cache "
                    << privateMiB << " MiB private bytes, " << static_cast<double>(estimate) / 1048576.0
                    << " MiB weights + JSON text");
+}
+
+TEST_CASE("NAM default max buffer size keeps retained A2 model memory low and grows for large blocks")
+{
+  static_assert(NAM_DEFAULT_MAX_BUFFER_SIZE == 128,
+                "VoLum builds must define NAM_DEFAULT_MAX_BUFFER_SIZE=128 to avoid 4096-frame prewarm bloat");
+  CHECK(NAM_DEFAULT_MAX_BUFFER_SIZE == 128);
+
+  nam::activations::Activation::enable_fast_tanh();
+  const std::string rigPath = Utf8(Rig("AMP-Ampt-1.nam"));
+  SharedDspCache cache;
+  const auto entry = AcquireDspData(cache, rigPath);
+  REQUIRE(entry != nullptr);
+
+  // Warm one-time singletons before measuring retained heap for a single model.
+  {
+    nam::dspData warmCopy = *entry;
+    auto warm = nam::get_dsp(warmCopy);
+    REQUIRE(warm != nullptr);
+    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(warm.get()))
+      slim->SetSlimmableSize(1.0);
+    warm->Reset(48000.0, 128);
+  }
+
+  std::unique_ptr<nam::DSP> model;
+  int64_t retainedBytes = 0;
+  int64_t peakBytes = 0;
+  {
+    volum_test::ScopedNewBytesTracker tracker;
+    {
+      nam::dspData copy = *entry;
+      model = nam::get_dsp(copy);
+    }
+    REQUIRE(model != nullptr);
+    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(model.get()))
+      slim->SetSlimmableSize(1.0);
+    model->Reset(48000.0, 128);
+    retainedBytes = tracker.RetainedBytes();
+    peakBytes = tracker.PeakBytes();
+  }
+  MESSAGE("INFO: bundled A2 model @48k/128 retained=" << (static_cast<double>(retainedBytes) / 1048576.0)
+                                                      << " MiB, peak=" << (static_cast<double>(peakBytes) / 1048576.0)
+                                                      << " MiB");
+  // Sanity lower bound proves the tracker measured real model heap, not 0;
+  // upper bound guards against regressing back toward the 13.01 MB 4096-frame default.
+  constexpr int64_t kMinExpectedBytes = 100 * 1024;
+  constexpr int64_t kMaxRetainedBytes = 2500 * 1024;
+  CHECK(retainedBytes > kMinExpectedBytes);
+  CHECK(retainedBytes < kMaxRetainedBytes);
+
+  // Verify block sizes from 32 up to 8192 produce finite, non-zero, bit-identical
+  // audio to block-by-block processing (proving larger host blocks grow seamlessly).
+  constexpr size_t kTotalFrames = 8192;
+  std::vector<NAM_SAMPLE> input(kTotalFrames);
+  for (size_t i = 0; i < kTotalFrames; ++i)
+  {
+    const double t = static_cast<double>(i) / 48000.0;
+    const double env = std::exp(-2.0 * t);
+    const double s = std::sin(2.0 * 3.14159265358979323846 * 110.0 * t)
+                     + 0.4 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * t + 0.3)
+                     + 0.2 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * t + 1.1);
+    input[i] = static_cast<NAM_SAMPLE>(0.25 * env * s);
+  }
+
+  auto renderAtBlock = [&](nam::DSP& dsp, int blockSize) {
+    dsp.Reset(48000.0, blockSize);
+    std::vector<NAM_SAMPLE> out(kTotalFrames, 0);
+    for (size_t off = 0; off < kTotalFrames; off += static_cast<size_t>(blockSize))
+    {
+      NAM_SAMPLE* ip = input.data() + off;
+      NAM_SAMPLE* op = out.data() + off;
+      dsp.process(&ip, &op, blockSize);
+    }
+    return out;
+  };
+
+  nam::dspData refCopy = *entry;
+  auto refModel = nam::get_dsp(refCopy);
+  REQUIRE(refModel != nullptr);
+  if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refModel.get()))
+    slim->SetSlimmableSize(1.0);
+  const std::vector<NAM_SAMPLE> refOut = renderAtBlock(*refModel, 64);
+  CHECK(std::all_of(refOut.begin(), refOut.end(), [](NAM_SAMPLE v) { return std::isfinite(v); }));
+  CHECK(std::any_of(refOut.begin(), refOut.end(), [](NAM_SAMPLE v) { return v != 0; }));
+
+  for (const int blockSize : {32, 64, 128, 512, 2048, 8192})
+  {
+    CAPTURE(blockSize);
+    // Re-use the 128-frame model and grow it across every host block size.
+    const std::vector<NAM_SAMPLE> grownOut = renderAtBlock(*model, blockSize);
+    CHECK(std::all_of(grownOut.begin(), grownOut.end(), [](NAM_SAMPLE v) { return std::isfinite(v); }));
+    CHECK(std::any_of(grownOut.begin(), grownOut.end(), [](NAM_SAMPLE v) { return v != 0; }));
+    CHECK(SameBits(grownOut, refOut));
+  }
 }

@@ -609,3 +609,30 @@ TEST_CASE("release publish steps stay closed unless the dry run is off")
   CHECK(nativeSteps >= 3);
   CHECK(buildSteps >= 3);
 }
+
+TEST_CASE("Every build config that defines NAM_ENABLE_A2_FAST also sets NAM_DEFAULT_MAX_BUFFER_SIZE=128")
+{
+  const auto count = [](const std::string& src, const std::string& needle) {
+    size_t n = 0;
+    for (size_t at = src.find(needle); at != std::string::npos; at = src.find(needle, at + 1))
+      ++n;
+    return n;
+  };
+  const char* configs[] = {
+    "NeuralAmpModeler/config/NeuralAmpModeler-win.props",
+    "NeuralAmpModeler/config/NeuralAmpModeler-mac.xcconfig",
+    "NeuralAmpModeler/config/NeuralAmpModeler-ios.xcconfig",
+    "NeuralAmpModeler/projects/NeuralAmpModeler-Tests.vcxproj",
+    "NeuralAmpModeler/tests/CMakeLists.txt",
+    "NeuralAmpModeler/projects/linux/CMakeLists.txt",
+  };
+  for (const char* rel : configs)
+  {
+    INFO(std::string(rel));
+    const std::string text = ReadRepoFile(rel);
+    const size_t a2Count = count(text, "NAM_ENABLE_A2_FAST");
+    const size_t bufCount = count(text, "NAM_DEFAULT_MAX_BUFFER_SIZE=128");
+    CHECK(a2Count >= 1);
+    CHECK(bufCount == a2Count);
+  }
+}
