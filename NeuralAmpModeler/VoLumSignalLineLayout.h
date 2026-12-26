@@ -1,261 +1,350 @@
 #pragma once
 
-// Where everything lies inside a closed section, inside the open one, and in the PRE and
-// POST brackets above them. Pure geometry, so a doctest can click it.
+// Where everything lies in the lower half of BUILD: the amp strip, the PRE and POST
+// brackets, and one column per pedal. Nothing here opens, closes or moves: a mode only
+// fills rows that were free. Pure geometry, so a doctest can click it.
 
-#include "VoLumSignalLineHandles.h"
+#include "VoLumSignalShapes.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace volum::line
 {
 
-// --- Closed section ------------------------------------------------------------------
+// --- Heights every part agrees on ----------------------------------------------------
 
-inline PicBox ClosedPicture(const Box& section)
-{
-  return {section.L + 2.f, section.W() - 4.f, kCenterY, 46.f};
-}
-inline Box ClosedPower(const Box& s)
-{
-  return {s.MW() - 14.f, 367.f, s.MW() + 14.f, 387.f};
-}
-// The button with the mode, or the pedal of a NAM slot. It opens the list of choices.
-inline Box ClosedMode(const Box& s)
-{
-  return {s.L + 1.f, 512.f, s.R - 1.f, 540.f};
-}
-inline constexpr float kSmallDotReach = 10.f;
-inline constexpr float kBigDotReach = 15.f;
+inline constexpr float kStripT = 326.f;
+inline constexpr float kStripB = 377.f;
+inline constexpr float kBracketT = 378.f;
+inline constexpr float kBracketB = 392.f;
+inline constexpr float kColumnT = 392.f;
+inline constexpr float kHeadB = 407.f; // name and power
+inline constexpr float kLineY = 428.f; // the signal line itself
+inline constexpr float kPictureB = 449.f;
+inline constexpr float kModesT = 450.f;
+inline constexpr float kModesB = 475.f;
+inline constexpr float kRowsT = 475.f;
+inline constexpr float kRowH = 18.f;
+inline constexpr int kRowCount = 6;
+inline constexpr float kColumnB = kRowsT + kRowH * static_cast<float>(kRowCount);
 
-inline int HitHandle(const HandleList& handles, float x, float y, float reach)
-{
-  int best = -1;
-  float bestD = reach * reach;
-  for (int i = 0; i < handles.count; ++i)
-  {
-    const float dx = x - handles[i].x;
-    const float dy = y - handles[i].y;
-    if (dx * dx + dy * dy <= bestD)
-    {
-      bestD = dx * dx + dy * dy;
-      best = i;
-    }
-  }
-  return best;
-}
+// --- A setting is a star on a thread --------------------------------------------------
 
-// --- Open section --------------------------------------------------------------------
-
-inline Box LensPanel(const Box& section)
+// The horizontal line one setting lives on. Right is always more.
+struct Thread
 {
-  return {section.L + 4.f, section.T + 2.f, section.R - 4.f, section.B - 2.f};
-}
+  float l = 0.f;
+  float r = 0.f;
+  float y = 0.f;
 
-struct RailList
-{
-  std::array<int, 3> idx{{-1, -1, -1}};
-  int count = 0;
+  float Length() const { return r - l; }
+  float At(float value) const { return Lerp(l, r, std::clamp(value, 0.f, 1.f)); }
 };
 
-// Settings with no shape of their own sit on brass rails right of the picture.
-inline RailList RailsFor(Section section, int mode)
+// The star keeps this far from the bottom of its row, which cuts off what reaches lower.
+inline constexpr float kStarReach = 5.f;
+inline Thread ThreadOf(const Box& row)
 {
-  const auto make = [](std::initializer_list<int> ids) {
-    RailList r;
-    for (int id : ids)
-      r.idx[static_cast<std::size_t>(r.count++)] = id;
-    return r;
-  };
+  return {row.L + 5.f, row.R - 5.f, row.B - kStarReach};
+}
+
+// Pixels of travel for the whole range, the same for every setting, so the hand learns one
+// feel. A little longer than the threads are drawn: small moves stay easy to hit.
+inline constexpr float kDragTravel = 120.f;
+
+// --- Pedal columns --------------------------------------------------------------------
+
+// Left edge of the PRE half, the gap where the line climbs into the amp, and the widths.
+inline constexpr float kPreL = 36.f;
+inline constexpr float kPostL = 411.f;
+
+inline float ColumnWidth(Section s)
+{
+  switch (s)
+  {
+    case Comp: return 92.f;
+    case Nam1:
+    case Nam2: return 88.f;
+    case Chorus: return 89.f;
+    case Delay: return 102.f;
+    case Reverb: return 105.f;
+    case Trem: return 89.f;
+    default: return 91.f;
+  }
+}
+
+inline Box ColumnBox(Section s)
+{
+  const bool post = s > Amp;
+  float x = post ? kPostL : kPreL;
+  for (int i = post ? Chorus : Pitch; i < s; ++i)
+    x += ColumnWidth(static_cast<Section>(i));
+  return {x, kColumnT, x + ColumnWidth(s), kColumnB};
+}
+
+// Name, power pill and picture are one big switch, like stepping on the pedal.
+inline Box HeadBox(const Box& column)
+{
+  return {column.L + 1.f, column.T, column.R - 1.f, kPictureB};
+}
+
+inline Box PowerPill(const Box& column)
+{
+  return {column.R - 22.f, column.T + 3.f, column.R - 4.f, column.T + 12.f};
+}
+
+// From edge to edge, so the pictures of neighbours meet on the line.
+inline PicBox PictureBox(const Box& column)
+{
+  return {column.L, column.W(), kLineY, kPictureB - kLineY - 2.f};
+}
+
+// The modes as words, or the pedal of a NAM slot.
+inline Box ModesBox(const Box& column)
+{
+  return {column.L + 3.f, kModesT, column.R - 3.f, kModesB - 1.f};
+}
+
+inline Box RowBox(const Box& column, int row)
+{
+  const float t = kRowsT + kRowH * static_cast<float>(row);
+  return {column.L + 2.f, t, column.R - 2.f, t + kRowH};
+}
+
+enum class RowKind
+{
+  Setting, // `idx` is the row in TableFor(section)
+  Flavour, // INSTANT POLY, VINTAGE MODERN, HALO SHIMMER BLOOM
+  Switches // SYNC, PING-PONG
+};
+
+struct DeckRow
+{
+  int row;
+  RowKind kind;
+  int idx;
+};
+
+// Everything that does something in the current mode, and the row it lies in. A setting
+// two modes share keeps its row in both, so changing the mode moves nothing.
+inline std::vector<DeckRow> RowsFor(Section section, const EffectState& e)
+{
+  using K = RowKind;
   switch (section)
   {
-    case Pitch: return mode == 0 ? make({kPitchMix, kPitchLevel}) : make({kPitchLevel});
-    case Comp: return make({kCompOutput});
+    case Pitch:
+      if (e.mode == 0)
+        return {
+          {0, K::Flavour, 0}, {1, K::Setting, kPitchSemi}, {2, K::Setting, kPitchMix}, {3, K::Setting, kPitchLevel}};
+      return {{0, K::Flavour, 0},
+              {1, K::Setting, kPitchDown},
+              {2, K::Setting, kPitchUp},
+              {4, K::Setting, kPitchDry},
+              {3, K::Setting, kPitchLevel}};
+    case Comp:
+      return {{0, K::Setting, kCompInput},
+              {1, K::Setting, kCompAttack},
+              {2, K::Setting, kCompRelease},
+              {3, K::Setting, kCompOutput}};
     case Nam1:
-    case Nam2: return make({kNamLevel});
-    case Chorus: return make({kChoTone, kChoMix});
-    case Delay: return make({kDlyTone, kDlyAge});
-    case Reverb: return mode == kVoLumReverbModeOktaverb ? make({kRevTone, kRevIntensity}) : make({kRevTone});
+    case Nam2:
+      if (e.empty)
+        return {};
+      return {{0, K::Setting, kNamGain},  {1, K::Setting, kNamBass},   {2, K::Setting, kNamMid},
+              {3, K::Setting, kNamMidHz}, {4, K::Setting, kNamTreble}, {5, K::Setting, kNamLevel}};
+    case Chorus:
+      return {{0, K::Setting, kChoRate},
+              {1, K::Setting, kChoDepth},
+              {2, K::Setting, kChoTone},
+              {3, K::Setting, kChoWidth},
+              {4, K::Setting, kChoMix}};
+    case Delay:
+      return {{0, K::Setting, e.sync ? kDlyDivision : kDlyTime},
+              {1, K::Setting, kDlyFeedback},
+              {2, K::Setting, kDlyMix},
+              {3, K::Setting, kDlyTone},
+              {4, K::Setting, kDlyAge},
+              {5, K::Switches, 0}};
+    case Reverb:
+    {
+      std::vector<DeckRow> rows = {
+        {0, K::Setting, kRevMix}, {1, K::Setting, kRevDecay}, {2, K::Setting, kRevTone}, {3, K::Setting, kRevPreDelay}};
+      if (e.mode == kVoLumReverbModeOktaverb)
+      {
+        rows.push_back({4, K::Setting, kRevIntensity});
+        rows.push_back({5, K::Flavour, 0});
+      }
+      return rows;
+    }
     case Trem:
-      return mode == kVoLumTremoloModeHarmonic ? make({kTrmShape, kTrmCrossover, kTrmMix}) : make({kTrmShape, kTrmMix});
+    {
+      std::vector<DeckRow> rows = {{0, K::Setting, e.sync ? kTrmDivision : kTrmRate},
+                                   {1, K::Setting, kTrmDepth},
+                                   {2, K::Setting, kTrmShape},
+                                   {3, K::Setting, kTrmMix},
+                                   {5, K::Switches, 0}};
+      if (e.mode == kVoLumTremoloModeHarmonic)
+        rows.push_back({4, K::Setting, kTrmCrossover});
+      return rows;
+    }
     case Amp:
     case kSectionCount: break;
   }
   return {};
 }
 
-inline constexpr float kRailStep = 48.f;
+// --- Words to choose from ---------------------------------------------------------------
 
-// The control rect of a rail: the bar with its value and its name below, one right above
-// the other. The cap needs some room above the bar.
-inline constexpr float kRailHalf = 23.f;
-inline constexpr float kRailAbove = 10.f;
-inline constexpr float kRailBelow = 34.f;
-
-inline Box RailBox(float centerX, float top, float height, float half = kRailHalf)
+// How many of `count` words stand in the first of the two lines.
+inline int WordsInFirstLine(int count, bool twoLines)
 {
-  return {centerX - half, top - kRailAbove, centerX + half, top + height + kRailBelow};
+  return twoLines && count > 1 ? count / 2 + (count > 2 ? count % 2 : 0) : count;
 }
 
-struct EffectLens
+// How wide a word in capitals runs, in ems of the label font.
+inline float WordEms(const char* word)
 {
-  Box panel;
-  Box power;
-  Box title;
-  Box modes;
-  Box capture; // NAM only
-  Box picture;
-  PicBox pic;
-  float railT = 0.f;
-  float railH = 0.f;
-  float gainRailX = 0.f; // NAM only, left of the picture
-  std::array<float, 3> railX{};
-  float railHalf = kRailHalf;
-  Box bottomA; // first control on the bottom row
-  Box bottomB; // second one
-};
-
-inline EffectLens LayoutEffectLens(Section section, int mode, const Box& panel)
-{
-  EffectLens l;
-  l.panel = panel;
-  l.power = {panel.L + 10.f, panel.T + 10.f, panel.L + 44.f, panel.T + 31.f};
-  l.title = {panel.L + 52.f, panel.T + 8.f, panel.L + 170.f, panel.T + 34.f};
-  const std::size_t modeCount = ModeNames(section).size();
-  const float modeW = (modeCount > 3 ? 70.f : (modeCount > 2 ? 78.f : 84.f)) * static_cast<float>(modeCount);
-  l.modes = {panel.R - 10.f - modeW, panel.T + 10.f, panel.R - 10.f, panel.T + 32.f};
-  if (IsNam(section))
-    l.capture = {panel.L + 122.f, panel.T + 9.f, panel.R - 12.f, panel.T + 33.f};
-
-  const RailList rails = RailsFor(section, mode);
-  const float left = IsNam(section) ? 48.f : 0.f;
-  const bool wide = section == Reverb && rails.count > 1; // INTENSITY is a long word
-  const float step = wide ? 62.f : kRailStep;
-  const float railsW = step * static_cast<float>(rails.count);
-  l.picture = {panel.L + 10.f + left, panel.T + 40.f, panel.R - 10.f - railsW, panel.B - 32.f};
-  l.pic = {l.picture.L, l.picture.W(), l.picture.MH() + 4.f, l.picture.H() * 0.5f - 10.f};
-  l.railT = l.picture.T + 8.f;
-  l.railH = l.picture.H() - 38.f;
-  l.gainRailX = panel.L + 32.f;
-  l.railHalf = wide ? 31.f : kRailHalf;
-  for (int i = 0; i < rails.count; ++i)
-    l.railX[static_cast<std::size_t>(i)] = l.picture.R + (wide ? 31.f : 30.f) + step * static_cast<float>(i);
-
-  const float y = panel.B - 25.f;
-  if (section == Reverb)
-    l.bottomA = {panel.L + 12.f, y - 1.f, panel.L + 216.f, y + 19.f};
-  else if (section == Pitch)
-    l.bottomA = {panel.L + 12.f, y - 1.f, panel.L + 160.f, y + 19.f};
-  else
-    l.bottomA = {panel.L + 12.f, y, panel.L + 124.f, y + 18.f};
-  l.bottomB = {panel.L + 136.f, y, panel.L + 242.f, y + 18.f};
-  return l;
+  float ems = 0.f;
+  for (const char* c = word; *c; ++c)
+    ems += *c == 'I' ? 0.34f : (std::strchr("MW", *c) ? 0.98f : (std::strchr("EFLPST", *c) ? 0.62f : 0.74f));
+  return ems;
 }
 
-struct AmpLens
+// Each word gets room by its length, so none has to be cut to fit an even grid.
+inline std::vector<Box> WordCells(const Box& box, const std::vector<const char*>& words, bool twoLines)
+{
+  std::vector<Box> cells;
+  const int count = static_cast<int>(words.size());
+  const int first = WordsInFirstLine(count, twoLines);
+  const int lines = first < count ? 2 : 1;
+  const float lineH = box.H() / static_cast<float>(lines);
+  const auto weight = [&](int i) { return WordEms(words[static_cast<std::size_t>(i)]) + 0.5f; };
+  for (int line = 0; line < lines; ++line)
+  {
+    const int from = line == 0 ? 0 : first;
+    const int to = line == 0 ? first : count;
+    float total = 0.f;
+    for (int i = from; i < to; ++i)
+      total += weight(i);
+    float x = box.L;
+    for (int i = from; i < to; ++i)
+    {
+      const float r = i == to - 1 ? box.R : x + box.W() * weight(i) / total;
+      const float t = box.T + lineH * static_cast<float>(line);
+      cells.push_back({x, t, r, t + lineH});
+      x = r;
+    }
+  }
+  return cells;
+}
+
+// Breaks a name at the last space whose first part still fits, so "PettyJohn Mash" stays
+// whole in a narrow column.
+template <typename Fits>
+std::pair<std::string, std::string> TwoLines(const std::string& name, const Fits& fits)
+{
+  if (fits(name))
+    return {name, {}};
+  std::size_t best = std::string::npos;
+  for (std::size_t at = name.find(' '); at != std::string::npos; at = name.find(' ', at + 1))
+    if (fits(name.substr(0, at)))
+      best = at;
+  if (best == std::string::npos)
+    return {name, {}};
+  return {name.substr(0, best), name.substr(best + 1)};
+}
+
+inline constexpr float kSwitchLabelX = 10.f; // behind the lamp of a small switch
+// SYNC and PING-PONG share the last row of DELAY; TREMOLO has SYNC alone.
+inline Box SwitchBox(const Box& row, int index, int count)
+{
+  if (count == 1)
+    return row;
+  // SYNC and PING-PONG need every pixel, most of all in a window of 900 x 600.
+  const float split = row.L + row.W() * 0.37f;
+  return index == 0 ? Box{row.L - 0.5f, row.T, split, row.B} : Box{split, row.T, row.R + 0.5f, row.B};
+}
+
+// --- The amp strip --------------------------------------------------------------------
+
+struct AmpStrip
 {
   Box panel;
-  Box title; // Single Amp only
-  Box mainTab;
+  Box title; // Single Amp
+  Box mainTab; // Dual Amp, in the title's place
   Box supportTab;
-  Box dual;
-  Box polarity;
   Box channels;
   Box cabs;
-  float railT = 0.f;
-  float railH = 0.f;
-  float inputX = 0.f;
-  float gateX = 0.f;
-  float outputX = 0.f;
-  Box tone;
+  Box input;
   Box gateSwitch;
+  Box gate;
   Box eqSwitch;
-  float panY = 0.f; // the stereo line both PAN dots ride on
+  Box bass;
+  Box mid;
+  Box treble;
+  Box output;
+  Box dual;
+  Box polarity;
+  Box pan; // the stereo field: L and R with both flags between them
   float panL = 0.f;
   float panR = 0.f;
+  float panY = 0.f;
 };
 
-inline AmpLens LayoutAmpLens(const Box& panel, bool dual, bool supportEmpty)
+// Everything keeps its place when Dual Amp comes on. Only the DUAL AMP button makes room,
+// for the stereo field it brings along.
+inline AmpStrip LayoutAmpStrip(bool dual, bool supportEmpty)
 {
-  AmpLens l;
-  l.panel = panel;
-  const float x = panel.L;
-  const float y = panel.T;
-  l.title = {x + 14.f, y + 8.f, x + 60.f, y + 34.f};
-  l.mainTab = {x + 10.f, y + 9.f, x + 54.f, y + 30.f};
-  l.supportTab = {x + 57.f, y + 9.f, x + (supportEmpty ? 171.f : 121.f), y + 30.f};
-  l.dual = {panel.R - 38.f, y + 9.f, panel.R - 10.f, y + 30.f};
-  l.polarity = {panel.R - 70.f, y + 9.f, panel.R - 44.f, y + 30.f};
-  l.channels = {dual ? l.supportTab.R + 6.f : x + 62.f, y + 9.f, (dual ? l.polarity.L : l.dual.L) - 6.f, y + 30.f};
-  l.cabs = {x + 12.f, y + 37.f, panel.R - 12.f, y + 58.f};
-  l.railT = y + 76.f;
-  l.railH = dual ? 84.f : 106.f;
-  l.inputX = x + 34.f;
-  l.gateX = x + 92.f; // "-80.0 dB" beside "-20.0 dB"
-  l.outputX = panel.R - 34.f;
-  l.tone = {x + 126.f, l.railT - 12.f, panel.R - 68.f, l.railT + l.railH + 10.f};
-  const float sw = l.railT + l.railH + (dual ? 17.f : 18.f);
-  l.gateSwitch = {x + 126.f, sw, x + 234.f, sw + 18.f};
-  l.eqSwitch = {x + 246.f, sw, x + 304.f, sw + 18.f};
-  l.panY = panel.B - 17.f;
-  l.panL = x + 34.f;
-  l.panR = panel.R - 34.f;
+  AmpStrip l;
+  l.panel = {kLineL, kStripT, kLineR, kStripB};
+  constexpr float aT = kStripT + 4.f;
+  constexpr float aB = kStripT + 25.f;
+  constexpr float bT = kStripT + 28.f;
+  constexpr float bB = kStripB - 2.f;
+  l.title = {44.f, aT, 150.f, aB};
+  l.mainTab = {40.f, aT, 88.f, aB};
+  l.supportTab = {91.f, aT, supportEmpty ? 166.f : 160.f, aB};
+  l.channels = {171.f, aT, 295.f, aB};
+  l.cabs = {302.f, aT, 632.f, aB};
+  l.input = {38.f, bT, 134.f, bB};
+  l.gateSwitch = {143.f, bT, 167.f, bB};
+  l.gate = {167.f, bT, 257.f, bB};
+  l.eqSwitch = {266.f, bT, 308.f, bB};
+  l.bass = {308.f, bT, 378.f, bB};
+  l.mid = {380.f, bT, 446.f, bB};
+  l.treble = {448.f, bT, 524.f, bB};
+  l.output = {532.f, bT, 632.f, bB};
+  l.dual = dual ? Box{641.f, aT, 757.f, aB} : Box{641.f, aT, 790.f, bB - 2.f};
+  l.polarity = {762.f, aT, 790.f, aB};
+  l.pan = {641.f, bT - 1.f, 792.f, bB + 1.f};
+  l.panL = 662.f;
+  l.panR = 770.f;
+  l.panY = l.pan.MH();
   return l;
 }
 
-inline constexpr float kToneAt[3] = {0.13f, 0.5f, 0.87f};
-
-inline PicBox TonePicture(const AmpLens& l)
-{
-  return {l.tone.L, l.tone.W(), l.railT + l.railH * 0.5f, l.railH * 0.5f};
-}
-
-// The free strips beside the curve belong to its labels, so all three fit in one row.
-inline Box ToneLabelBounds(const AmpLens& l)
-{
-  return {l.tone.L - 10.f, l.tone.T, l.tone.R + 19.f, l.tone.B};
-}
-
-inline float ToneY(const AmpLens& l, float knob)
-{
-  return l.railT + l.railH - knob / 10.f * l.railH;
-}
-
-inline HandleList AmpHandles(const AmpLens& l, float bass, float mid, float treble)
-{
-  HandleList out;
-  const float v[3] = {bass, mid, treble};
-  const int idx[3] = {kAmpBass, kAmpMid, kAmpTreble};
-  for (int i = 0; i < 3; ++i)
-    out.Add({-1, idx[i], l.tone.L + l.tone.W() * kToneAt[i], ToneY(l, v[i] * 10.f), 1.f, l.railH, Side::Top});
-  return out;
-}
-
-// Both lanes ride one stereo line. MAIN hangs above it and SUPPORT below, so two lanes
+// Both amps ride one stereo line. MAIN hangs above it and SUPPORT below, so two amps
 // panned to the same spot can still both be grabbed.
-inline Box PanBox(const AmpLens& l, float pan01, bool support)
+inline Box PanFlag(const AmpStrip& l, float pan01, bool support)
 {
   const float x = Lerp(l.panL, l.panR, std::clamp(pan01, 0.f, 1.f));
-  return support ? Box{x - 12.f, l.panY, x + 12.f, l.panY + 16.f} : Box{x - 12.f, l.panY - 16.f, x + 12.f, l.panY};
+  return support ? Box{x - 10.f, l.panY, x + 10.f, l.pan.B} : Box{x - 10.f, l.pan.T, x + 10.f, l.panY};
 }
 
-inline constexpr float kPanValueReach = 3.f + 32.f; // a gap past the selection frame, then "R100"
+inline constexpr float kPanValueW = 30.f; // "R100"
 
-// All a pan marker may draw on: itself and its value on either side.
-inline Box PanReach(const AmpLens& l, const Box& chip)
+// The value stands right of the flag, or left of it where the field ends.
+inline Box PanValueBox(const Box& flag, const Box& field)
 {
-  return {std::max(l.panel.L + 2.f, chip.L - kPanValueReach), chip.T,
-          std::min(l.panel.R - 2.f, chip.R + kPanValueReach), chip.B};
-}
-
-// The value stands right of the marker, or left of it where the panel ends.
-inline Box PanValueBox(const Box& chip, const Box& reach)
-{
-  if (chip.R + kPanValueReach <= reach.R + 0.01f)
-    return {chip.R + 3.f, chip.T, chip.R + kPanValueReach, chip.B};
-  return {chip.L - kPanValueReach, chip.T, chip.L - 3.f, chip.B};
+  if (flag.R + 3.f + kPanValueW <= field.R)
+    return {flag.R + 3.f, flag.T, flag.R + 3.f + kPanValueW, flag.B};
+  return {flag.L - 3.f - kPanValueW, flag.T, flag.L - 3.f, flag.B};
 }
 
 // Channel buttons keep their size until the lane runs out of room, then shrink evenly.
@@ -275,17 +364,17 @@ struct Bracket
   float labelR = 0.f;
 };
 
-inline Bracket BracketFor(const std::array<Box, kSectionCount>& boxes, bool post, bool canStore)
+inline Bracket BracketFor(bool post, bool canStore)
 {
   Bracket b;
-  const Box& first = boxes[static_cast<std::size_t>(post ? Chorus : Pitch)];
-  const Box& last = boxes[static_cast<std::size_t>(post ? Trem : Nam2)];
-  b.span = {first.L + 2.f, 330.f, last.R - 2.f, 342.f};
+  const Box first = ColumnBox(post ? Chorus : Pitch);
+  const Box last = ColumnBox(post ? Trem : Nam2);
+  b.span = {first.L + 2.f, kBracketT, last.R - 2.f, kBracketB};
   const float w = canStore ? 74.f : 54.f;
   b.labelL = b.span.MW() - w * 0.5f;
   b.labelR = b.labelL + 30.f;
-  b.lock = {b.labelR + 2.f, 325.f, b.labelR + 24.f, 343.f};
-  b.store = canStore ? Box{b.lock.R, 325.f, b.lock.R + 20.f, 343.f} : Box{};
+  b.lock = {b.labelR + 2.f, kBracketT - 1.f, b.labelR + 24.f, kBracketB};
+  b.store = canStore ? Box{b.lock.R, kBracketT - 1.f, b.lock.R + 20.f, kBracketB} : Box{};
   return b;
 }
 

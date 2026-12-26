@@ -1,6 +1,6 @@
 #pragma once
 
-// Debug frame timer for the Windows standalone. Inert unless the process starts
+// Debug frame timer for the Windows and Linux standalones. Inert unless the process starts
 // with VOLUM_FRAME_PERF set: only then are the two probes attached.
 //
 // iPlug repaints each dirty region by drawing every control that intersects it,
@@ -16,7 +16,7 @@
 // Include only from the plugin translation
 // unit, after the iPlug/IGraphics headers and VoLumDiagLog.h.
 
-#if defined(OS_WIN) && defined(IGRAPHICS_NANOVG) && defined(IGRAPHICS_GL)
+#if (defined(OS_WIN) || defined(OS_LINUX)) && defined(IGRAPHICS_NANOVG) && defined(IGRAPHICS_GL)
   #include <chrono>
   #include <cstdio>
   #include <cstdlib>

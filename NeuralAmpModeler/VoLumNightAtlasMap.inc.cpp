@@ -84,7 +84,18 @@ void NeuralAmpModeler::_VolumRefreshBuildView()
     return;
   if (auto* map = pGfx->GetControlWithTag(kCtrlTagVoLumAtlasMap))
     map->As<VoLumAtlasMapControl>()->CancelPendingPick();
-  pGfx->ForControlInGroup("SIGNAL_LINE", [](IControl* c) { c->As<VoLumLineSectionControl>()->Refresh(); });
+  _VolumRefreshSignalLine();
+}
+
+// For what no parameter tells, such as a renamed pedal or custom amp.
+void NeuralAmpModeler::_VolumRefreshSignalLine()
+{
+  auto* pGfx = GetUI();
+  if (!pGfx)
+    return;
+  pGfx->ForControlInGroup("SIGNAL_LINE", [](IControl* c) { c->As<VoLumPedalColumnControl>()->Refresh(); });
+  if (auto* strip = pGfx->GetControlWithTag(kCtrlTagVoLumAmpStrip))
+    strip->As<VoLumAmpStripControl>()->Refresh();
 }
 
 void NeuralAmpModeler::_AttachAtlasMap(IGraphics* pGraphics)
@@ -111,6 +122,12 @@ void NeuralAmpModeler::_AttachAtlasMap(IGraphics* pGraphics)
   };
   hooks.pick = [this](int star) { _VolumPickStar(star); };
   hooks.swapLane = [this]() { _VolumFocusAmpLane(!_VolumSupportFocused()); };
+  // The lane switch above the map. An empty SUPPORT waits for the next star.
+  hooks.editLane = [this](bool support) {
+    mVolumPickSupportNext = support && !_VolumHasSupportAmp();
+    if (!mVolumPickSupportNext && support != _VolumSupportFocused())
+      _VolumFocusAmpLane(support);
+  };
   hooks.setChannel = [this](int channel) {
     // Through the stepper, so the ring, the buttons and the arrow keys are one path.
     auto* pGfx = GetUI();
@@ -240,7 +257,6 @@ void NeuralAmpModeler::_BuildNightAtlas(IGraphics* pGraphics)
       new VoLumPreCaptureMenuControl(IRECT(volum::line::kLineL, 160.f, volum::line::kLineL + 220.f, 320.f)),
       kCtrlTagVoLumPreCaptureMenu)
     ->Hide(true);
-  pGraphics->AttachControl(new VoLumListMenuControl(b), kCtrlTagVoLumModeMenu)->Hide(true);
   // Dual-amp SUPPORT picker: scrollable list with "(none)" + factory amps + a
   // "CUSTOM" group (shown only when custom amps exist). Picking a custom amp
   // makes it the support partner (display + session only). Custom rows are

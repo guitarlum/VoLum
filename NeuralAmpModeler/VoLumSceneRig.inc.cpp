@@ -233,14 +233,12 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   // the right row instead of a factory row.
   const int selected = GetParam(captureParam)->Int();
   const float menuW = std::max(anchorRect.W() * 0.88f, 180.f);
-  // Below the anchor when the list fits there, else upward from the status line, which may
-  // be showing a load error. The menu scrolls inside when even that is too short.
-  const float top = anchorRect.B + 6.f;
-  const float lowest = volum::line::kStatusT - 2.f;
-  // The header is drawn over the map, so the list ends below it.
+  // Upward from the pedal's name, so its settings stay in sight. The header is drawn over
+  // the map, so the list ends below it, and scrolls inside when it is longer than that.
+  const float lowest = anchorRect.T - 4.f;
   const float highest = volum::atlas::kMapT + 4.f;
   const float menuH = VoLumPreCaptureMenuControl::FitHeight(items, lowest - highest);
-  const float menuT = top + menuH <= lowest ? top : lowest - menuH;
+  const float menuT = lowest - menuH;
   const IRECT menuRect(anchorRect.L, menuT, anchorRect.L + menuW, menuT + menuH);
 
   menu->SetTargetAndDrawRECTs(menuRect);

@@ -2,7 +2,7 @@
 
 // How VoLumAtlasMapControl draws: the names once per layout, then sky, paths, stars, the
 // chosen amp with its plate, the card of the star under the pointer and the button row.
-// What the pointer does and where the stars are is in VoLumAtlasMap.h, which includes this.
+// Where the stars are is in VoLumAtlasMap.h, which includes this.
 
 #include "VoLumAtlasMap.h"
 
@@ -12,39 +12,69 @@ inline void VoLumAtlasMapControl::Draw(IGraphics& g)
     return;
   const bool custom = mMemory.customPage;
   EnsureLayers(g);
-  if (custom)
-    mMemory.scroll = std::clamp(mMemory.scroll, 0.f, MaxScroll());
-
   g.DrawFittedLayer(mArt.Sky(g, this, custom), mRECT, nullptr);
   if (custom)
   {
-    const float y = volum::atlas::kCustomClipT;
-    g.DrawLine(VoLumColors::CORNER.WithOpacity(0.28f), mRECT.L, y, mRECT.R, y);
-    g.PathClipRegion(IRECT(mRECT.L, y, mRECT.R, mRECT.B));
+    // Far stars drift slower than the amps, so panning feels like turning one's head.
+    const float drift = std::fmod(Pan() * 0.3f, mRECT.W());
+    for (const float at : {-mRECT.W(), 0.f, mRECT.W()})
+      if (const IRECT dust = mRECT.GetHShifted(at - drift); dust.R > mRECT.L && dust.L < mRECT.R)
+        g.DrawFittedLayer(mArt.Dust(g, this), dust, nullptr);
   }
   else
     DrawSideWords(g);
 
   DrawPaths(g);
+  if (custom)
+    DrawConstellationNames(g);
   for (const int i : DrawOrder())
     DrawStar(g, i);
   if (custom)
   {
     DrawAddAmp(g);
-    g.PathClipRegion();
     if (mCustomNames.empty())
-      g.DrawText(VoLumType::Display(22.f, VoLumColors::CREAM), "Your own amps will live here",
-                 IRECT(250.f, 164.f, 650.f, 200.f));
+      g.DrawText(VoLumType::Display(22.f, VoLumColors::CREAM), "Your own amps will shine here",
+                 IRECT(250.f, 160.f, 650.f, 196.f));
   }
 
   DrawStarCard(g);
   DrawRow(g);
-  if (custom && MaxScroll() > 0.f)
+  if (custom && Range().scrolls)
   {
     IRECT track, thumb;
     ScrollGeometry(track, thumb);
     DrawVoLumScrollbar(g, track, thumb, mDrag == Drag::Scrollbar);
   }
+}
+
+inline void VoLumAtlasMapControl::EnsureLayers(IGraphics& g)
+{
+  if (mNames.size() != Stars().size())
+    FitNames(g);
+  mArt.Sky(g, this, mMemory.customPage);
+  if (mMemory.customPage)
+  {
+    mArt.Dust(g, this);
+    mArt.Curtain(g, this);
+  }
+  for (int i = 0; i < static_cast<int>(Stars().size()); ++i)
+    if (Visible(i))
+      ArtLayer(g, StarId(i), Zoom(i) > 0.2f);
+  for (const auto& chip : Chips())
+    ArtLayer(g, chip.id, false);
+  if (mPainted)
+    mArt.WarmOne(g, this, !mCustomNames.empty());
+  mPainted = true;
+}
+
+inline std::vector<int> VoLumAtlasMapControl::DrawOrder() const
+{
+  std::vector<int> order;
+  for (int i = 0; i < static_cast<int>(Stars().size()); ++i)
+    if (Visible(i))
+      order.push_back(i);
+  std::stable_sort(order.begin(), order.end(), [this](int a, int b) { return Zoom(a) < Zoom(b); });
+  return order;
 }
 
 inline void VoLumAtlasMapControl::FitNames(IGraphics& g)
@@ -63,7 +93,21 @@ inline void VoLumAtlasMapControl::FitNames(IGraphics& g)
     const char* name = NameOf(StarId(i));
     const float width =
       i == partner ? 116.f : (mMemory.customPage ? CustomLabelWidth(stars, i, chosen, partner) : 1000.f);
-    const std::string fitted = FitTextToWidth(g, text, name, width);
+    std::string whole = name;
+    if (mMemory.customPage && i != partner)
+    {
+      whole = RestOfName(mSky, i, whole); // the constellation says "MESA" already
+      const std::size_t cut = measure(whole) > width ? NameBreak(whole, measure) : std::string::npos;
+      const float half =
+        cut == std::string::npos ? 0.f : std::max(measure(whole.substr(0, cut)), measure(whole.substr(cut + 1))) * 0.5f;
+      if (half > 0.f && half * 2.f <= width && SecondLineFree(stars, i, half))
+      {
+        widths.push_back({half * 2.f, half * 2.f});
+        mNames[static_cast<std::size_t>(i)] = {{}, whole.substr(0, cut), whole.substr(cut + 1)};
+        continue;
+      }
+    }
+    const std::string fitted = FitTextToWidth(g, text, whole.c_str(), width);
     NameWidth w{measure(fitted), measure(fitted)};
     if (const std::size_t cut = NameBreak(fitted, measure); cut != std::string::npos)
       w.wrapped = std::max(measure(fitted.substr(0, cut)), measure(fitted.substr(cut + 1)));
@@ -94,20 +138,52 @@ inline void VoLumAtlasMapControl::FitNames(IGraphics& g)
     }
     else
     {
-      const float cx = std::clamp(p.x, mRECT.L + half, mRECT.R - half - 12.f);
-      mNames[at].box = {cx - half, p.y + 27.f, cx + half, p.y + 42.f};
+      mNames[at].box = {p.x - half, p.y + 27.f, p.x + half, p.y + (mNames[at].second.empty() ? 42.f : 54.f)};
     }
   }
 
   const bool custom = IsCustomStar(mShown);
   const char* name = NameOf(mShown);
   mTitle = {};
-  while (mTitle.font > 15.f && MeasureTextWidth(g, VoLumType::Display(mTitle.font, VoLumColors::CREAM), name) > 190.f)
+  const float room = custom ? kCustomPlateHalf * 2.f - 16.f : 190.f;
+  while (mTitle.font > 14.f && MeasureTextWidth(g, VoLumType::Display(mTitle.font, VoLumColors::CREAM), name) > room)
     mTitle.font -= 1.f;
   const IText title = VoLumType::Display(mTitle.font, VoLumColors::CREAM);
-  mTitle.text = FitTextToWidth(g, title, name, 190.f);
+  mTitle.text = FitTextToWidth(g, title, name, room);
   mTitle.half = custom || mShown < 0 ? std::max(38.f, MeasureTextWidth(g, title, mTitle.text.c_str()) * 0.5f + 8.f)
                                      : kHomes[mShown].plate;
+}
+
+inline volum::atlas::Box VoLumAtlasMapControl::NameNow(int i) const
+{
+  const auto at = static_cast<std::size_t>(i);
+  if (at >= mNames.size() || mNames[at].box.W() <= 0.f)
+    return {};
+  const float dx = Stars()[at].x - mFlight.Goal()[at].x;
+  const float dy = Stars()[at].y - mFlight.Goal()[at].y;
+  const Box& b = mNames[at].box;
+  return {b.L + dx, b.T + dy, b.R + dx, b.B + dy};
+}
+
+inline std::vector<volum::atlas::Box> VoLumAtlasMapControl::NamesNow() const
+{
+  std::vector<Box> names;
+  for (int i = 0; i < static_cast<int>(mNames.size()); ++i)
+    names.push_back(NameNow(i));
+  return names;
+}
+
+inline volum::atlas::Box VoLumAtlasMapControl::PlateOf(int id, const Pt& at) const
+{
+  if (id == mShown)
+    return volum::atlas::ChosenPlate(at, mTitle.half, volum::atlas::IsCustomStar(id));
+  const int i = OnPage(id);
+  if (i < 0 || i >= static_cast<int>(std::min(mNames.size(), mFlight.Goal().size())))
+    return volum::atlas::PartnerPlate(at, 58.f); // not measured yet
+  const Box& b = mNames[static_cast<std::size_t>(i)].box;
+  const float dx = at.x - mFlight.Goal()[static_cast<std::size_t>(i)].x;
+  const float dy = at.y - mFlight.Goal()[static_cast<std::size_t>(i)].y;
+  return {b.L + dx, b.T + dy, b.R + dx, b.B + dy};
 }
 
 inline void VoLumAtlasMapControl::DrawSideWords(IGraphics& g) const
@@ -126,14 +202,29 @@ inline void VoLumAtlasMapControl::DrawSideWords(IGraphics& g) const
 inline void VoLumAtlasMapControl::DrawPaths(IGraphics& g) const
 {
   using namespace volum::atlas;
-  const auto now = [this](int i) {
-    const Pt& p = Stars()[static_cast<std::size_t>(i)];
-    return Pt{p.x, p.y - Scroll()};
+  const auto now = [this](int i) { return OnScreen(Stars()[static_cast<std::size_t>(i)]); };
+  const int chosen = OnPage(mShown);
+  // A line stops at a name and goes on behind it, so every name can be read.
+  std::vector<Box> names;
+  for (int i = 0; i < static_cast<int>(mNames.size()); ++i)
+    if (const Box name = NameNow(i); name.W() > 0.f)
+      names.push_back({name.L - Pan(), name.T, name.R - Pan(), name.B});
+  const auto line = [&](const Pt& a, const Pt& b, const IColor& c, float thickness) {
+    for (const auto& [from, to] : ClearParts(a, b, names))
+      g.DrawLine(
+        c, Lerp(a.x, b.x, from), Lerp(a.y, b.y, from), Lerp(a.x, b.x, to), Lerp(a.y, b.y, to), nullptr, thickness);
   };
   if (!mMemory.customPage)
     for (const auto& kin : kKin)
-      g.DrawLine(IColor(43, 150, 180, 205), now(kin.a).x, now(kin.a).y, now(kin.b).x, now(kin.b).y);
-  const int chosen = OnPage(mShown);
+      line(now(kin.a), now(kin.b), IColor(43, 150, 180, 205), 1.f);
+  else
+    for (const auto& [a, b] : mSky.lines)
+    {
+      const bool lit =
+        chosen >= 0 && mSky.groupOf[static_cast<std::size_t>(a)] == mSky.groupOf[static_cast<std::size_t>(chosen)];
+      line({now(a).x, now(a).y - 3.f}, {now(b).x, now(b).y - 3.f},
+           lit ? VoLumColors::GOLD.WithOpacity(0.34f) : IColor(82, 150, 180, 205), 1.1f);
+    }
   if (chosen < 0)
     return;
   const Pt c = now(chosen);
@@ -157,19 +248,19 @@ inline void VoLumAtlasMapControl::DrawPaths(IGraphics& g) const
     }
   }
   if (const int partner = OnPage(PartnerId()); partner >= 0)
-    g.DrawLine(VoLumColors::TEAL.WithOpacity(0.6f), now(partner).x, now(partner).y, c.x, c.y, nullptr, 1.5f);
+    line(now(partner), c, VoLumColors::TEAL.WithOpacity(0.6f), 1.5f);
 }
 
 inline void VoLumAtlasMapControl::DrawStar(IGraphics& g, int i)
 {
   using namespace volum::atlas;
   const int id = StarId(i);
-  const float x = Stars()[static_cast<std::size_t>(i)].x;
-  const float y = Stars()[static_cast<std::size_t>(i)].y - Scroll();
+  const float x = OnScreen(Stars()[static_cast<std::size_t>(i)]).x;
+  const float y = Stars()[static_cast<std::size_t>(i)].y;
   const float z = Zoom(i);
   const bool hot = mHover.zone == Zone::Star && mHover.index == i;
   const bool partner = id == PartnerId();
-  const float size = Lerp(kStarArt, kChosenArt, z);
+  const float size = Lerp(IsCustomStar(id) ? kCustomStarArt : kStarArt, kChosenArt, z);
 
   if (z > 0.02f)
     DrawSoftGlowCircle(
@@ -185,8 +276,7 @@ inline void VoLumAtlasMapControl::DrawStar(IGraphics& g, int i)
   g.DrawFittedLayer(ArtLayer(g, id, z > 0.2f), art, &blend);
 
   if (partner)
-    g.DrawCircle(PartnerColor(), x, y - 2.f, kPartnerRing * size / Lerp(kStarArt, kChosenArt, kPartnerZoom), nullptr,
-                 hot ? 2.2f : 1.4f);
+    g.DrawCircle(PartnerColor(), x, y - 2.f, PartnerRingNow(z), nullptr, hot ? 2.2f : 1.4f);
   if (id == Previous() && z < kBigFrom)
     for (const float from : {52.f, 232.f}) // open where the name may stand
       g.DrawArc(LaneColor().WithOpacity(0.7f), x, y - 2.f, kPreviousRing, from, from + 76.f, nullptr, 1.2f);
@@ -246,8 +336,8 @@ inline void VoLumAtlasMapControl::DrawChosen(IGraphics& g, int id, float x, floa
     else
       volum::glyph::DrawBin(g, r, c);
   };
-  button(volum::atlas::EditButton(at, 0.f), Zone::Edit, true);
-  button(volum::atlas::DeleteButton(at, 0.f), Zone::Delete, false);
+  button(volum::atlas::EditButton(at), Zone::Edit, true);
+  button(volum::atlas::DeleteButton(at), Zone::Delete, false);
 }
 
 inline void VoLumAtlasMapControl::DrawName(IGraphics& g, int i, bool hot, bool partner) const
@@ -255,7 +345,7 @@ inline void VoLumAtlasMapControl::DrawName(IGraphics& g, int i, bool hot, bool p
   const Box now = NameNow(i);
   if (now.W() <= 0.f)
     return;
-  const IRECT box = now.As<IRECT>().GetVShifted(-Scroll());
+  const IRECT box = now.As<IRECT>().GetHShifted(-Pan());
   const NameTag& tag = mNames[static_cast<std::size_t>(i)];
   const char* name = tag.text.c_str();
   if (!partner)
@@ -286,8 +376,7 @@ inline void VoLumAtlasMapControl::DrawStarCard(IGraphics& g) const
   if (mHover.zone != Zone::Star || Zoom(mHover.index) >= kBigFrom)
     return;
   const int id = StarId(mHover.index);
-  const Pt& star = Stars()[static_cast<std::size_t>(mHover.index)];
-  const Pt at{star.x, star.y - Scroll()};
+  const Pt at = OnScreen(Stars()[static_cast<std::size_t>(mHover.index)]);
   const bool custom = IsCustomStar(id);
   const IText title = VoLumType::Label(12.f, VoLumColors::GOLD);
   const IText line = VoLumType::Body(11.5f, VoLumColors::TEAL);
@@ -299,10 +388,7 @@ inline void VoLumAtlasMapControl::DrawStarCard(IGraphics& g) const
   std::vector<Box> keep;
   for (const int used : {mShown, PartnerId()})
     if (const int i = OnPage(used); i >= 0)
-    {
-      const Pt& p = Stars()[static_cast<std::size_t>(i)];
-      keep.push_back(PlateOf(used, {p.x, p.y - Scroll()}));
-    }
+      keep.push_back(PlateOf(used, OnScreen(Stars()[static_cast<std::size_t>(i)])));
   const IRECT box = PlaceStarCard(at, width, custom ? 18.f : 32.f, keep).As<IRECT>();
   g.FillRoundRect(IColor(242, 12, 12, 18), box, 3.f);
   g.DrawText(title, name.c_str(), IRECT(box.L, box.T + 1.f, box.R, box.T + 17.f));
@@ -310,12 +396,39 @@ inline void VoLumAtlasMapControl::DrawStarCard(IGraphics& g) const
     g.DrawText(line, tagline, IRECT(box.L, box.T + 16.f, box.R, box.B - 1.f));
 }
 
-inline void VoLumAtlasMapControl::DrawAddAmp(IGraphics& g) const
+// In capitals under its stars, like on an old star chart.
+inline void VoLumAtlasMapControl::DrawConstellationNames(IGraphics& g) const
 {
-  const Pt p = volum::atlas::CustomCell(0);
-  const float y = p.y - Scroll();
-  if (y < mRECT.T - 60.f)
-    return;
+  using namespace volum::atlas;
+  std::vector<Box> plates;
+  for (const int id : {mShown, PartnerId()})
+    if (const int i = OnPage(id); i >= 0)
+      plates.push_back(PlateOf(id, OnScreen(Stars()[static_cast<std::size_t>(i)])));
+  const int chosen = OnPage(mShown);
+  for (int i = 0; i < static_cast<int>(mSky.groups.size()); ++i)
+  {
+    const Constellation& group = mSky.groups[static_cast<std::size_t>(i)];
+    if (group.label.empty())
+      continue;
+    const float l = OnScreen(Stars()[static_cast<std::size_t>(group.members.front())]).x;
+    const float r = OnScreen(Stars()[static_cast<std::size_t>(group.members.back())]).x;
+    if (r < kSkyL - 60.f || l > mRECT.R + 60.f)
+      continue;
+    const bool lit = chosen >= 0 && mSky.groupOf[static_cast<std::size_t>(chosen)] == i;
+    const IText text = VoLumType::Display(16.f, lit ? VoLumColors::GOLD : VoLumColors::CREAM);
+    const std::string name = FitTextToWidth(g, text, Capitals(group.label).c_str(), std::max(130.f, r - l + 60.f));
+    const float width = MeasureTextWidth(g, text, name.c_str());
+    const float x = ConstellationNameX(l, r, width, plates, kConstellationNameT);
+    g.DrawText(text, name.c_str(), IRECT(x - width, kConstellationNameT, x + width, kConstellationNameT + 17.f));
+  }
+}
+
+// Stands still while the sky pans behind it.
+inline void VoLumAtlasMapControl::DrawAddAmp(IGraphics& g)
+{
+  const Pt p = volum::atlas::kAddAmp;
+  const float y = p.y;
+  g.DrawFittedLayer(mArt.Curtain(g, this), mArt.CurtainBox(mRECT), nullptr);
   const IColor c = mHover.zone == Zone::Add ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEAL;
   for (int i = 0; i < 12; ++i)
     g.DrawArc(c, p.x, y, 21.f, static_cast<float>(i) * 30.f, static_cast<float>(i) * 30.f + 18.f, nullptr, 1.4f);
@@ -332,8 +445,8 @@ inline void VoLumAtlasMapControl::DrawRow(IGraphics& g)
   DrawMapButton(g, kKeepPedals, mView.keepPedals ? "PEDALS KEPT" : "KEEP PEDALS", mView.keepPedals,
                 mHover.zone == Zone::KeepPedals, true);
   DrawCompareButton(g, NameOf(Previous()), LaneColor(), mHover.zone == Zone::Compare);
-  if (ShowsLaneHint())
-    DrawLaneHint(g, mView.pickingSupport);
+  if (mView.dual)
+    DrawLaneSwitch(g, mView, mHover.zone == Zone::LaneMain, mHover.zone == Zone::LaneSupport);
   const auto chips = Chips();
   for (std::size_t i = 0; i < chips.size(); ++i)
     DrawChip(g, ChipBox(i, chips.size()), ArtLayer(g, chips[i].id, false), chips[i], NameOf(chips[i].id), mView.dual,

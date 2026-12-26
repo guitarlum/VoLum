@@ -177,7 +177,7 @@ void NeuralAmpModeler::_VolumShowSupportAmpMenu(const IRECT& anchorRect)
   // Below the SUPPORT tab when the whole list fits there, else on the side with more room.
   // The tab stays free either way, so it can close the list again. Upward the list ends
   // below the map's own row of buttons and hints, downward above the status line.
-  const float menuTop = volum::atlas::kLaneHint.B + 4.f;
+  const float menuTop = volum::atlas::kLaneSwitch.B + 4.f;
   const float spaceAbove = anchorRect.T - 6.f - menuTop;
   const float spaceBelow = volum::line::kStatusT - 2.f - (anchorRect.B + 6.f);
   const bool below = menuH <= spaceBelow || spaceBelow >= spaceAbove;
@@ -444,10 +444,9 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
 
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
   const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
-  const bool showPanKnobs = dualActive && mVolumExpandedSection == EVoLumSection::AMP;
   // Polarity and PAN both belong to the SUPPORT lane only once it has an amp - a
   // factory amp or a custom support partner. An empty lane has nothing to pan or flip.
-  const bool showSupportLaneControls = showPanKnobs && _VolumHasSupportAmp();
+  const bool showSupportLaneControls = dualActive && _VolumHasSupportAmp();
 
   if (auto* spkRow = pGfx->GetControlWithTag(kCtrlTagVoLumSpeakerRow))
   {
@@ -464,8 +463,8 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
     }
   }
 
-  // PAN and polarity follow Dual Amp; the open AMP section puts them in place.
-  pGfx->ForControlInGroup("MAIN_PAN_KNOB", [&](IControl* c) { c->Hide(!showPanKnobs); });
+  // PAN and polarity follow Dual Amp.
+  pGfx->ForControlInGroup("MAIN_PAN_KNOB", [&](IControl* c) { c->Hide(!dualActive); });
   pGfx->ForControlInGroup("SUPPORT_PAN_KNOB", [&](IControl* c) { c->Hide(!showSupportLaneControls); });
   pGfx->ForControlInGroup("SUPPORT_POLARITY_TOGGLE", [&](IControl* c) { c->Hide(!showSupportLaneControls); });
 }

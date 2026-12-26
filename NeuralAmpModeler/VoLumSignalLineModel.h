@@ -1,8 +1,9 @@
 #pragma once
 
-// BUILD's signal line as data: one line runs from IN to OUT through nine sections, one of
-// them open. This header names the sections, says where each one lies, which settings,
-// switches and modes it has, and what state its picture shows. No IGraphics, no plugin.
+// BUILD's signal line as data: one line runs from IN to OUT through eight pedals and the
+// amp, all of them on screen at all times. This header names the sections and says which
+// settings, switches and modes each has and what state its picture shows. No IGraphics,
+// no plugin.
 
 #include "VoLumAmpeteCatalog.h"
 #include "VoLumParams.h"
@@ -41,15 +42,8 @@ inline constexpr float kBandT = 322.f;
 inline constexpr float kBandB = 600.f;
 inline constexpr float kLineL = 34.f;
 inline constexpr float kLineR = 796.f;
-inline constexpr float kSectionT = 344.f;
-inline constexpr float kSectionB = 576.f;
-inline constexpr float kCenterY = 452.f;
-inline constexpr float kOpenW = 412.f;
-inline constexpr float kClosedW = (kLineR - kLineL - kOpenW) / static_cast<float>(kSectionCount - 1);
-inline constexpr float kClosedClipT = 390.f;
-inline constexpr float kClosedClipB = 508.f;
-inline constexpr float kStatusT = 578.f;
-inline constexpr float kStatusB = 598.f;
+inline constexpr float kStatusT = 584.f;
+inline constexpr float kStatusB = 599.f;
 
 inline Section SectionForFocus(EVoLumEffectFocus focus)
 {
@@ -91,31 +85,9 @@ inline constexpr bool IsNam(Section s)
   return s == Nam1 || s == Nam2;
 }
 
-// `from` and `k` describe a running opening move: at k = 0 `from` is still open, at
-// k = 1 only `open` is. The widths always add up to the full line.
-inline std::array<Box, kSectionCount> SectionBoxes(Section open, Section from, float k)
-{
-  std::array<Box, kSectionCount> out{};
-  float x = kLineL;
-  for (int i = 0; i < kSectionCount; ++i)
-  {
-    const float before = i == from ? kOpenW : kClosedW;
-    const float after = i == open ? kOpenW : kClosedW;
-    const float w = Lerp(before, after, std::clamp(k, 0.f, 1.f));
-    out[static_cast<std::size_t>(i)] = {x, kSectionT, x + w, kSectionB};
-    x += w;
-  }
-  return out;
-}
-
-inline std::array<Box, kSectionCount> SectionBoxes(Section open)
-{
-  return SectionBoxes(open, open, 1.f);
-}
-
 // --- What each section can change --------------------------------------------
 
-struct LensParam
+struct Setting
 {
   const char* label;
   int param;
@@ -192,45 +164,45 @@ enum AmpIdx : int
   kAmpPan
 };
 
-inline constexpr LensParam kPitchTable[] = {
+inline constexpr Setting kPitchTable[] = {
   {"SEMI", kPrePitchSemitones, "st"}, {"MIX", kPrePitchMix, "%"}, {"OCT DN", kPrePitchOctDown, "%"},
   {"OCT UP", kPrePitchOctUp, "%"},    {"DRY", kPrePitchDry, "%"}, {"LEVEL", kPrePitchLevel, "dB"},
 };
-inline constexpr LensParam kCompTable[] = {
+inline constexpr Setting kCompTable[] = {
   {"INPUT", kPreCompAmount, ""},
   {"ATTACK", kPreCompAttack, "ms"},
   {"RELEASE", kPreCompRelease, "ms"},
   {"OUTPUT", kPreCompLevel, "dB"},
 };
-inline constexpr LensParam kNam1Table[] = {
+inline constexpr Setting kNam1Table[] = {
   {"GAIN", kPreNam1Gain, "dB"},      {"BASS", kPreNam1Bass, ""},     {"MID", kPreNam1Mid, ""},
   {"MID Hz", kPreNam1MidFreq, "Hz"}, {"TREBLE", kPreNam1Treble, ""}, {"LEVEL", kPreNam1Level, "dB"},
 };
-inline constexpr LensParam kNam2Table[] = {
+inline constexpr Setting kNam2Table[] = {
   {"GAIN", kPreNam2Gain, "dB"},      {"BASS", kPreNam2Bass, ""},     {"MID", kPreNam2Mid, ""},
   {"MID Hz", kPreNam2MidFreq, "Hz"}, {"TREBLE", kPreNam2Treble, ""}, {"LEVEL", kPreNam2Level, "dB"},
 };
-inline constexpr LensParam kChorusTable[] = {
+inline constexpr Setting kChorusTable[] = {
   {"RATE", kChorusRate, "%"},   {"DEPTH", kChorusDepth, "%"}, {"TONE", kChorusTone, "%"},
   {"WIDTH", kChorusWidth, "%"}, {"MIX", kChorusMix, "%"},
 };
-inline constexpr LensParam kDelayTable[] = {
+inline constexpr Setting kDelayTable[] = {
   {"TIME", kDelayTime, "ms"}, {"FEEDBACK", kDelayFeedback, "%"}, {"MIX", kDelayMix, "%"}, {"TONE", kDelayTone, ""},
   {"AGE", kDelayAge, ""},     {"DIVISION", kDelayDivision, ""},
 };
-inline constexpr LensParam kReverbTable[] = {
+inline constexpr Setting kReverbTable[] = {
   {"MIX", kReverbMix, "%"},           {"DECAY", kReverbDecay, "s"},       {"TONE", kReverbTone, ""},
   {"PRE-DLY", kReverbPreDelay, "ms"}, {"INTENSITY", kReverbShimmer, "%"},
 };
-inline constexpr LensParam kTremTable[] = {
+inline constexpr Setting kTremTable[] = {
   {"RATE", kTremoloRate, "Hz"}, {"DEPTH", kTremoloDepth, "%"},       {"SHAPE", kTremoloShape, "%"},
   {"MIX", kTremoloMix, "%"},    {"X-OVER", kTremoloCrossover, "Hz"}, {"DIVISION", kTremoloDivision, ""},
 };
-inline constexpr LensParam kMainAmpTable[] = {
+inline constexpr Setting kMainAmpTable[] = {
   {"INPUT", kInputLevel, "dB"}, {"GATE", kNoiseGateThreshold, "dB"}, {"BASS", kToneBass, ""},  {"MID", kToneMid, ""},
   {"TREBLE", kToneTreble, ""},  {"OUTPUT", kOutputLevel, "dB"},      {"PAN", kMainAmpPan, ""},
 };
-inline constexpr LensParam kSupportAmpTable[] = {
+inline constexpr Setting kSupportAmpTable[] = {
   {"INPUT", kSupportInputLevel, "dB"}, {"GATE", kSupportNoiseGateThreshold, "dB"},
   {"BASS", kSupportToneBass, ""},      {"MID", kSupportToneMid, ""},
   {"TREBLE", kSupportToneTreble, ""},  {"OUTPUT", kSupportOutputLevel, "dB"},
@@ -239,13 +211,13 @@ inline constexpr LensParam kSupportAmpTable[] = {
 
 struct ParamTable
 {
-  const LensParam* rows = nullptr;
+  const Setting* rows = nullptr;
   int count = 0;
-  const LensParam& operator[](int i) const { return rows[i]; }
+  const Setting& operator[](int i) const { return rows[i]; }
 };
 
 template <std::size_t N>
-constexpr ParamTable MakeTable(const LensParam (&rows)[N])
+constexpr ParamTable MakeTable(const Setting (&rows)[N])
 {
   return {rows, static_cast<int>(N)};
 }
@@ -266,6 +238,20 @@ inline ParamTable TableFor(Section section, bool supportLane = false)
     case kSectionCount: break;
   }
   return supportLane ? MakeTable(kSupportAmpTable) : MakeTable(kMainAmpTable);
+}
+
+// The section a setting belongs to, for either amp; kSectionCount when it is none of ours.
+inline Section SectionOfParam(int param)
+{
+  for (int s = 0; s < kSectionCount; ++s)
+    for (const bool support : {false, true})
+    {
+      const ParamTable table = TableFor(static_cast<Section>(s), support);
+      for (int i = 0; i < table.count; ++i)
+        if (table[i].param == param)
+          return static_cast<Section>(s);
+    }
+  return kSectionCount;
 }
 
 struct SectionParams
@@ -292,17 +278,10 @@ inline SectionParams SwitchesFor(Section section)
   return {-1, -1};
 }
 
-inline const char* ShortTitle(Section section)
+inline const char* Title(Section section)
 {
   static constexpr const char* kTitles[kSectionCount] = {
-    "PITCH", "COMP", "NAM 1", "NAM 2", "AMP", "CHORUS", "DELAY", "REVERB", "TREM"};
-  return kTitles[section];
-}
-
-inline const char* LongTitle(Section section)
-{
-  static constexpr const char* kTitles[kSectionCount] = {
-    "Pitch", "Compressor", "NAM 1", "NAM 2", "Amp", "Chorus", "Delay", "Reverb", "Tremolo"};
+    "PITCH", "COMP", "NAM 1", "NAM 2", "AMP", "CHORUS", "DELAY", "REVERB", "TREMOLO"};
   return kTitles[section];
 }
 
@@ -317,40 +296,6 @@ inline std::vector<const char*> ModeNames(Section section)
     case Trem: return {"OPTICAL", "BIAS", "HARMONIC"};
     default: return {};
   }
-}
-
-// Mode names that fit a closed section.
-inline const char* ClosedModeName(Section section, int mode)
-{
-  const std::vector<const char*> names = ModeNames(section);
-  if (mode < 0 || mode >= static_cast<int>(names.size()))
-    return "";
-  if (section == Pitch)
-    return mode == 0 ? "TRANSP." : "OCTAV.";
-  if (section == Chorus && mode == 3)
-    return "ENSEM.";
-  if (section == Reverb && mode == kVoLumReverbModeOktaverb)
-    return "OKTAV.";
-  if (section == Trem && mode == kVoLumTremoloModeHarmonic)
-    return "HARM.";
-  return names[static_cast<std::size_t>(mode)];
-}
-
-// The second choice some modes have, "" for the others. `subMode` is the raw parameter.
-inline const char* SubModeName(Section section, int mode, int subMode)
-{
-  if (section == Reverb && mode == kVoLumReverbModeOktaverb)
-  {
-    constexpr const char* kNames[3] = {"HALO", "SHIMMER", "BLOOM"};
-    return kNames[std::clamp(subMode, 0, 2)];
-  }
-  if (section == Pitch)
-  {
-    if (mode == 0)
-      return subMode == kVoLumPitchCharacterPoly ? "POLY" : "INSTANT";
-    return subMode == 0 ? "VINTAGE" : "MODERN";
-  }
-  return "";
 }
 
 // The one knob whose meaning, and so its name, follows the delay mode.
@@ -403,7 +348,6 @@ struct EffectState
   bool sync = false;
   bool pingPong = false;
   int mode = 0;
-  int subMode = 0;
   int capture = 0; // NAM slots only: which pedal
   // Normalized 0..1 in the order of TableFor(section). A tempo division is stored as its
   // drag position (DivisionToDrag).
@@ -412,7 +356,7 @@ struct EffectState
   bool operator==(const EffectState& o) const
   {
     return on == o.on && empty == o.empty && missing == o.missing && sync == o.sync && pingPong == o.pingPong
-           && mode == o.mode && subMode == o.subMode && capture == o.capture && n == o.n;
+           && mode == o.mode && capture == o.capture && n == o.n;
   }
   bool operator!=(const EffectState& o) const { return !(*this == o); }
 };

@@ -1,15 +1,17 @@
-// BUILD's signal line: section geometry, picture dots, drags and value labels.
+// BUILD's signal line: eight pedal columns and the amp strip, all of them always open. Where
+// everything lies, which settings a mode shows, how a star moves and how it glides.
 
 #include "third_party/doctest.h"
 
-#include "../VoLumAtlasNames.h"
-#include "../VoLumLineDrag.h"
 #include "../VoLumSignalLineLayout.h"
+#include "../VoLumStarGlide.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
-#include <random>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace volum::line;
@@ -17,49 +19,120 @@ using namespace volum::line;
 namespace
 {
 
-constexpr Section kEffects[] = {Pitch, Comp, Nam1, Nam2, Chorus, Delay, Reverb, Trem};
-
-EffectState State(int mode, float all)
-{
-  EffectState e;
-  e.on = true;
-  e.mode = mode;
-  e.n.fill(all);
-  return e;
-}
+constexpr Section kPedals[] = {Pitch, Comp, Nam1, Nam2, Chorus, Section::Delay, Reverb, Trem};
 
 int ModeCount(Section s)
 {
   return std::max<int>(1, static_cast<int>(ModeNames(s).size()));
 }
 
-Box OpenPanel(Section s)
+EffectState State(int mode, bool sync = false, float all = 0.5f)
 {
-  return LensPanel(SectionBoxes(s)[static_cast<std::size_t>(s)]);
+  EffectState e;
+  e.on = true;
+  e.mode = mode;
+  e.sync = sync;
+  e.n.fill(all);
+  return e;
+}
+
+// Every pedal in every mode, with and without SYNC.
+template <typename Check>
+void ForEveryState(const Check& check)
+{
+  for (const Section s : kPedals)
+    for (int mode = 0; mode < ModeCount(s); ++mode)
+      for (const bool sync : {false, true})
+      {
+        const std::string name = Title(s);
+        CAPTURE(name);
+        CAPTURE(mode);
+        CAPTURE(sync);
+        check(s, State(mode, sync));
+      }
+}
+
+// Where the star of each visible setting lies, by its index in TableFor(s).
+std::vector<std::pair<int, volum::geom::Pt>> StarsOf(Section s, const EffectState& e)
+{
+  std::vector<std::pair<int, volum::geom::Pt>> stars;
+  for (const DeckRow& row : RowsFor(s, e))
+    if (row.kind == RowKind::Setting)
+    {
+      const Thread t = ThreadOf(RowBox(ColumnBox(s), row.row));
+      stars.push_back({row.idx, {t.At(e.n[static_cast<std::size_t>(row.idx)]), t.y}});
+    }
+  return stars;
+}
+
+void CheckApart(const std::vector<Box>& boxes)
+{
+  for (std::size_t i = 0; i < boxes.size(); ++i)
+    for (std::size_t j = i + 1; j < boxes.size(); ++j)
+    {
+      CAPTURE(i);
+      CAPTURE(j);
+      CHECK_FALSE(boxes[i].Overlaps(boxes[j].Padded(-0.01f)));
+    }
+}
+
+bool Inside(const Box& in, const Box& out)
+{
+  return in.L >= out.L - 0.01f && in.R <= out.R + 0.01f && in.T >= out.T - 0.01f && in.B <= out.B + 0.01f;
+}
+
+// Width of a word in the label font at 100 px, measured from the font file.
+struct Word
+{
+  const char* text;
+  float width;
+};
+constexpr Word kWords[] = {{"HALO", 301.f},      {"SHIMMER", 500.f},  {"BLOOM", 395.f},    {"INSTANT", 451.f},
+                           {"POLY", 286.f},      {"VINTAGE", 466.f},  {"MODERN", 479.f},   {"CLASSIC", 425.f},
+                           {"WARPED", 450.f},    {"CLEAR", 341.f},    {"ENSEMBLE", 569.f}, {"DIGITAL", 415.f},
+                           {"ANALOG", 451.f},    {"REVERSE", 472.f},  {"HALL", 280.f},     {"PLATE", 325.f},
+                           {"OPTICAL", 447.f},   {"OKTAVERB", 560.f}, {"BIAS", 228.f},     {"HARMONIC", 590.f},
+                           {"TRANSPOSE", 616.f}, {"OCTAVER", 495.f}};
+
+float WidthOf(const std::string& word)
+{
+  for (const Word& w : kWords)
+    if (word == w.text)
+      return w.width / 100.f;
+  FAIL("not measured: " << word);
+  return 0.f;
 }
 
 } // namespace
 
-TEST_CASE("signal line: sections keep the signal order and fill the line exactly")
+TEST_CASE("signal line: eight pedals keep the signal order and none of them is ever closed")
 {
-  for (int open = 0; open < kSectionCount; ++open)
-    for (float k : {0.f, 0.3f, 1.f})
-    {
-      const auto boxes = SectionBoxes(static_cast<Section>(open), Amp, k);
-      CHECK(boxes.front().L == doctest::Approx(kLineL));
-      CHECK(boxes.back().R == doctest::Approx(kLineR));
-      for (int i = 1; i < kSectionCount; ++i)
-        CHECK(boxes[i].L == doctest::Approx(boxes[i - 1].R));
-      if (k == 1.f)
-        CHECK(boxes[open].W() == doctest::Approx(kOpenW));
-    }
+  const auto wide = [](Section s) { return ColumnBox(s).W(); };
+  CHECK(ColumnBox(Pitch).L == doctest::Approx(kPreL));
+  CHECK(ColumnBox(Trem).R == doctest::Approx(kLineR));
+  for (int i = Pitch + 1; i < kSectionCount; ++i)
+  {
+    const auto s = static_cast<Section>(i);
+    if (s == Amp || s == Chorus)
+      continue;
+    CHECK(ColumnBox(s).L == doctest::Approx(ColumnBox(static_cast<Section>(i - 1)).R)); // the line has no gap
+  }
+  // Between PRE and POST the line climbs into the amp.
+  CHECK(kPostL - ColumnBox(Nam2).R >= 12.f);
+  CHECK(kPostL - ColumnBox(Nam2).R <= 24.f);
+  // Round 3 closed seven of eight pedals to 44 px. A column is wide enough to be read and pulled.
+  for (const Section s : kPedals)
+  {
+    CHECK(wide(s) >= 88.f);
+    CHECK(ColumnBox(s).B <= kStatusT);
+  }
   CHECK(Pitch < Comp);
   CHECK(Comp < Nam1);
   CHECK(Nam1 < Nam2);
   CHECK(Nam2 < Amp);
   CHECK(Amp < Chorus);
-  CHECK(Chorus < Delay);
-  CHECK(Delay < Reverb);
+  CHECK(Chorus < Section::Delay);
+  CHECK(Section::Delay < Reverb);
   CHECK(Reverb < Trem);
 }
 
@@ -78,179 +151,284 @@ TEST_CASE("signal line: every effect focus has its own section and back")
 TEST_CASE("signal line: tables carry each setting once and only settings of that effect")
 {
   std::set<int> params;
-  for (Section s : kEffects)
+  for (const Section s : kPedals)
   {
     const ParamTable t = TableFor(s);
     REQUIRE(t.count <= static_cast<int>(EffectState{}.n.size()));
     for (int i = 0; i < t.count; ++i)
+    {
       CHECK(params.insert(t[i].param).second);
+      CHECK(SectionOfParam(t[i].param) == s);
+    }
     CHECK(SwitchesFor(s).active >= 0);
   }
-  for (bool support : {false, true})
+  for (const bool support : {false, true})
     for (int i = 0; i < TableFor(Amp, support).count; ++i)
-      CHECK(params.insert(TableFor(Amp, support)[i].param).second);
-  CHECK(TableFor(Delay)[kDlyDivision].param == kDelayDivision);
-  CHECK(TableFor(Trem)[kTrmDivision].param == kTremoloDivision);
-}
-
-TEST_CASE("signal line: every setting of an open effect is on a dot or a rail")
-{
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
-      for (bool sync : {false, true})
-      {
-        const std::string name = LongTitle(s);
-        CAPTURE(name);
-        CAPTURE(mode);
-        EffectState e = State(mode, 0.5f);
-        e.sync = sync;
-        const EffectLens l = LayoutEffectLens(s, mode, OpenPanel(s));
-        std::multiset<int> reachable;
-        const HandleList h = HandlesFor(s, e, l.pic, true);
-        for (int i = 0; i < h.count; ++i)
-        {
-          if (h[i].xi >= 0)
-            reachable.insert(h[i].xi);
-          if (h[i].yi >= 0)
-            reachable.insert(h[i].yi);
-        }
-        const RailList rails = RailsFor(s, mode);
-        for (int i = 0; i < rails.count; ++i)
-          reachable.insert(rails.idx[i]);
-        if (IsNam(s))
-          reachable.insert(kNamGain);
-
-        std::set<int> expected;
-        for (int i = 0; i < TableFor(s).count; ++i)
-          expected.insert(i);
-        if (s == Pitch && mode == 0)
-          expected = {kPitchSemi, kPitchMix, kPitchLevel};
-        if (s == Pitch && mode == 1)
-          expected = {kPitchUp, kPitchDry, kPitchDown, kPitchLevel};
-        if (s == Delay)
-          expected.erase(sync ? kDlyTime : kDlyDivision);
-        if (s == Trem)
-          expected.erase(sync ? kTrmRate : kTrmDivision);
-        if (s == Trem && mode != volum::kVoLumTremoloModeHarmonic)
-          expected.erase(kTrmCrossover);
-        if (s == Reverb && mode != volum::kVoLumReverbModeOktaverb)
-          expected.erase(kRevIntensity);
-        CHECK(reachable == std::multiset<int>(expected.begin(), expected.end()));
-        // The hover card lists exactly what can be pulled.
-        const std::vector<int> shown = ShownParams(s, e);
-        CHECK(std::set<int>(shown.begin(), shown.end()) == expected);
-        CHECK(shown.size() == expected.size());
-      }
-}
-
-TEST_CASE("signal line: dots stay grabbable inside the picture at any setting")
-{
-  std::mt19937 rng(7);
-  std::uniform_real_distribution<float> pick(0.f, 1.f);
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
-      for (int run = 0; run < 400; ++run)
-      {
-        EffectState e = State(mode, 0.f);
-        e.sync = run % 2 == 1;
-        for (float& v : e.n)
-          v = run == 0 ? 0.f : run == 1 ? 1.f : pick(rng);
-        const EffectLens l = LayoutEffectLens(s, mode, OpenPanel(s));
-        const HandleList big = HandlesFor(s, e, l.pic, true);
-        const std::string name = LongTitle(s);
-        CAPTURE(name);
-        CAPTURE(mode);
-        CAPTURE(run);
-        for (int i = 0; i < big.count; ++i)
-        {
-          CHECK(big[i].x >= l.picture.L);
-          CHECK(big[i].x <= l.picture.R);
-          CHECK(big[i].y >= l.picture.T);
-          CHECK(big[i].y <= l.picture.B);
-          CHECK(HitHandle(big, big[i].x, big[i].y, kBigDotReach) == i);
-        }
-        const Box closed = SectionBoxes(Amp)[static_cast<std::size_t>(s)];
-        const HandleList small = HandlesFor(s, e, ClosedPicture(closed), false);
-        REQUIRE(small.count == 1);
-        CHECK(small[0].x >= closed.L);
-        CHECK(small[0].x <= closed.R);
-        CHECK(small[0].y >= kClosedClipT);
-        CHECK(small[0].y <= kClosedClipB);
-      }
-}
-
-TEST_CASE("signal line: a dragged dot follows the pointer")
-{
-  std::mt19937 rng(11);
-  std::uniform_real_distribution<float> pick(0.35f, 0.65f);
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
-      for (int run = 0; run < 60; ++run)
-      {
-        EffectState e = State(mode, 0.f);
-        for (float& v : e.n)
-          v = pick(rng);
-        const EffectLens l = LayoutEffectLens(s, mode, OpenPanel(s));
-        const HandleList before = HandlesFor(s, e, l.pic, true);
-        for (int i = 0; i < before.count; ++i)
-        {
-          const std::string name = LongTitle(s);
-          CAPTURE(name);
-          CAPTURE(i);
-          const Handle& h = before[i];
-          if (h.xi >= 0)
-          {
-            EffectState moved = e;
-            moved.n[h.xi] = DragValue(e.n[h.xi], 6.f, h.perX, false);
-            CHECK(HandlesFor(s, moved, l.pic, true)[i].x > h.x);
-          }
-          if (h.yi >= 0)
-          {
-            EffectState moved = e;
-            moved.n[h.yi] = DragValue(e.n[h.yi], 6.f, h.perY, false); // six pixels up
-            CHECK(HandlesFor(s, moved, l.pic, true)[i].y < h.y);
-          }
-        }
-      }
-}
-
-TEST_CASE("signal line: value labels never cover each other or another dot")
-{
-  std::mt19937 rng(23);
-  std::uniform_real_distribution<float> pick(0.f, 1.f);
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
     {
-      int covered = 0;
-      for (int run = 0; run < 600; ++run)
-      {
-        EffectState e = State(mode, 0.f);
-        e.sync = run % 2 == 1;
-        for (float& v : e.n)
-          v = pick(rng);
-        const EffectLens l = LayoutEffectLens(s, mode, OpenPanel(s));
-        const HandleList h = HandlesFor(s, e, l.pic, true);
-        const auto labels = LabelBoxes(h, TableFor(s), l.picture);
-        for (int i = 0; i < h.count; ++i)
-        {
-          CHECK(labels[i].L >= l.picture.L - 0.01f);
-          CHECK(labels[i].R <= l.picture.R + 0.01f);
-          CHECK(labels[i].T >= l.picture.T - 0.01f);
-          CHECK(labels[i].B <= l.picture.B + 0.01f);
-          for (int j = 0; j < h.count; ++j)
-          {
-            if (j < i && labels[i].Overlaps(labels[j]))
-              ++covered;
-            if (labels[i].Contains(h[j].x, h[j].y))
-              ++covered;
-          }
-        }
-      }
-      const std::string name = LongTitle(s);
-      CAPTURE(name);
-      CAPTURE(mode);
-      CHECK(covered == 0);
+      CHECK(params.insert(TableFor(Amp, support)[i].param).second);
+      CHECK(SectionOfParam(TableFor(Amp, support)[i].param) == Amp);
     }
+  CHECK(TableFor(Section::Delay)[kDlyDivision].param == kDelayDivision);
+  CHECK(TableFor(Trem)[kTrmDivision].param == kTremoloDivision);
+  CHECK(SectionOfParam(kDualAmpActive) == kSectionCount);
+}
+
+TEST_CASE("signal line: every setting that does something in a mode has a row of its own, and no other has")
+{
+  ForEveryState([](Section s, const EffectState& e) {
+    std::set<int> expected;
+    for (int i = 0; i < TableFor(s).count; ++i)
+      expected.insert(i);
+    if (s == Pitch && e.mode == volum::kVoLumPitchModeTranspose)
+      expected = {kPitchSemi, kPitchMix, kPitchLevel};
+    else if (s == Pitch)
+      expected = {kPitchUp, kPitchDry, kPitchDown, kPitchLevel};
+    if (s == Section::Delay)
+      expected.erase(e.sync ? kDlyTime : kDlyDivision);
+    if (s == Trem)
+      expected.erase(e.sync ? kTrmRate : kTrmDivision);
+    if (s == Trem && e.mode != volum::kVoLumTremoloModeHarmonic)
+      expected.erase(kTrmCrossover);
+    if (s == Reverb && e.mode != volum::kVoLumReverbModeOktaverb)
+      expected.erase(kRevIntensity);
+
+    std::multiset<int> shown;
+    std::set<int> rows;
+    for (const DeckRow& row : RowsFor(s, e))
+    {
+      CHECK(row.row >= 0);
+      CHECK(row.row < kRowCount);
+      CHECK(rows.insert(row.row).second); // one row, one thing
+      if (row.kind == RowKind::Setting)
+        shown.insert(row.idx);
+    }
+    CHECK(shown == std::multiset<int>(expected.begin(), expected.end()));
+  });
+}
+
+TEST_CASE("signal line: a setting two modes share stays in its row")
+{
+  int shared = 0;
+  for (const Section s : kPedals)
+  {
+    std::vector<int> rowOf(static_cast<std::size_t>(TableFor(s).count), -1);
+    for (int mode = 0; mode < ModeCount(s); ++mode)
+      for (const bool sync : {false, true})
+        for (const DeckRow& row : RowsFor(s, State(mode, sync)))
+        {
+          if (row.kind != RowKind::Setting)
+            continue;
+          int& known = rowOf[static_cast<std::size_t>(row.idx)];
+          CHECK((known == -1 || known == row.row));
+          shared += known >= 0 ? 1 : 0;
+          known = row.row;
+        }
+  }
+  CHECK(shared > 60);
+  // TIME and NOTE, RATE and NOTE: two faces of one setting, in one place.
+  const auto rowOf = [](Section s, bool sync, int idx) {
+    for (const DeckRow& row : RowsFor(s, State(0, sync)))
+      if (row.kind == RowKind::Setting && row.idx == idx)
+        return row.row;
+    return -1;
+  };
+  CHECK(rowOf(Section::Delay, false, kDlyTime) == rowOf(Section::Delay, true, kDlyDivision));
+  CHECK(rowOf(Trem, false, kTrmRate) == rowOf(Trem, true, kTrmDivision));
+}
+
+TEST_CASE("signal line: a setting moves its own star, sideways, and nothing else")
+{
+  // Round 3's dots carried two settings on two axes. Here one pull can only ever mean one
+  // setting: its star, along its thread, and right is always more.
+  int stars = 0;
+  ForEveryState([&](Section s, const EffectState& before) {
+    for (int changed = 0; changed < TableFor(s).count; ++changed)
+    {
+      CAPTURE(changed);
+      EffectState after = before;
+      float& value = after.n[static_cast<std::size_t>(changed)];
+      value = DragValue(value, 24.f, kDragTravel, false);
+      const auto from = StarsOf(s, before);
+      const auto to = StarsOf(s, after);
+      REQUIRE(from.size() == to.size());
+      for (std::size_t i = 0; i < from.size(); ++i)
+      {
+        CHECK(to[i].second.y == from[i].second.y);
+        if (from[i].first == changed)
+          CHECK(to[i].second.x > from[i].second.x + 10.f);
+        else
+          CHECK(to[i].second.x == from[i].second.x);
+        ++stars;
+      }
+    }
+  });
+  CHECK(stars > 500);
+}
+
+TEST_CASE("signal line: a star stays inside its row at both ends, clear of the rows around it")
+{
+  ForEveryState([](Section s, const EffectState& e) {
+    for (const float value : {0.f, 1.f, -3.f, 7.f}) // a host may send anything
+      for (const DeckRow& row : RowsFor(s, e))
+      {
+        const Box box = RowBox(ColumnBox(s), row.row);
+        const Thread t = ThreadOf(box);
+        CHECK(t.At(value) - 4.6f >= box.L);
+        CHECK(t.At(value) + 4.6f <= box.R);
+        CHECK(t.y + 4.6f <= box.B);
+        CHECK(t.y - 13.f >= box.T - 0.5f); // name and value above it
+        CHECK(t.Length() >= 72.f);
+      }
+  });
+}
+
+TEST_CASE("signal line: nothing in a column covers anything else, whatever the mode")
+{
+  ForEveryState([](Section s, const EffectState& e) {
+    const Box column = ColumnBox(s);
+    std::vector<Box> boxes = {HeadBox(column), ModesBox(column)};
+    for (const DeckRow& row : RowsFor(s, e))
+    {
+      const Box box = RowBox(column, row.row);
+      if (row.kind != RowKind::Switches)
+        boxes.push_back(box);
+      else
+        for (int i = 0, count = s == Section::Delay ? 2 : 1; i < count; ++i)
+          boxes.push_back(SwitchBox(box, i, count));
+    }
+    for (const Box& box : boxes)
+      CHECK(Inside(box, column));
+    CheckApart(boxes);
+    CHECK(Inside(PowerPill(column), HeadBox(column)));
+    const PicBox pic = PictureBox(column);
+    CHECK(pic.cy + pic.h <= HeadBox(column).B);
+    CHECK(pic.cy - pic.h >= kHeadB - 0.01f); // clear of the name
+  });
+}
+
+TEST_CASE("signal line: strip, brackets, pedals and status line lie one below the other")
+{
+  CHECK(kBandT < kStripT);
+  CHECK(kStripB < kBracketT);
+  CHECK(kBracketB <= kColumnT);
+  CHECK(kPictureB < kModesT);
+  CHECK(kModesB <= kRowsT);
+  CHECK(kColumnB <= kStatusT);
+  CHECK(kStatusB <= kBandB);
+}
+
+TEST_CASE("signal line: an empty NAM slot offers no setting, only a pedal to choose")
+{
+  EffectState e = State(0);
+  e.empty = true;
+  for (const Section s : {Nam1, Nam2})
+  {
+    for (const bool on : {false, true})
+    {
+      e.on = on;
+      CHECK(RowsFor(s, e).empty());
+    }
+    CHECK(RowsFor(s, State(0)).size() == 6);
+  }
+}
+
+TEST_CASE("signal line: every mode is a word of its own that can be read and hit with one click")
+{
+  std::vector<std::pair<Box, std::vector<const char*>>> pickers;
+  for (const Section s : kPedals)
+    if (!ModeNames(s).empty())
+      pickers.push_back({ModesBox(ColumnBox(s)), ModeNames(s)});
+  const std::size_t twoLiners = pickers.size();
+  const Box flavour = RowBox(ColumnBox(Pitch), 0);
+  pickers.push_back({flavour, {"INSTANT", "POLY"}});
+  pickers.push_back({flavour, {"VINTAGE", "MODERN"}});
+  const Box last = RowBox(ColumnBox(Reverb), kRowCount - 1);
+  pickers.push_back({{ColumnBox(Reverb).L, last.T, ColumnBox(Reverb).R, last.B}, {"HALO", "SHIMMER", "BLOOM"}});
+
+  for (std::size_t p = 0; p < pickers.size(); ++p)
+  {
+    const auto& [box, words] = pickers[p];
+    const auto cells = WordCells(box, words, p < twoLiners);
+    REQUIRE(cells.size() == words.size());
+    float area = 0.f;
+    for (std::size_t i = 0; i < words.size(); ++i)
+    {
+      const std::string word = words[i];
+      CAPTURE(word);
+      CHECK(Inside(cells[i], box));
+      CHECK(cells[i].H() >= 11.f);
+      // Never "HAL..." again: at the smallest font of the picker the word still fits.
+      CHECK(WidthOf(word) * 8.f <= cells[i].W() - 2.5f);
+      area += cells[i].W() * cells[i].H();
+    }
+    CheckApart(cells);
+    CHECK(area == doctest::Approx(box.W() * box.H())); // no dead pixel between two words
+  }
+}
+
+TEST_CASE("signal line: SYNC and PING-PONG are whole words in the smallest window too")
+{
+  // At 900 x 600 every letter takes whole pixels, so the words are wider there than at any
+  // other size: 24 and 48 px in the smallest font the switch goes down to. It read "SYN...".
+  const Box last = RowBox(ColumnBox(Section::Delay), kRowCount - 1);
+  CHECK(SwitchBox(last, 0, 2).W() - kSwitchLabelX >= 24.f + 2.f);
+  CHECK(SwitchBox(last, 1, 2).W() - kSwitchLabelX >= 48.f + 2.f);
+}
+
+TEST_CASE("signal line: the name of a setting and its longest value fit side by side")
+{
+  // Digits are about 0.57 em wide in the label font at 10.5 px.
+  const auto digits = [](const char* value) { return static_cast<float>(std::string(value).size()) * 0.57f * 10.5f; };
+  struct Widest
+  {
+    Section section;
+    int idx;
+    const char* value; // without its unit, which goes first when space is short
+  };
+  const Widest rows[] = {
+    {Pitch, kPitchSemi, "-12"},    {Pitch, kPitchDown, "100%"},       {Pitch, kPitchLevel, "-20.0"},
+    {Comp, kCompRelease, "800"},   {Comp, kCompAttack, "30.0"},       {Comp, kCompOutput, "-20.0"},
+    {Nam1, kNamMidHz, "2500"},     {Nam1, kNamTreble, "10.0"},        {Nam1, kNamLevel, "-20.0"},
+    {Chorus, kChoWidth, "100%"},   {Chorus, kChoDepth, "99.9%"},      {Section::Delay, kDlyFeedback, "99.9%"},
+    {Reverb, kRevDecay, "10.0"},   {Reverb, kRevIntensity, "100%"},   {Reverb, kRevPreDelay, "200"},
+    {Trem, kTrmCrossover, "2000"}, {Section::Delay, kDlyTime, "2000"}};
+  for (const Widest& row : rows)
+  {
+    const std::string name = TableFor(row.section)[row.idx].label;
+    CAPTURE(name);
+    const float room = RowBox(ColumnBox(row.section), 0).W() - 6.f;
+    CHECK(WordEms(name.c_str()) * 8.5f + 3.f + digits(row.value) <= room);
+  }
+}
+
+TEST_CASE("signal line: a name breaks at a space, and only when it must")
+{
+  const auto fits = [](const std::string& s) { return s.size() <= 11; };
+  using Pair = std::pair<std::string, std::string>;
+  CHECK(TwoLines("Klon", fits) == Pair{"Klon", ""});
+  CHECK(TwoLines("PettyJohn Mash", fits) == Pair{"PettyJohn", "Mash"});
+  CHECK(TwoLines("My Old Fuzz Box", fits) == Pair{"My Old Fuzz", "Box"});
+  CHECK(TwoLines("Unbreakablename", fits) == Pair{"Unbreakablename", ""}); // cut with dots by the caller
+}
+
+TEST_CASE("signal line: second choices and the shared knob go by the mode")
+{
+  using std::string;
+  const auto flavour = [](Section s, int mode) {
+    for (const DeckRow& row : RowsFor(s, State(mode)))
+      if (row.kind == RowKind::Flavour)
+        return row.row;
+    return -1;
+  };
+  CHECK(flavour(Pitch, 0) == 0);
+  CHECK(flavour(Pitch, 1) == 0);
+  CHECK(flavour(Reverb, volum::kVoLumReverbModeOktaverb) == kRowCount - 1);
+  CHECK(flavour(Reverb, 0) == -1);
+  CHECK(flavour(Section::Delay, 0) == -1);
+  // GRIT / WEAR / BLOOM are one parameter under three names.
+  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeDigital)) == "GRIT");
+  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeAnalog)) == "WEAR");
+  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeReverse)) == "BLOOM");
 }
 
 TEST_CASE("signal line: dragging a tempo division right always means a longer note")
@@ -271,505 +449,172 @@ TEST_CASE("signal line: Shift or Ctrl makes a drag four times finer, and values 
 {
   CHECK(DragValue(0.5f, 20.f, 100.f, false) == doctest::Approx(0.7f));
   CHECK(DragValue(0.5f, 20.f, 100.f, true) == doctest::Approx(0.55f));
-  CHECK(DragValue(0.5f, 20.f, -100.f, false) == doctest::Approx(0.3f));
+  CHECK(DragValue(0.5f, -20.f, 100.f, false) == doctest::Approx(0.3f));
   CHECK(DragValue(0.9f, 500.f, 100.f, false) == 1.f);
   CHECK(DragValue(0.1f, -500.f, 100.f, false) == 0.f);
   CHECK(DragValue(0.4f, 10.f, 0.f, false) == 0.4f);
 }
 
-TEST_CASE("signal line: an empty NAM slot has no dot to pull")
+TEST_CASE("signal line: SEMI lands on whole semitones, everything else where the hand is")
 {
-  EffectState e = State(0, 0.5f);
-  e.empty = true;
-  for (Section s : {Nam1, Nam2})
+  // Regression: SEMI showed "-2 st" and played -2.4, because its drag kept the fraction.
+  CHECK(HandValue(kPrePitchSemitones, -2.4) == -2.0);
+  CHECK(HandValue(kPrePitchSemitones, 4.1167) == 4.0);
+  CHECK(HandValue(kPrePitchSemitones, -11.6) == -12.0);
+  for (const Section s : kPedals)
+    for (int i = 0; i < TableFor(s).count; ++i)
+      if (const int param = TableFor(s)[i].param; param != kPrePitchSemitones)
+        CHECK(HandValue(param, 4.1167) == 4.1167);
+}
+
+TEST_CASE("signal line: a pull that shapes the sound shapes the picture")
+{
+  const PicBox b{100.f, 100.f, 428.f, 19.f};
+  const auto with = [](int idx, float value) {
+    EffectState e = State(0);
+    e.n[static_cast<std::size_t>(idx)] = value;
+    return e;
+  };
+  CHECK(Semitones(with(kPitchSemi, 0.f)) == doctest::Approx(-12.f));
+  CHECK(Semitones(with(kPitchSemi, 1.f)) == doctest::Approx(7.f));
+  CHECK(MakeCompShape(with(kCompInput, 0.9f)).dip > MakeCompShape(with(kCompInput, 0.1f)).dip + 0.3f);
+  CHECK(MakeCompShape(with(kCompAttack, 0.9f)).down > MakeCompShape(with(kCompAttack, 0.1f)).down + 0.1f);
+  CHECK(MakeCompShape(with(kCompRelease, 0.9f)).up > MakeCompShape(with(kCompRelease, 0.1f)).up + 0.2f);
+  CHECK(MakeCompShape(State(0, false, 1.f)).up < 1.f); // the note recovers before the picture ends
+  CHECK(MakeDelayShape(with(kDlyTime, 0.9f), b).gap > MakeDelayShape(with(kDlyTime, 0.1f), b).gap + 20.f);
+  CHECK(MakeDelayShape(with(kDlyMix, 0.9f), b).first > MakeDelayShape(with(kDlyMix, 0.1f), b).first + 8.f);
+  CHECK(MakeDelayShape(with(kDlyFeedback, 0.9f), b).decay > MakeDelayShape(with(kDlyFeedback, 0.1f), b).decay + 0.4f);
+  CHECK(MakeReverbShape(with(kRevDecay, 0.9f), b).length > MakeReverbShape(with(kRevDecay, 0.1f), b).length + 20.f);
+  CHECK(MakeReverbShape(with(kRevPreDelay, 0.9f), b).start > MakeReverbShape(with(kRevPreDelay, 0.1f), b).start + 10.f);
+  CHECK(MakeReverbShape(with(kRevMix, 0.9f), b).top > MakeReverbShape(with(kRevMix, 0.1f), b).top + 8.f);
+  CHECK(MakeChorusShape(with(kChoRate, 0.9f), b).period < MakeChorusShape(with(kChoRate, 0.1f), b).period - 0.3f);
+  CHECK(MakeChorusShape(with(kChoWidth, 0.9f), b).spread > MakeChorusShape(with(kChoWidth, 0.1f), b).spread + 4.f);
+  CHECK(TremPeriod(with(kTrmRate, 0.9f)) < TremPeriod(with(kTrmRate, 0.1f)) - 0.2f);
+  EffectState synced = State(0, true);
+  synced.n[kTrmDivision] = 0.f; // the shortest note is the fastest pulse
+  CHECK(TremPeriod(synced) == doctest::Approx(0.1f));
+  CHECK(TremGain(with(kTrmDepth, 0.f), 0.2f) == doctest::Approx(1.f));
+}
+
+TEST_CASE("signal line: a star glides to a value it was given and stands still afterwards")
+{
+  Glide g;
+  g.Aim(0.3f, 1000.0); // the first look at a setting is no movement
+  CHECK(g.At(1000.0) == 0.3f);
+
+  g.Aim(0.9f, 2000.0); // a preset, another amp, the host
+  CHECK(g.At(2000.0) == doctest::Approx(0.3f));
+  float last = 0.3f;
+  for (double t = 2016.0; t < 2000.0 + kGlideMs; t += 16.0)
   {
-    CHECK(HandlesFor(s, e, ClosedPicture(SectionBoxes(Amp)[s]), false).count == 0);
-    CHECK(HandlesFor(s, e, LayoutEffectLens(s, 0, OpenPanel(s)).pic, true).count == 0);
+    const float at = g.At(t);
+    CHECK(at > last);
+    CHECK(at < 0.9f);
+    last = at;
   }
+  // Exactly the goal, not almost: a view compares what it drew and would repaint for ever.
+  CHECK(g.At(2000.0 + kGlideMs) == 0.9f);
+  CHECK(g.At(1.0e9) == 0.9f);
+
+  // Asked again with the same value, up to rounding, it does not take off again.
+  g.Aim(0.90001f, 5000.0);
+  CHECK(g.At(5016.0) == 0.9f);
 }
 
-TEST_CASE("signal line: the note length label has room for its word, its value and both arrows")
+TEST_CASE("signal line: a new value in mid-glide goes on from where the star is, and a hand never waits")
 {
-  for (Section s : {Delay, Trem})
-  {
-    const ParamTable table = TableFor(s);
-    int seen = 0;
-    for (int i = 0; i < table.count; ++i)
-      if (std::string(table[i].label) == "DIVISION")
-      {
-        ++seen;
-        CHECK(RowWidth(table[i]) >= 53.f + 23.f + 2.f * 14.f + 6.f);
-      }
-    CHECK(seen == 1);
-  }
+  Glide g;
+  g.Place(0.2f);
+  g.Aim(1.f, 0.0);
+  const float mid = g.At(100.0);
+  CHECK(mid > 0.3f);
+  g.Aim(0.f, 100.0);
+  CHECK(g.At(100.0) == doctest::Approx(mid));
+  CHECK(g.At(100.0 + kGlideMs) == 0.f);
+
+  // Under the pointer the star is where the pointer put it, at once.
+  g.Aim(1.f, 1000.0);
+  g.Place(0.61f);
+  CHECK(g.At(1001.0) == 0.61f);
+  g.Aim(0.61f, 1002.0);
+  CHECK(g.At(1010.0) == 0.61f);
 }
 
-TEST_CASE("signal line: controls of an open effect do not overlap")
+TEST_CASE("signal line: the amp strip keeps every part in its place when Dual Amp comes on")
 {
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
+  const AmpStrip one = LayoutAmpStrip(false, true);
+  const AmpStrip two = LayoutAmpStrip(true, false);
+  const auto same = [](const Box& a, const Box& b) { return a.L == b.L && a.T == b.T && a.R == b.R && a.B == b.B; };
+  const std::pair<Box, Box> parts[] = {{one.channels, two.channels}, {one.cabs, two.cabs},
+                                       {one.input, two.input},       {one.gateSwitch, two.gateSwitch},
+                                       {one.gate, two.gate},         {one.eqSwitch, two.eqSwitch},
+                                       {one.bass, two.bass},         {one.mid, two.mid},
+                                       {one.treble, two.treble},     {one.output, two.output}};
+  for (const auto& [a, b] : parts)
+    CHECK(same(a, b));
+  CHECK(one.dual.L == two.dual.L);
+  CHECK(one.dual.T == two.dual.T);
+
+  for (const bool dual : {false, true})
+    for (const bool empty : {false, true})
     {
-      const std::string name = LongTitle(s);
-      CAPTURE(name);
-      const Box panel = OpenPanel(s);
-      const EffectLens l = LayoutEffectLens(s, mode, panel);
-      std::vector<Box> boxes = {l.power, l.picture, l.bottomA};
-      if (IsNam(s))
-      {
-        boxes.push_back(l.capture);
-        boxes.push_back(RailBox(l.gainRailX, l.railT, l.railH));
-      }
-      else
-        boxes.push_back(l.modes);
-      if (s == Delay)
-        boxes.push_back(l.bottomB);
-      const RailList rails = RailsFor(s, mode);
-      for (int i = 0; i < rails.count; ++i)
-        boxes.push_back(RailBox(l.railX[i], l.railT, l.railH, l.railHalf));
-      for (std::size_t i = 0; i < boxes.size(); ++i)
-      {
-        CAPTURE(i);
-        CHECK(boxes[i].L >= panel.L);
-        CHECK(boxes[i].R <= panel.R + 0.01f);
-        CHECK(boxes[i].T >= panel.T);
-        CHECK(boxes[i].B <= panel.B);
-        for (std::size_t j = i + 1; j < boxes.size(); ++j)
-        {
-          CAPTURE(j);
-          CHECK_FALSE(boxes[i].Overlaps(boxes[j].Padded(-0.01f)));
-        }
-      }
-    }
-}
-
-TEST_CASE("signal line: the amp section fits both lanes, and equal pans stay grabbable")
-{
-  const Box panel = OpenPanel(Amp);
-  for (bool dual : {false, true})
-    for (bool empty : {false, true})
-    {
-      const AmpLens l = LayoutAmpLens(panel, dual, empty);
-      std::vector<Box> boxes = {l.channels,
-                                l.dual,
-                                l.cabs,
-                                l.tone,
-                                l.gateSwitch,
-                                l.eqSwitch,
-                                RailBox(l.inputX, l.railT, l.railH),
-                                RailBox(l.gateX, l.railT, l.railH),
-                                RailBox(l.outputX, l.railT, l.railH)};
+      const AmpStrip l = LayoutAmpStrip(dual, empty);
+      std::vector<Box> boxes = {
+        l.channels, l.cabs, l.input, l.gateSwitch, l.gate, l.eqSwitch, l.bass, l.mid, l.treble, l.output, l.dual};
       if (dual)
-      {
-        boxes.insert(boxes.end(), {l.mainTab, l.supportTab, l.polarity});
-        for (float pan : {0.f, 0.5f, 1.f})
-        {
-          CHECK_FALSE(PanBox(l, pan, false).Overlaps(PanBox(l, pan, true)));
-          CHECK(PanBox(l, pan, true).B <= panel.B);
-          CHECK(PanBox(l, pan, false).T >= l.gateSwitch.B - 0.01f);
-          CHECK(PanBox(l, pan, false).L >= panel.L);
-          CHECK(PanBox(l, pan, false).R <= panel.R);
-        }
-      }
-      for (std::size_t i = 0; i < boxes.size(); ++i)
-        for (std::size_t j = i + 1; j < boxes.size(); ++j)
-        {
-          CAPTURE(dual);
-          CAPTURE(i);
-          CAPTURE(j);
-          CHECK_FALSE(boxes[i].Overlaps(boxes[j].Padded(-0.01f)));
-        }
+        boxes.insert(boxes.end(), {l.mainTab, l.supportTab, l.polarity, l.pan});
+      else
+        boxes.push_back(l.title);
+      CAPTURE(dual);
+      CAPTURE(empty);
+      for (const Box& box : boxes)
+        CHECK(Inside(box, l.panel));
+      CheckApart(boxes);
     }
-  const AmpLens l = LayoutAmpLens(panel, true, false);
-  CHECK(ChannelButtonStep(l.channels.W() - 20.f, 6) == doctest::Approx(25.f));
-  CHECK(ChannelButtonStep(l.channels.W() - 20.f, 16) * 16.f <= l.channels.W());
 }
 
-TEST_CASE("signal line: a pan value stands beside its marker, inside the panel and clear of the frame")
+TEST_CASE("signal line: both amps stay grabbable on the stereo line, and their values readable")
 {
-  const AmpLens l = LayoutAmpLens(OpenPanel(Amp), true, false);
+  const AmpStrip l = LayoutAmpStrip(true, false);
   for (int step = 0; step <= 40; ++step)
-    for (bool support : {false, true})
+    for (const bool support : {false, true})
     {
       const float pan = static_cast<float>(step) / 40.f;
       CAPTURE(pan);
-      const Box chip = PanBox(l, pan, support);
-      const Box reach = PanReach(l, chip);
-      const Box value = PanValueBox(chip, reach);
-      CHECK(value.L >= reach.L - 0.01f); // never cut off
-      CHECK(value.R <= reach.R + 0.01f);
-      CHECK(value.W() >= 31.f); // "R100"
-      CHECK_FALSE(value.Overlaps(chip.Padded(2.f)));
-      if (pan <= 0.85f) // it changes sides only where the panel ends
-        CHECK(value.L > chip.R);
+      CAPTURE(support);
+      const Box flag = PanFlag(l, pan, support);
+      CHECK(Inside(flag, l.pan));
+      CHECK_FALSE(flag.Overlaps(PanFlag(l, pan, !support))); // two amps in one spot
+      const Box value = PanValueBox(flag, l.pan);
+      CHECK(Inside(value, l.pan));
+      CHECK(value.W() >= 27.f); // "R100"
+      CHECK_FALSE(value.Overlaps(flag.Padded(2.f)));
+      if (pan <= 0.6f) // it changes sides only where the field ends
+        CHECK(value.L > flag.R);
     }
+}
+
+TEST_CASE("signal line: channel buttons keep their size until there are too many")
+{
+  const float room = LayoutAmpStrip(true, false).channels.W() - 20.f;
+  CHECK(ChannelButtonStep(room, 4) == doctest::Approx(25.f));
+  CHECK(ChannelButtonStep(room, 6) >= 17.f); // the H&K TriAmp
+  CHECK(ChannelButtonStep(room, 11) * 11.f <= room);
 }
 
 TEST_CASE("signal line: brackets span their half and keep lock and store apart")
 {
-  for (int open = 0; open < kSectionCount; ++open)
-    for (bool post : {false, true})
-      for (bool store : {false, true})
-      {
-        const auto boxes = SectionBoxes(static_cast<Section>(open));
-        const Bracket b = BracketFor(boxes, post, store);
-        CHECK(b.span.L >= boxes[post ? Chorus : Pitch].L);
-        CHECK(b.span.R <= boxes[post ? Trem : Nam2].R);
-        CHECK(b.lock.W() >= 20.f);
-        CHECK(b.lock.B <= kSectionT);
-        if (store)
-          CHECK_FALSE(b.lock.Overlaps(b.store.Padded(-0.01f)));
-      }
-}
-
-TEST_CASE("signal line: a closed section spells out the setting its small dot changes")
-{
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
-      for (bool sync : {false, true})
-      {
-        const std::string name = LongTitle(s);
-        CAPTURE(name);
-        CAPTURE(mode);
-        EffectState e = State(mode, 0.5f);
-        e.sync = sync;
-        const HandleList h = HandlesFor(s, e, ClosedPicture(SectionBoxes(Amp)[static_cast<std::size_t>(s)]), false);
-        REQUIRE(h.count == 1);
-        const int headline = HeadlineParam(s, e);
-        CHECK((h[0].xi == headline || h[0].yi == headline));
-      }
-}
-
-TEST_CASE("signal line: mode names on a closed section are the full ones or an obvious cut")
-{
-  for (Section s : kEffects)
-  {
-    const auto names = ModeNames(s);
-    for (int mode = 0; mode < static_cast<int>(names.size()); ++mode)
+  for (const bool post : {false, true})
+    for (const bool store : {false, true})
     {
-      std::string closed = ClosedModeName(s, mode);
-      REQUIRE_FALSE(closed.empty());
-      CHECK(closed.size() <= 8);
-      if (closed.back() == '.')
-        closed.pop_back();
-      CHECK(std::string(names[static_cast<std::size_t>(mode)]).rfind(closed, 0) == 0);
+      const Bracket b = BracketFor(post, store);
+      CHECK(b.span.L >= ColumnBox(post ? Chorus : Pitch).L);
+      CHECK(b.span.R <= ColumnBox(post ? Trem : Nam2).R);
+      CHECK(b.labelL > b.span.L);
+      CHECK(b.lock.L >= b.labelR);
+      CHECK(b.lock.W() >= 20.f);
+      CHECK(b.lock.B <= kColumnT);
+      if (store)
+        CHECK_FALSE(b.lock.Overlaps(b.store.Padded(-0.01f)));
     }
-    // A mode index from a damaged preset shows nothing instead of reading past the list.
-    CHECK(std::string(ClosedModeName(s, -1)).empty());
-    CHECK(std::string(ClosedModeName(s, 99)).empty());
-  }
-}
-
-TEST_CASE("signal line: second choices appear only in the modes that have them")
-{
-  using std::string;
-  CHECK(string(SubModeName(Reverb, volum::kVoLumReverbModeOktaverb, 1)) == "SHIMMER");
-  CHECK(string(SubModeName(Reverb, volum::kVoLumReverbModeOktaverb, 9)) == "BLOOM");
-  CHECK(string(SubModeName(Reverb, 0, 1)).empty());
-  CHECK(string(SubModeName(Pitch, volum::kVoLumPitchModeTranspose, volum::kVoLumPitchCharacterPoly)) == "POLY");
-  CHECK(string(SubModeName(Pitch, 1, 0)) == "VINTAGE");
-  CHECK(string(SubModeName(Delay, 0, 1)).empty());
-  // GRIT / WEAR / BLOOM are one parameter under three names.
-  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeDigital)) == "GRIT");
-  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeAnalog)) == "WEAR");
-  CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeReverse)) == "BLOOM");
-}
-
-namespace
-{
-
-// One pull on a dot, the way the section carries it out: small steps, one lock.
-EffectState PullDot(Section s, const EffectState& from, int dot, float toX, float toY, int steps = 20)
-{
-  const EffectLens l = LayoutEffectLens(s, from.mode, OpenPanel(s));
-  const Handle h = HandlesFor(s, from, l.pic, true)[dot];
-  EffectState e = from;
-  AxisLock lock;
-  for (int i = 0; i < steps; ++i)
-  {
-    const float dx = toX / static_cast<float>(steps);
-    const float dy = toY / static_cast<float>(steps);
-    const bool decided = lock.Move(dx, dy, h.xi >= 0, h.yi >= 0);
-    if (lock.x)
-      e.n[h.xi] = DragValue(e.n[h.xi], decided ? lock.dx : dx, h.perX, false);
-    if (lock.y)
-      e.n[h.yi] = DragValue(e.n[h.yi], -(decided ? lock.dy : dy), h.perY, false);
-  }
-  return e;
-}
-
-} // namespace
-
-TEST_CASE("signal line: a long pull on TIME leaves MIX alone, however far it drifts")
-{
-  // Regression: the second setting joined after 14 px, so 110 px of TIME with 20 px of
-  // drift took MIX from 32% to 9.8%.
-  EffectState e = State(0, 0.3f);
-  e.n[kDlyMix] = 0.32f;
-  for (float drift : {20.f, -20.f, 80.f})
-  {
-    const EffectState after = PullDot(Delay, e, 0, 110.f, drift);
-    CHECK(after.n[kDlyTime] > 0.8f);
-    CHECK(after.n[kDlyMix] == 0.32f);
-  }
-  // And the other way round.
-  const EffectState up = PullDot(Delay, e, 0, 20.f, -45.f);
-  CHECK(up.n[kDlyMix] > 0.6f);
-  CHECK(up.n[kDlyTime] == 0.3f);
-
-  // Every dot with two settings, in every direction: exactly one of them moves.
-  int pulls = 0;
-  for (Section s : kEffects)
-    for (int mode = 0; mode < ModeCount(s); ++mode)
-    {
-      const EffectState from = State(mode, 0.5f);
-      const HandleList dots = HandlesFor(s, from, LayoutEffectLens(s, mode, OpenPanel(s)).pic, true);
-      for (int i = 0; i < dots.count; ++i)
-        for (int turn = 0; turn < 16; ++turn)
-        {
-          if (dots[i].xi < 0 || dots[i].yi < 0)
-            continue;
-          const float a = 6.2831853f * (static_cast<float>(turn) + 0.4f) / 16.f;
-          const EffectState to = PullDot(s, from, i, 40.f * std::cos(a), 40.f * std::sin(a), 40);
-          const bool x = to.n[dots[i].xi] != 0.5f;
-          const bool y = to.n[dots[i].yi] != 0.5f;
-          CHECK(x != y);
-          CHECK(x == (std::fabs(std::cos(a)) > std::fabs(std::sin(a))));
-          ++pulls;
-        }
-    }
-  CHECK(pulls > 100);
-}
-
-TEST_CASE("signal line: the direction of a pull is settled once and for the whole gesture")
-{
-  AxisLock lock;
-  CHECK_FALSE(lock.Move(2.f, 0.f, true, true));
-  CHECK_FALSE(lock.Locked());
-  CHECK(lock.Move(3.f, 1.f, true, true)); // true exactly once, that is where the host hears of it
-  CHECK(lock.x);
-  for (int i = 0; i < 100; ++i)
-    CHECK_FALSE(lock.Move(0.f, -5.f, true, true));
-  CHECK(lock.x);
-  CHECK_FALSE(lock.y);
-
-  // Straight up with a shaky hand.
-  AxisLock up;
-  for (int i = 0; i < 20; ++i)
-    up.Move(i % 2 ? 2.f : -2.f, -5.f, true, true);
-  CHECK(up.y);
-  CHECK_FALSE(up.x);
-
-  // A resting hand moves nothing, so a click on a dot stays a click.
-  AxisLock still;
-  still.Move(2.f, -2.f, true, true);
-  CHECK_FALSE(still.Moved());
-
-  AxisLock wrongWay; // DELAY's closed dot only moves sideways: pulling it up must not open the section
-  wrongWay.Move(1.f, -20.f, true, false);
-  CHECK_FALSE(wrongWay.Locked());
-  CHECK(wrongWay.Moved());
-
-  AxisLock one;
-  one.Move(80.f, 4.f, false, true);
-  CHECK_FALSE(one.x);
-  CHECK(one.y);
-}
-
-TEST_CASE("signal line: wheel and double-click act on one setting of a dot, the lit one")
-{
-  Handle both;
-  both.xi = kDlyTime;
-  both.yi = kDlyMix;
-  CHECK(ActiveSetting(both, -1, -1) == kDlyTime);
-  CHECK(ActiveSetting(both, -1, kDlyMix) == kDlyMix); // pulled up or down last
-  CHECK(ActiveSetting(both, kDlyTime, kDlyMix) == kDlyTime); // the keyboard's choice is what is lit
-  CHECK(ActiveSetting(both, kDlyMix, kDlyTime) == kDlyMix);
-  CHECK(ActiveSetting(both, kDlyTone, kDlyFeedback) == kDlyTime); // neither belongs to this dot
-  Handle level;
-  level.yi = kDlyFeedback;
-  CHECK(ActiveSetting(level, -1, kDlyTime) == kDlyFeedback);
-}
-
-TEST_CASE("signal line: a value label holds its name and the longest value side by side")
-{
-  // Measured in the app's fonts: the name at 11 px, the longest value the parameter shows at
-  // 12 px. The label pads 5 px at each end; two words closer than 6 px read as one.
-  struct Widest
-  {
-    Section section;
-    int idx;
-    float name;
-    float value;
-  };
-  const Widest rows[] = {
-    {Delay, kDlyTime, 27.9f, 49.2f}, // TIME 2000 ms
-    {Delay, kDlyMix, 22.1f, 31.4f}, // MIX 99.9%
-    {Delay, kDlyFeedback, 59.9f, 31.4f}, {Reverb, kRevPreDelay, 48.7f, 42.4f}, // PRE-DLY 200 ms
-    {Reverb, kRevDecay, 39.1f, 33.4f}, // DECAY 20.0 s
-    {Comp, kCompRelease, 50.6f, 49.2f},  {Comp, kCompAttack, 43.6f, 49.2f},
-    {Nam1, kNamMidHz, 40.8f, 48.7f}, // MID Hz 5000 Hz
-    {Pitch, kPitchSemi, 27.6f, 28.8f}, // SEMI -12 st
-    {Pitch, kPitchDown, 44.9f, 31.4f},   {Chorus, kChoDepth, 38.1f, 31.4f},
-    {Chorus, kChoWidth, 38.8f, 31.4f},   {Trem, kTrmRate, 29.f, 42.f}, // RATE 20.0 Hz
-    {Amp, kAmpTreble, 42.8f, 21.3f}, // TREBLE 10.0
-  };
-  for (const Widest& row : rows)
-  {
-    const LensParam& p = TableFor(row.section)[row.idx];
-    const std::string name = p.label;
-    CAPTURE(name);
-    CHECK(RowWidth(p) >= row.name + row.value + 10.f + 6.f);
-  }
-}
-
-TEST_CASE("signal line: the amp's tone labels keep clear of each other at any setting")
-{
-  std::mt19937 rng(5);
-  std::uniform_real_distribution<float> pick(0.f, 1.f);
-  for (bool dual : {false, true})
-  {
-    const AmpLens l = LayoutAmpLens(OpenPanel(Amp), dual, false);
-    for (int run = 0; run < 400; ++run)
-    {
-      const float level = pick(rng);
-      const bool same = run % 2 == 0; // all three in one row is the tight case
-      const HandleList h = AmpHandles(l, level, same ? level : pick(rng), same ? level : pick(rng));
-      const auto labels = LabelBoxes(h, TableFor(Amp), ToneLabelBounds(l));
-      CAPTURE(level);
-      for (int i = 0; i < h.count; ++i)
-        for (int j = 0; j < h.count; ++j)
-        {
-          if (j < i)
-            CHECK_FALSE(labels[i].Overlaps(labels[j]));
-          CHECK_FALSE(labels[i].Contains(h[j].x, h[j].y));
-        }
-    }
-    // Knobs at the same setting read as one line: every label right above its dot.
-    for (float level : {0.3f, 0.5f, 0.7f})
-    {
-      const HandleList h = AmpHandles(l, level, level, level);
-      const auto labels = LabelBoxes(h, TableFor(Amp), ToneLabelBounds(l));
-      for (int i = 0; i < h.count; ++i)
-      {
-        CHECK(labels[i].T == doctest::Approx(labels[0].T));
-        CHECK(labels[i].B <= h[i].y);
-      }
-    }
-  }
-}
-
-TEST_CASE("signal line: INPUT and GATE carry their values below, right at their names")
-{
-  for (bool dual : {false, true})
-  {
-    const AmpLens l = LayoutAmpLens(OpenPanel(Amp), dual, false);
-    // "-20.0 dB" and "-80.0 dB" are 47 px wide and stand side by side.
-    CHECK(l.gateX - l.inputX >= 47.f + 10.f);
-    CHECK(l.inputX - 23.5f >= l.panel.L + 4.f);
-    CHECK(l.tone.L >= l.gateX + 23.5f + 8.f);
-    const Box rail = RailBox(l.gateX, l.railT, l.railH);
-    CHECK(rail.B - (l.railT + l.railH) == doctest::Approx(kRailBelow)); // value line, then name line
-    CHECK(kRailBelow >= 2.f * 13.f);
-    CHECK(rail.B <= l.panel.B);
-    if (dual)
-      for (float pan : {0.f, 0.1f, 0.2f, 1.f})
-        for (float x : {l.inputX, l.gateX, l.outputX})
-          CHECK_FALSE(PanBox(l, pan, false).Overlaps(RailBox(x, l.railT, l.railH).Padded(-0.01f)));
-  }
-}
-
-TEST_CASE("signal line: the button of a closed section stands between its picture and its value")
-{
-  for (int i = 0; i < kSectionCount; ++i)
-  {
-    const Box s = SectionBoxes(Amp)[static_cast<std::size_t>(i)];
-    const Box tile = ClosedMode(s);
-    CHECK(tile.L > s.L);
-    CHECK(tile.R < s.R);
-    CHECK(tile.T >= kClosedClipB);
-    CHECK(tile.H() >= 26.f); // a line of text and a caret
-    CHECK(tile.B <= 541.f);
-    CHECK_FALSE(ClosedPower(s).Overlaps(tile));
-  }
-  // The words that once ended in three dots.
-  CHECK(std::string(ClosedModeName(Pitch, 1)) == "OCTAV.");
-  CHECK(std::string(ClosedModeName(Trem, volum::kVoLumTremoloModeHarmonic)) == "HARM.");
-}
-
-TEST_CASE("signal line: a closed dot's readout stands at its section and off the open one")
-{
-  for (int open = 0; open < kSectionCount; ++open)
-    for (int s = 0; s < kSectionCount; ++s)
-      for (float width : {90.f, 150.f, 190.f})
-      {
-        if (s == open || s == Amp)
-          continue;
-        const auto boxes = SectionBoxes(static_cast<Section>(open));
-        const float l = ReadoutLeft(boxes, static_cast<Section>(s), static_cast<Section>(open), width);
-        const Box readout{l, kReadoutT, l + width, kReadoutB};
-        CAPTURE(open);
-        CAPTURE(s);
-        CHECK(readout.L >= kReadoutL);
-        CHECK(readout.R <= kReadoutR + 0.01f);
-        CHECK(readout.L < boxes[s].R);
-        CHECK(readout.R > boxes[s].L); // it touches its own section, not only a neighbour
-        const float room = s < open ? boxes[open].L - kReadoutL : kReadoutR - boxes[open].R;
-        if (room >= width + 2.f)
-          CHECK_FALSE(readout.Overlaps(boxes[open]));
-      }
-  CHECK(kReadoutT >= 557.f); // below the value of the section
-  CHECK(kReadoutB <= kStatusT);
-}
-
-TEST_CASE("signal line: the hover card never covers a chosen amp or its name")
-{
-  using namespace volum::atlas;
-  const auto big = [](const std::vector<Pt>& stars, bool custom, int chosen, int partner, float scroll) {
-    std::vector<Box> out;
-    for (const int i : {chosen, partner})
-    {
-      if (i < 0)
-        continue;
-      const Pt at{stars[static_cast<std::size_t>(i)].x, stars[static_cast<std::size_t>(i)].y - scroll};
-      const float ring = i == chosen ? kRingRadius : kPartnerRing;
-      out.push_back({at.x - ring, at.y - ring, at.x + ring, at.y + ring});
-      if (i == chosen)
-        out.push_back(ChosenPlate(at, 101.f, custom));
-      else
-        out.push_back(custom ? PartnerPlate(at, 60.f) : PlacePartnerPlate(stars, chosen, partner, 52.f, {}));
-    }
-    return out;
-  };
-  int shifted = 0;
-  const auto check = [&](const std::vector<Box>& keep) {
-    for (int s = 0; s < kSectionCount; ++s)
-      for (float height : {48.f, 108.f, 153.f}) // no pedal, four settings, DELAY
-      {
-        constexpr float width = 172.f;
-        if (s == Amp)
-          continue;
-        const float cx = SectionBoxes(Amp)[static_cast<std::size_t>(s)].MW();
-        const Box card = PlaceCard(cx, width, height, keep);
-        CHECK(card.L >= 6.f);
-        CHECK(card.R <= 894.f);
-        CHECK(card.B == doctest::Approx(kBandT + 2.f));
-        for (const Box& b : keep)
-          CHECK_FALSE(card.Overlaps(b));
-        if (cx < card.L || cx > card.R)
-          ++shifted;
-      }
-  };
-  for (int chosen = 0; chosen < kFactoryCount; ++chosen)
-    for (int partner = -1; partner < kFactoryCount; ++partner)
-      if (partner != chosen)
-      {
-        CAPTURE(chosen);
-        CAPTURE(partner);
-        check(big(LayoutStars(false, kFactoryCount, chosen, partner), false, chosen, partner, 0.f));
-      }
-  const std::vector<Pt> rows = LayoutStars(true, 12, 4, 9);
-  check(big(rows, true, 4, 9, 40.f));
-  CHECK(shifted > 0); // the test did meet cards that had to step aside
-  // With nothing in the way the card stands right above its section.
-  CHECK(PlaceCard(400.f, 172.f, 108.f, {}).MW() == doctest::Approx(400.f));
 }

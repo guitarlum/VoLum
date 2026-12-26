@@ -137,10 +137,11 @@ coordinates: header toggle `(743, 22)`, gear `(869, 22)`, preset bar `(539, 23)`
 key; F5 opens the tuner). Settings tabs SIGNAL / MIDI / SYSTEM `(300, 113)` /
 `(450, 113)` / `(600, 113)`. In BUILD the star map sits above y 322 and the signal line below it.
 Map buttons: **FACTORY** `(43, 64)`, **CUSTOM** `(111, 64)`, **KEEP PEDALS** `(208, 64)`, **A/B** `(293, 64)`.
-A click on the lower part of a section opens it; with AMP open the section centres
-are x 56 / 99 / 143 / 187 (PITCH, COMP, NAM 1, NAM 2) and 643 / 687 / 730 / 774
-(CHORUS, DELAY, REVERB, TREM) at y 495. The mode or capture name at y 523 opens
-its menu instead. Sections also switch with `1` PRE / `2` AMP / `3` POST; amps
+Below the map every setting is on screen all the time. The amp strip lies at y 326-377,
+the eight pedal columns below it: PITCH, COMP, NAM 1, NAM 2 from x 36, CHORUS, DELAY,
+REVERB, TREM from x 411. A click on a pedal's name (y 399) or picture (y 428) switches it;
+a mode is a word at y 450-475; the NAM pedal names at y 462 open their menu. `1` PRE /
+`2` AMP / `3` POST move the keyboard focus; amps
 switch with `{ESC}` then `{UP}`/`{DOWN}` (clean to high gain, then your own amps).
 
 `win-key.ps1` only lands while VoLum is the foreground window, and merely
@@ -205,18 +206,18 @@ capture with `capture-volum-canvas.ps1 -OutPath docs/user-guide-<name>.png`.
 | `user-guide-settings-signal.png` | any | none | canvas gear `(869, 22)`; Settings opens on the tab it was left on, so click **SIGNAL** `(300, 113)` |
 | `user-guide-settings-midi.png` | any | `.ui-sandbox-launch.ps1 -Reseed`: programs 0, 1, 2, 4 assigned and 6 pointing at a preset id that does not exist (`preset_gone_forever`), so footswitch bank 1 shows assigned, empty **+** and a red **Invalid slot** switch; switch 002 is Ampete One's first Factory preset, **Ampete Rhythm** | toggle PLAY `(743, 22)`, click rail row 00 `(800, 105)` so switch 000 lights **LIVE**, toggle back `(743, 22)`, gear `(869, 22)`, **MIDI** `(450, 113)`. Fail if a switch name is cut mid-word without an ellipsis or LIVE is missing |
 | `user-guide-settings-system.png` | any | none | from Settings, click **SYSTEM** `(600, 113)`. Both **Back up your library** help lines stay inside the card |
-| `user-guide-pre.png` | THC Sunset | `preCompActive=true` (hero keeps Comp off) | `1` (opens COMP). Fail if either NAM slot is empty |
-| `user-guide-pre-pedal.png` | THC Sunset | none | `-Clicks "143,523"` (the capture name under NAM 1 opens the chooser) |
-| `user-guide-pitch-transpose.png` | THC Sunset | `prePitchActive=true, prePitchMode=0, prePitchSemitones=-2, prePitchTransChar=2`; Comp off; both NAM still assigned | click PITCH `(56, 495)` |
-| `user-guide-pitch-octaver.png` | THC Sunset | `prePitchActive=true, prePitchMode=1, prePitchOctDown=0.8, prePitchVoicing=1`; Comp off; both NAM still assigned | click PITCH `(56, 495)` |
+| `user-guide-pre.png` | THC Sunset | `preCompActive=true` (hero keeps Comp off) | `1` (keyboard on COMP). Fail if either NAM slot is empty |
+| `user-guide-pre-pedal.png` | THC Sunset | none | `-Clicks "262,462"` (the pedal name in the NAM 1 column opens the chooser) |
+| `user-guide-pitch-transpose.png` | THC Sunset | `prePitchActive=true, prePitchMode=0, prePitchSemitones=-2, prePitchTransChar=2`; Comp off; both NAM still assigned | none |
+| `user-guide-pitch-octaver.png` | THC Sunset | `prePitchActive=true, prePitchMode=1, prePitchOctDown=0.8, prePitchVoicing=1`; Comp off; both NAM still assigned | none |
 | `user-guide-presets.png` | THC Sunset | none (Sunset Crunch bank) | `-Clicks "539,23;450,77;450,143"`: preset bar, expand FACTORY, expand USER (it moves down two rows once FACTORY is open). Menu must show Default, FACTORY Sunset Crunch and Sunset Clean, USER Sunset Crunch, Manage |
-| `user-guide-post.png` | ORS100 (lastAmpIdx 11) | none | `3` (opens DELAY). Fail if either NAM slot is an empty `+` |
-| `user-guide-chorus.png` | ORS100 | `postChorusActive=true` | click CHORUS `(643, 495)`. The seed stores no Chorus voice, so it opens on the default: fail if it is not ENSEMBLE |
-| `user-guide-tremolo.png` | ORS100 | `postDelayActive=false, postTremoloActive=true, postTremoloMode=1` | click TREM `(774, 495)` |
+| `user-guide-post.png` | ORS100 (lastAmpIdx 11) | none | `3` (keyboard on DELAY). Fail if either NAM slot is an empty `+` |
+| `user-guide-chorus.png` | ORS100 | `postChorusActive=true` | none. The seed stores no Chorus voice, so it opens on the default: fail if it is not ENSEMBLE |
+| `user-guide-tremolo.png` | ORS100 | `postDelayActive=false, postTremoloActive=true, postTremoloMode=1` | none |
 | `user-guide-dual-amp.png` | Marshall 2204 (lastAmpIdx 7) | none (dual on in sidecar) | `2` (AMP). Fail if either NAM slot is empty |
-| `user-guide-custom-amp.png` | Monomyth (**CUSTOM** `(111, 64)`, then its star `(174, 118)`; once chosen it hangs a little lower, at `(174, 154)`) | none | click pen icon `(160, 229)` to open builder |
-| `user-guide-custom-ir.png` | Monomyth (ch1) | none | click "Custom IR" cab `(545, 393)` |
-| `user-guide-custom-pedal.png` | Monomyth | none | click **choose** under the empty NAM 1 `(143, 523)`. The chooser (CUSTOM **5000$ Klon** + **Manage custom pedals...**) is the shot |
+| `user-guide-custom-amp.png` | Monomyth (**CUSTOM** `(111, 64)`, then its star `(501, 175)`) | none | click pen icon `(487, 253)` to open builder |
+| `user-guide-custom-ir.png` | Monomyth (ch1) | none | click **Custom IR** in the amp strip `(588, 340)` |
+| `user-guide-custom-pedal.png` | Monomyth | none | click **Choose a pedal** in the empty NAM 1 column `(262, 520)`. The chooser (CUSTOM **5000$ Klon** + **Manage custom pedals...**) is the shot |
 | `user-guide-tuner.png` | THC Sunset | none | key `t`. Background is the filled BUILD view |
 | `user-guide-metronome.png` | THC Sunset | none | key `m`. Background is the filled BUILD view |
 | `user-guide-pack-export.png` | any (Soldano map as in PLAY board) | none | canvas gear `(869, 22)`, **SYSTEM** `(600, 113)`, **Export Pack...** `(525, 346)`, scope **Sounds** `(250, 173)`, tick first Sound `(198, 228)`. Fail if the companion band is missing or still says `Also including:` |
@@ -279,7 +280,7 @@ pwsh NeuralAmpModeler/scripts/ui-drive.ps1 -Locked -Clicks "10,10;743,22" -Settl
   `%TEMP%\volum-ui-sandbox\VoLum\volum.log`). Use `<art>:1:run` and `<art>:1:run:1`
   and wait ~5 s so a full window is in. Budget: average 1.5 ms, peak 2.5 ms at
   900x600 mono; a resting art stays under 0.15 ms.
-- Whole-frame cost: `VOLUM_FRAME_PERF=<ms>` (Windows standalone) writes a
+- Whole-frame cost: `VOLUM_FRAME_PERF=<ms>` (Windows and Linux standalone) writes a
   `[frame] draw <total> ms  regions <n>  [<per region>]` line to `volum.log` for
   every painted frame that took at least `<ms>` (`0` logs all). Each region pays
   one GPU sync, so compare region times rather than totals of frames with a
@@ -314,7 +315,7 @@ on Windows, unset on both otherwise):
 | `signal-sN.png` | key `h` (Settings opens on SIGNAL) |
 | `system-sN.png` | key `h`, then SYSTEM at canvas `(600, 113)` |
 | `tuner-sN.png` | key `t` |
-| `custom-sN.png` | **CUSTOM** tab `(111, 64)`, the first amp `(174, 118)`, its pen `(160, 229)` |
+| `custom-sN.png` | **CUSTOM** tab `(111, 64)`, the seed's amp `(501, 175)`, its pen `(487, 253)` |
 | `pack-sN.png` | key `h`, SYSTEM `(600, 113)`, Export Pack `(525, 346)` |
 
 Windows references use the same canvas points through `ui-drive.ps1 -Locked`

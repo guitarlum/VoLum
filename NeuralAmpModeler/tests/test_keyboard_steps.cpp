@@ -103,7 +103,7 @@ TEST_CASE("Keyboard Dual Amp focus changes require a cab-row rederive")
     CHECK_FALSE(c.supportFocused);
     CHECK(c.rederiveCabs);
   }
-  // `2` while SUPPORT is focused lands AMP on MAIN.
+  // Dual Amp off leads back to MAIN.
   {
     const auto c = CommitFocus(true, false, true);
     CHECK_FALSE(c.supportFocused);
@@ -121,7 +121,7 @@ TEST_CASE("Keyboard Dual Amp focus changes require a cab-row rederive")
     CHECK_FALSE(c.supportFocused);
     CHECK_FALSE(c.rederiveCabs);
   }
-  // Pressing `2` while MAIN is already focused is not a focus change.
+  // Dual Amp off while MAIN is focused is not a focus change.
   {
     const auto c = CommitFocus(false, false, true);
     CHECK_FALSE(c.supportFocused);

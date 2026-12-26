@@ -12,9 +12,9 @@ alwaysApply: false
 Read the smallest owner first:
 
 - `VoLumControls.h`: umbrella only. Do not edit unless adding/removing includes.
-- BUILD, upper half (star map): `VoLumAtlasModel.h` (pure: star ids, hit-test, stepping order, flight), `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` (pure: where every star, and every name and plate, lies for a choice) and `VoLumAtlasPick.h` (pure: what a star click means, A/B, chips, loading at rest; all three `test_volum_atlas_map.cpp`), `VoLumAtlasMap.h` (`VoLumAtlasMapControl`: state and pointer), `VoLumAtlasMapDraw.h` (its drawing), `VoLumAtlasButtons.h` (its button row and chips), wiring in `VoLumNightAtlasMap.inc.cpp`.
-- BUILD, lower half (signal line), pure part (`test_volum_signal_line.cpp`): `VoLumSignalLineModel.h` (sections, setting tables, modes, effect state) -> `VoLumSignalLineHandles.h` (dots, value labels) -> `VoLumLineDrag.h` (which one setting a pull, wheel or double-click means; place of the readout and the hover card) and `VoLumSignalLineLayout.h` (closed section, open section, AMP section, brackets).
-- BUILD, signal line, controls: `VoLumLineView.h` (shared state, hooks, PRE/POST brackets), `VoLumLineSection.h` (one section), `VoLumSignalLine.h` (opening move, hover card, readout of a closed dot), `VoLumLensControls.h` (knobs, switches, channel buttons, divisions of the open section), `VoLumSignalLineDraw.h` / `VoLumSignalPictures.h` / `VoLumBuildGlyphs.h` (drawing), `VoLumLensTips.h` (tooltips). Wiring: `VoLumNightAtlasLine.inc.cpp`, `VoLumNightAtlasLens.inc.cpp`.
+- BUILD, upper half (star map), pure part (`test_volum_atlas_map.cpp`): `VoLumAtlasModel.h` (star ids, hit-test, stepping order, flight), `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` (where every star, and every name and plate, lies for a choice), `VoLumAtlasPick.h` (what a star click means, A/B, chips, loading at rest). The CUSTOM sky: `VoLumAtlasCustom.h` (constellations by first word, panning; `test_volum_atlas_custom.cpp`). Control: `VoLumAtlasMap.h` (`VoLumAtlasMapControl`: state), `VoLumAtlasMapInput.h` (its pointer), `VoLumAtlasMapDraw.h` (its drawing), `VoLumAtlasButtons.h` (its button row and chips). Wiring: `VoLumNightAtlasMap.inc.cpp`.
+- BUILD, lower half (amp strip and eight pedal columns), pure part (`test_volum_signal_line.cpp`): `VoLumSignalLineModel.h` (sections, setting tables, modes, effect state), `VoLumSignalLineLayout.h` (columns, rows, words, amp strip, brackets), `VoLumSignalShapes.h` (what each setting does to its picture, `DragValue`), `VoLumStarGlide.h` (how a star moves to a new value).
+- BUILD, lower half, controls: `VoLumLineView.h` (shared state, hooks, PRE/POST brackets), `VoLumPedalColumn.h` (one pedal: name, switch, picture, constellation), `VoLumStarRow.h` (one setting; also the PAN flags and note lengths), `VoLumDeckButtons.h` (lights, mode words, channel buttons, polarity), `VoLumAmpStrip.h`, `VoLumSignalPictures.h` / `VoLumBuildGlyphs.h` (drawing), `VoLumSettingTips.h` (tooltips). Wiring: `VoLumNightAtlasLine.inc.cpp`, `VoLumNightAtlasDeck.inc.cpp`.
 - `VoLumTriptychMotifs.h`: PITCH (double-helix) / COMP / PRE-NAM / DELAY / REVERB motifs used by PLAY's stomps.
 - `VoLumTriptychMenus.h`: PRE capture menu (support-amp + custom pickers now use the shared `VoLumListMenuControl` in `VoLumCustomUi.h`).
 - `VoLumCoreControls.h`: background, meters, footer, sub-mode pills, knob-selection clear control.
@@ -24,7 +24,7 @@ Read the smallest owner first:
 - `VoLumTunerMetronomeOverlay.h`: tuner and metronome controls.
 - `VoLumTriptychState.h`: tiny shared enums.
 - `VoLumColorHelpers.h`: shared colors and small drawing helpers, incl. the selection SSOT (`DrawVoLumSelection` / `SelectionInkColor` + `VoLumSelectionStyle`) and `DrawVoLumScrollbar`.
-- `VoLumAmpListScroll.h`: pure scrollbar geometry of the custom star page (`test_volum_amp_list_scroll.cpp`).
+- `VoLumAmpListScroll.h`: pure scrollbar geometry of the custom sky (`test_volum_amp_list_scroll.cpp`).
 - `VoLumCustomUi.h`: thin umbrella — just `#include`s the four custom-content control headers below. Include this; do not include the parts directly.
   - `VoLumPresetBar.h`: `VoLumPresetBarControl` (F5 preset strip).
   - `VoLumListMenu.h`: `VoLumListMenuControl` (reusable anchored dropdown).
@@ -38,15 +38,15 @@ Architecture:
 
 - Layout is built in `NeuralAmpModeler::_BuildVoLumLayout(IGraphics*)`, defined in the tail-`#include`d `VoLumLayoutBuild.inc.cpp`. The constructor's `mLayoutFunc` lambda just forwards to it. There is no `_AttachVoLumGraphics`; all controls are attached inside `_BuildVoLumLayout`. Because it is a member (not a captured lambda), it may only use members + its `pGraphics` arg, never constructor locals.
 - `APP_API` means standalone; VST3-only behavior stays under `#ifndef APP_API`.
-- BUILD has nine sections in signal order (PITCH COMP NAM1 NAM2 AMP CHORUS DELAY REVERB TREM), exactly one open. `mVolumFocusedEffect` says which; `_UpdateVoLumLayout` opens it and places its controls.
+- BUILD has nine sections in signal order (PITCH COMP NAM1 NAM2 AMP CHORUS DELAY REVERB TREM), all open all the time. Nothing in it may collapse, move or hide because of a focus change. `mVolumFocusedEffect` only says where the keyboard is.
 - BUILD controls pull: `IsDirty()` compares live state with what was painted, once per UI tick. Do not push state into them, and never call `SetDirty` from a poll that found nothing new: a resting view must paint no frame.
-- Every setting has one `VoLumLensKnob` for the life of the editor. Dots, wheel, keyboard and exact entry all edit through it, so host gestures and preset-dirty marks have one path.
+- Every setting has one `VoLumStarRowControl` for the life of the editor and one axis: sideways, right is more. Drag, wheel, keyboard and exact entry all edit through it, so host gestures and preset-dirty marks have one path. A control that puts a second setting on the other axis is a regression.
 - The star map has one source of positions, `StarFlight::Now()`: drawing, hover, clicks and sweeps all read it. Never hit-test against a goal or home position. A new layout must keep the gain order in x and the era order in y.
-- One pull changes one setting (`AxisLock`), and the host hears of a gesture only once that setting is known.
+- A star follows the hand at once (`VoLumLineView::Place`) and glides to a value that came from anywhere else (`Glide`). Rows rest while hidden or covered by PLAY.
 - A sweep over stars and held Up/Down previews names and loads the capture only at rest (`VoLumAtlasMapControl::Preview` / `CommitPending`).
 - `NeuralAmpModeler.cpp` is the compiled translation unit; these are tail-`#include`d (or path-preserved) siblings, NOT independent build targets — a `#include` pastes the sibling at that exact point, so moving a member function into a sibling is behavior-neutral:
   - `VoLumProcessBlock.inc.cpp`, `VoLumLoader.inc.cpp`
-  - `VoLumLayoutBuild.inc.cpp` (`_BuildVoLumLayout`, the full one-time attach pass), `VoLumNightAtlasMap/Line/Lens.inc.cpp` (its BUILD part)
+  - `VoLumLayoutBuild.inc.cpp` (`_BuildVoLumLayout`, the full one-time attach pass), `VoLumNightAtlasMap/Line/Deck.inc.cpp` (its BUILD part)
   - `VoLumKeyboard.inc.cpp` (keyboard nav + exact entry), `VoLumLayoutRuntime.inc.cpp` (`_UpdateVoLumLayout`)
   - `VoLumSceneRig.inc.cpp` (channel/PRE-capture/custom-amp/IR rig helpers), `VoLumAmpMenus.inc.cpp` (factory reset + preset/support menus + dual-amp focus)
   - `VoLumSettings.inc.cpp` is itself a thin umbrella that tail-includes `VoLumSettingsLocks.inc.cpp` (save-to-slot/lock/dirty/snapshots), `VoLumSettingsScene.inc.cpp` (restore/apply/DSP caches/file I/O/lite), and `VoLumSettingsPresets.inc.cpp` (preset bank)
@@ -72,5 +72,5 @@ Selection language (SSOT — every mutually-exclusive control):
 Verification:
 
 - Prefer pure helper tests for layout/state before source-string locks:
-  - Signal line geometry belongs in `VoLumSignalLine*.h` (pure ones) / `test_volum_signal_line.cpp`, star map geometry in `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` / `VoLumAtlasModel.h` / `test_volum_atlas_map.cpp`.
-  - Custom star page scrollbar geometry belongs in `VoLumAmpListScroll.h` / `test_volum_amp_list_scroll.cpp`.
+  - Geometry of the lower half belongs in `VoLumSignalLine*.h` / `test_volum_signal_line.cpp`, of the star map in `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` / `VoLumAtlasModel.h` / `test_volum_atlas_map.cpp`, of the CUSTOM sky in `VoLumAtlasCustom.h` / `test_volum_atlas_custom.cpp`.
+  - Scrollbar geometry of the custom sky belongs in `VoLumAmpListScroll.h` / `test_volum_amp_list_scroll.cpp`.

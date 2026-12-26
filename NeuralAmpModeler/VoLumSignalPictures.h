@@ -1,10 +1,10 @@
 #pragma once
 
-// What each effect does to the signal, drawn as one bend in the line. The same function
-// draws the small picture in a closed section and the big one in the open section, from
-// the same shapes that place the dots (VoLumSignalLineLayout.h), so a dot always sits on
-// the thing it changes.
+// What each effect does to the signal, drawn as one bend in the line. A bypassed effect
+// lets the line pass straight; its shape stays behind as a ghost, so it can be set up
+// before it is switched on. The shapes come from VoLumSignalShapes.h.
 
+#include "VoLumBuildGlyphs.h"
 #include "VoLumColorHelpers.h"
 #include "VoLumSignalLineLayout.h"
 
@@ -20,7 +20,7 @@ const IColor kTeal(255, 120, 210, 220);
 const IColor kBlue(255, 150, 205, 245);
 const IColor kDim(255, 80, 150, 170);
 const IColor kBrass(255, 200, 162, 78);
-const IColor kPlate(240, 14, 14, 20); // behind a value label
+const IColor kNight(255, 14, 14, 20);
 } // namespace ink
 
 inline IRECT ToRect(const Box& b)
@@ -28,25 +28,38 @@ inline IRECT ToRect(const Box& b)
   return b.As<IRECT>();
 }
 
+inline IColor MixInk(const IColor& a, const IColor& b, float k)
+{
+  const auto mix = [k](int from, int to) {
+    return static_cast<int>(std::lround(Lerp(static_cast<float>(from), static_cast<float>(to), k)));
+  };
+  return IColor(mix(a.A, b.A), mix(a.R, b.R), mix(a.G, b.G), mix(a.B, b.B));
+}
+
+// TONE as light: low settings glow warm and dark, high ones cold and bright.
+inline IColor ToneInk(float tone)
+{
+  return MixInk(IColor(255, 170, 130, 90), IColor(255, 160, 235, 245), std::clamp(tone, 0.f, 1.f));
+}
+
 class PicturePen
 {
 public:
-  PicturePen(IGraphics& g, const PicBox& box, bool big, bool on, float fade)
+  PicturePen(IGraphics& g, const PicBox& box, bool on)
   : mG(g)
   , mBox(box)
-  , mBig(big)
   , mOn(on)
-  , mFade(fade)
   {
-    mStroke.mCapOption = ELineCap::Round;
-    mStroke.mJoinOption = ELineJoin::Round;
   }
 
-  IColor Ink(const IColor& c, float alpha = 1.f) const { return c.WithOpacity(std::clamp(alpha * mFade, 0.f, 1.f)); }
   // Bypassed effects keep their shape but lose their colour.
-  IColor Lit(const IColor& c, float alpha = 1.f) const { return mOn ? Ink(c, alpha) : Ink(ink::kDim, alpha); }
+  IColor Ink(const IColor& c, float alpha = 1.f) const
+  {
+    return mOn ? c.WithOpacity(std::clamp(alpha, 0.f, 1.f))
+               : ink::kDim.WithOpacity(0.34f * std::clamp(alpha, 0.f, 1.f));
+  }
 
-  // `fn` maps 0..1 to pixels above the line.
+  // `fn` maps 0..1 to pixels above `cy`.
   template <typename Fn>
   void Plot(float x, float w, float cy, const Fn& fn, const IColor& c, float thickness, int points)
   {
@@ -59,7 +72,7 @@ public:
       else
         mG.PathLineTo(x + u * w, py);
     }
-    mG.PathStroke(c, thickness, mStroke);
+    mG.PathStroke(c, thickness, glyph::RoundStroke());
   }
 
   template <typename Fn>
@@ -68,19 +81,18 @@ public:
     Plot(mBox.x, mBox.w, mBox.cy, fn, c, thickness, points);
   }
 
-  void Line(float x0, float y0, float x1, float y1, const IColor& c, float thickness = 1.f)
+  // The voice a picture is about: a soft halo under a crisp line.
+  template <typename Fn>
+  void Glow(const Fn& fn, const IColor& c, float thickness, int points)
   {
-    mG.DrawLine(c, x0, y0, x1, y1, nullptr, thickness);
+    if (mOn)
+      Plot(fn, c.WithOpacity(0.16f), thickness + 4.5f, points / 2);
+    Plot(fn, Ink(c), thickness, points);
   }
-
-  void Baseline() { Line(mBox.x, mBox.cy, mBox.x + mBox.w, mBox.cy, Ink(ink::kDim, 0.6f), 1.4f); }
 
   IGraphics& mG;
   const PicBox& mBox;
-  const bool mBig;
   const bool mOn;
-  const float mFade;
-  IStrokeOptions mStroke;
 };
 
 inline constexpr float kTau = 6.2831853f;
@@ -88,51 +100,40 @@ inline constexpr float kTau = 6.2831853f;
 inline void DrawPitchPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
-  const float cycles = p.mBig ? 7.f : 3.5f;
-  const int points = p.mBig ? 260 : 60;
+  constexpr float kCycles = 4.f;
+  const float level = LevelScale(e.n[kPitchLevel]);
   if (e.mode == 0)
   {
-    const float semi = Semitones(e);
     const float mix = e.n[kPitchMix];
-    const float ratio = std::pow(2.f, semi / 12.f);
-    p.Plot([&](float u) { return std::sin(u * cycles * kTau) * b.h * 0.3f * Envelope(u) * (1.05f - mix * 0.6f); },
-           p.Ink(ink::kDim, 0.8f), 1.3f, points);
+    const float ratio = std::pow(2.f, Semitones(e) / 12.f);
     p.Plot(
-      [&](float u) { return std::sin(u * cycles * ratio * kTau) * b.h * 0.46f * Envelope(u) * (0.25f + 0.75f * mix); },
-      p.Lit(VoLumColors::GOLD), 2.2f, points);
-    if (!p.mBig)
-      return;
-    const float x = b.x + b.w * 0.5f;
-    const float step = b.h * 0.72f / 12.f;
-    p.Line(x, b.cy - 7.f * step, x, b.cy + 12.f * step, p.Ink(ink::kBrass, 0.5f));
-    for (int i = -12; i <= 7; ++i)
-    {
-      const float half = i % 12 == 0 || i == 7 ? 7.f : 3.f;
-      const float y = b.cy - static_cast<float>(i) * step;
-      p.Line(x - half, y, x + half, y, p.Ink(ink::kBrass, 0.5f));
-    }
+      [&](float u) { return std::sin(u * kCycles * kTau) * b.h * 0.42f * level * Envelope(u) * (1.05f - mix * 0.6f); },
+      p.Ink(ink::kDim, 0.9f), 1.2f, 90);
+    p.Glow(
+      [&](float u) {
+        return std::sin(u * kCycles * ratio * kTau) * b.h * 0.86f * level * Envelope(u) * (0.2f + 0.8f * mix);
+      },
+      VoLumColors::GOLD, 1.8f, 120);
     return;
   }
 
+  // One octave down, the note itself and one octave up, each as tall as it is loud.
   const struct
   {
     int idx;
-    float offset;
     float ratio;
+    float height;
     IColor color;
-  } kVoices[] = {{kPitchUp, -0.62f, 2.f, ink::kTeal},
-                 {kPitchDry, 0.f, 1.f, VoLumColors::GOLD},
-                 {kPitchDown, 0.62f, 0.5f, ink::kBlue}};
+  } kVoices[] = {{kPitchDown, 0.5f, 0.95f, ink::kBlue},
+                 {kPitchUp, 2.f, 0.5f, ink::kTeal},
+                 {kPitchDry, 1.f, 0.72f, VoLumColors::GOLD}};
   for (const auto& voice : kVoices)
   {
     const float v = e.n[static_cast<std::size_t>(voice.idx)];
-    const float y = b.cy + voice.offset * b.h * (p.mBig ? 1.f : 0.7f);
-    p.Plot(
-      b.x, b.w, y,
-      [&](float u) {
-        return std::sin(u * cycles * voice.ratio * kTau) * b.h * (p.mBig ? 0.26f : 0.2f) * v * Envelope(u);
-      },
-      p.mOn ? p.Ink(voice.color, 0.35f + 0.65f * v) : p.Ink(ink::kDim, 0.7f), 1.3f + v, points);
+    const auto wave = [&](float u) {
+      return std::sin(u * kCycles * voice.ratio * kTau) * b.h * voice.height * level * v * Envelope(u);
+    };
+    p.Plot(wave, p.Ink(voice.color, 0.3f + 0.7f * v), 1.f + 0.8f * v, 110);
   }
 }
 
@@ -140,85 +141,54 @@ inline void DrawCompPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
   const CompShape s = MakeCompShape(e);
-  const float cycles = p.mBig ? 26.f : 6.f;
-  const int points = p.mBig ? 380 : 70;
-  const auto env = [&](float u) { return u < s.hit ? 0.12f : 0.95f * std::exp(-(u - s.hit) * 1.9f); };
-  const auto note = [&](float u) { return std::sin(u * cycles * kTau) * env(u) * b.h * 0.8f * Envelope(u); };
-  p.Plot(note, p.Ink(ink::kDim, p.mBig ? 0.55f : 0.5f), 1.1f, points);
-  const float makeup = 1.f + e.n[kCompInput] * 0.25f;
-  p.Plot([&](float u) { return note(u) * s.Gain(u) * makeup; }, p.Lit(ink::kTeal), p.mBig ? 1.7f : 1.5f, points);
-  const float top = b.cy - b.h * 0.82f;
+  const float level = LevelScale(e.n[kCompOutput]);
+  const auto env = [&](float u) { return u < s.hit ? 0.12f : std::exp(-(u - s.hit) * 1.9f); };
+  const auto note = [&](float u) { return std::sin(u * 9.f * kTau) * env(u) * b.h * 0.92f * Envelope(u); };
+  p.Plot(note, p.Ink(ink::kDim, 0.55f), 1.f, 130);
+  p.Glow([&](float u) { return note(u) * s.Gain(u) * level; }, ink::kTeal, 1.4f, 130);
   p.Plot(
-    b.x, b.w, top, [&](float u) { return -(1.f - s.Gain(u)) * b.h * 0.74f; }, p.Lit(VoLumColors::GOLD),
-    p.mBig ? 2.2f : 1.4f, p.mBig ? 200 : 60);
-}
-
-// Bass, mid and treble as one bend; `yFor` maps a knob value 0..10 to a pixel row.
-template <typename YFor>
-inline void DrawToneCurve(PicturePen& p, const YFor& yFor, float bass, float mid, float treble, float midAt)
-{
-  const PicBox& b = p.mBox;
-  const float zero = yFor(5.f);
-  const auto y = [&](float u) { return yFor(5.f + ToneCurve(u, bass, mid, treble, midAt)); };
-  constexpr int kPoints = 90;
-  p.Line(b.x, zero, b.x + b.w, zero, p.Ink(VoLumColors::CREAM_DIM, 0.22f));
-  p.mG.PathMoveTo(b.x, zero);
-  for (int i = 0; i <= kPoints; ++i)
-  {
-    const float u = static_cast<float>(i) / static_cast<float>(kPoints);
-    p.mG.PathLineTo(b.x + u * b.w, y(u));
-  }
-  p.mG.PathLineTo(b.x + b.w, zero);
-  p.mG.PathClose();
-  p.mG.PathFill(p.Ink(VoLumColors::GOLD, p.mOn ? 0.10f : 0.04f));
-  p.Plot(
-    b.x, b.w, 0.f, [&](float u) { return -y(u); }, p.mOn ? p.Ink(VoLumColors::GOLD) : p.Ink(ink::kBrass, 0.6f), 2.2f,
-    kPoints);
+    b.x + 5.f, b.w - 10.f, b.cy - b.h * 0.92f, [&](float u) { return -(1.f - s.Gain(u)) * b.h * 0.8f; },
+    p.Ink(VoLumColors::GOLD), 1.5f, 70);
 }
 
 inline void DrawNamPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
-  if (e.empty)
-  {
-    p.Line(b.x, b.cy, b.x + b.w, b.cy, p.Ink(ink::kDim, 0.7f), 1.5f);
-    return;
-  }
   const float drive = 1.f + e.n[kNamGain] * 9.f;
-  const float cycles = p.mBig ? 9.f : 3.f;
-  const IColor c = e.missing ? VoLumColors::DANGER : (p.mOn ? VoLumColors::AMBER : ink::kDim);
-  if (p.mBig)
-  {
-    p.Line(b.x, b.cy - b.h * 0.62f, b.x + b.w, b.cy - b.h * 0.62f, p.Ink(c, 0.22f));
-    p.Line(b.x, b.cy + b.h * 0.62f, b.x + b.w, b.cy + b.h * 0.62f, p.Ink(c, 0.22f));
-  }
+  const float level = LevelScale(e.n[kNamLevel]);
+  p.Glow(
+    [&](float u) {
+      return std::clamp(std::sin(u * 4.f * kTau) * drive * 0.4f, -0.8f, 0.8f) * b.h * level * Envelope(u);
+    },
+    e.missing ? VoLumColors::DANGER : VoLumColors::AMBER, 1.7f, 130);
+  // Bass, mid and treble as one bend across the wave.
+  const float midAt = NamMidAt(e);
   p.Plot(
-    [&](float u) { return std::clamp(std::sin(u * cycles * kTau) * drive * 0.42f, -0.62f, 0.62f) * b.h * Envelope(u); },
-    p.Ink(c, p.mBig ? 0.5f : 0.95f), p.mBig ? 1.5f : 2.f, p.mBig ? 420 : 100);
-  if (p.mBig)
-    DrawToneCurve(
-      p, [&](float knob) { return NamToneY(b, knob); }, e.n[kNamBass] * 10.f, e.n[kNamMid] * 10.f,
-      e.n[kNamTreble] * 10.f, NamMidAt(e));
+    [&](float u) {
+      const float knobs = ToneCurve(u, e.n[kNamBass] * 10.f, e.n[kNamMid] * 10.f, e.n[kNamTreble] * 10.f, midAt);
+      return knobs / 5.f * b.h * 0.95f * Envelope(u);
+    },
+    p.Ink(VoLumColors::TEXT_BRIGHT, 0.75f), 1.2f, 70);
 }
 
 inline void DrawChorusPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
   const ChorusShape s = MakeChorusShape(e, b);
-  const float carrier = p.mBig ? 12.f : 4.f;
-  const int points = p.mBig ? 300 : 70;
-  p.Plot([&](float u) { return std::sin(u * carrier * kTau) * b.h * 0.14f * Envelope(u); },
-         p.mOn ? p.Ink(VoLumColors::GOLD, 0.9f) : p.Ink(ink::kBrass, 0.5f), 1.6f, points);
-  const float wet = 0.3f + 0.7f * e.n[kChoMix];
+  constexpr float kCarrier = 6.f;
+  p.Plot([&](float u) { return std::sin(u * kCarrier * kTau) * b.h * 0.14f * Envelope(u); },
+         p.Ink(VoLumColors::GOLD, 0.95f), 1.4f, 90);
+  const float wet = 0.25f + 0.75f * e.n[kChoMix];
+  const IColor bright = ToneInk(e.n[kChoTone]);
   for (const float side : {-1.f, 1.f})
     for (int copy = 0; copy < 2; ++copy)
       p.Plot(
         [&](float u) {
-          const float shimmer = std::sin(u * carrier * kTau + static_cast<float>(copy) * 1.2f + side) * b.h * 0.07f;
+          const float shimmer = std::sin(u * kCarrier * kTau + static_cast<float>(copy) * 1.2f + side) * b.h * 0.07f;
           return side * (s.spread + s.sway * s.Sweep(u) + shimmer) * Envelope(u);
         },
-        p.mOn ? p.Ink(side > 0.f ? ink::kTeal : ink::kBlue, wet * (copy ? 0.45f : 1.f)) : p.Ink(ink::kDim, 0.6f),
-        copy ? 1.f : 1.9f, points);
+        p.Ink(MixInk(side > 0.f ? ink::kTeal : ink::kBlue, bright, 0.5f), wet * (copy ? 0.4f : 1.f)), copy ? 1.f : 1.6f,
+        90);
 }
 
 inline void DrawDelayPicture(PicturePen& p, const EffectState& e)
@@ -226,31 +196,37 @@ inline void DrawDelayPicture(PicturePen& p, const EffectState& e)
   const PicBox& b = p.mBox;
   const DelayShape s = MakeDelayShape(e, b);
   const bool reverse = e.mode == kVoLumDelayModeReverse;
-  const float width = p.mBig ? 42.f : 11.f;
-  p.Baseline();
-  const auto burst = [&](float x, float height, const IColor& c, bool echo) {
+  const bool pingPong = e.pingPong && !reverse;
+  const float age = e.n[kDlyAge];
+  const float grit = e.mode == kVoLumDelayModeDigital && age > 0.01f ? Lerp(16.f, 1.6f, std::sqrt(age)) : 0.f;
+  const auto burst = [&](float x, float cy, float height, const IColor& c, bool echo) {
     p.Plot(
-      x, width, b.cy, [&](float u) { return std::sin(u * 5.f * kTau) * height * (reverse && echo ? u : 1.f - u); }, c,
-      p.mBig ? 2.2f : 1.5f, 50);
+      x, 13.f, cy,
+      [&](float u) {
+        const float swell = reverse && echo ? std::pow(u, 1.f - 0.6f * age) : 1.f - u;
+        const float y = std::sin(u * 3.f * kTau) * swell;
+        return (echo && grit > 0.f ? std::round(y * grit) / grit : y) * height;
+      },
+      c, 1.5f, 40);
   };
   if (p.mOn)
-    DrawSoftGlowCircle(p.mG, s.x0 + 8.f, b.cy, p.mBig ? 40.f : 16.f, p.Ink(VoLumColors::GOLD, 0.3f));
-  burst(s.x0, b.h * 0.82f, p.Lit(VoLumColors::GOLD), false);
+    DrawSoftGlowCircle(p.mG, s.x0 + 4.f, b.cy, 15.f, VoLumColors::GOLD.WithOpacity(0.3f));
+  burst(s.x0, b.cy, b.h * 0.9f, p.Ink(VoLumColors::GOLD), false);
+  const IColor bright = ToneInk(e.n[kDlyTone]);
   float height = s.first;
-  const bool pingPong = e.pingPong && !reverse;
   for (int i = 1; i < 16; ++i)
   {
-    const float x = s.x0 + s.gap * static_cast<float>(i);
-    if (x > b.x + b.w - 4.f || height < 1.2f)
+    // WEAR: tape that does not run even.
+    const float wobble = e.mode == kVoLumDelayModeAnalog ? std::sin(static_cast<float>(i) * 2.4f) * 3.f * age : 0.f;
+    const float x = s.x0 + s.gap * static_cast<float>(i) + wobble;
+    if (x > b.x + b.w - 6.f || height < 1.2f)
       break;
+    // PING-PONG: left echoes ride above the line, right ones below.
     const bool left = i % 2 == 1;
-    burst(x, height,
-          p.mOn ? p.Ink(pingPong && left ? ink::kBlue : ink::kTeal, 0.45f + 0.55f * height / s.first)
-                : p.Ink(ink::kDim, 0.9f),
+    const float side = pingPong ? (left ? -0.3f : 0.3f) * b.h : 0.f;
+    burst(x, b.cy + side, height * (pingPong ? 0.7f : 1.f),
+          p.Ink(MixInk(pingPong && left ? ink::kBlue : ink::kTeal, bright, 0.6f), 0.4f + 0.6f * height / s.first),
           true);
-    if (pingPong && p.mBig && x + 16.f < b.x + b.w)
-      p.mG.DrawText(VoLumType::Caption(10.f, p.Ink(ink::kTeal, 0.85f)), left ? "L" : "R",
-                    IRECT(x, b.cy + height + 5.f, x + 16.f, b.cy + height + 17.f));
     height *= s.decay;
   }
 }
@@ -259,62 +235,71 @@ inline void DrawReverbPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
   const ReverbShape s = MakeReverbShape(e, b);
+  const bool shimmer = e.mode == kVoLumReverbModeOktaverb;
+  const float gold = shimmer ? 0.15f + 0.6f * e.n[kRevIntensity] : 0.f;
   const auto tail = [&](float u) { return std::pow(std::max(0.f, 1.f - u), 1.7f) * s.top; };
-  p.Baseline();
-  // Fixed seed: the same cloud every frame, stretched by the settings.
-  unsigned seed = 91u;
-  const auto next = [&seed] {
+  const auto next = [](unsigned& seed) {
     seed = seed * 1664525u + 1013904223u;
     return static_cast<float>(seed >> 8) / 16777216.f;
   };
-  const int grains = p.mBig ? 460 : 70;
-  const bool shimmer = e.mode == kVoLumReverbModeOktaverb;
-  for (int i = 0; i < grains; ++i)
+  // Fixed seed: the same cloud every frame, stretched by the settings. One path for each
+  // colour, because a fill of its own per grain costs far more than the grain.
+  const struct
   {
-    const float u = std::pow(next(), 0.8f);
-    const float y = (next() * 2.f - 1.f) * tail(u);
-    const float size = next();
-    const float tint = next();
-    const float r = (p.mBig ? 1.f : 0.8f) + size * (p.mBig ? 1.6f : 1.f);
-    const IColor c = shimmer && tint > 0.72f ? VoLumColors::GOLD : (tint > 0.5f ? ink::kTeal : ink::kDim);
-    p.mG.FillCircle(
-      p.mOn ? p.Ink(c, 0.25f + 0.6f * (1.f - u)) : p.Ink(ink::kDim, 0.6f), s.start + u * s.length, b.cy + y, r);
+    int part;
+    IColor color;
+    float alpha;
+  } kParts[] = {{0, ink::kDim, 0.8f}, {1, ToneInk(e.n[kRevTone]), 0.85f}, {2, VoLumColors::GOLD, 1.f}};
+  for (const auto& part : kParts)
+  {
+    unsigned seed = 91u;
+    bool any = false;
+    for (int i = 0; i < 110; ++i)
+    {
+      const float u = std::pow(next(seed), 0.8f);
+      const float y = (next(seed) * 2.f - 1.f) * tail(u);
+      const float size = next(seed);
+      const float tint = next(seed);
+      const int mine = tint < gold ? 2 : (size > 0.45f ? 1 : 0);
+      if (mine != part.part)
+        continue;
+      p.mG.PathCircle(s.start + u * s.length, b.cy + y, 0.6f + size * 0.8f);
+      any = true;
+    }
+    if (any)
+      p.mG.PathFill(p.Ink(part.color, part.alpha));
   }
   p.Plot(
-    s.x0 - 2.f, p.mBig ? 22.f : 9.f, b.cy, [&](float u) { return std::sin(u * 4.f * kTau) * b.h * 0.85f * (1.f - u); },
-    p.Lit(VoLumColors::GOLD), p.mBig ? 2.2f : 1.5f, 40);
-  if (p.mBig)
-    for (const float side : {-1.f, 1.f})
-      p.Plot(s.start, s.length, b.cy, [&](float u) { return side * tail(u); }, p.Ink(ink::kTeal, 0.7f), 1.3f, 70);
+    s.x0 - 1.f, 11.f, b.cy, [&](float u) { return std::sin(u * 3.f * kTau) * b.h * 0.9f * (1.f - u); },
+    p.Ink(VoLumColors::GOLD), 1.6f, 40);
 }
 
 inline void DrawTremPicture(PicturePen& p, const EffectState& e)
 {
   const PicBox& b = p.mBox;
-  const float carrier = p.mBig ? 46.f : 9.f;
-  p.Plot([&](float u) { return std::sin(u * carrier * kTau) * TremGain(e, u) * b.h * 0.74f * Envelope(u); },
-         p.Lit(ink::kTeal), p.mBig ? 1.3f : 1.2f, p.mBig ? 620 : 120);
-  if (e.mode == kVoLumTremoloModeHarmonic && p.mBig)
+  p.Plot([&](float u) { return std::sin(u * 17.f * kTau) * TremGain(e, u) * b.h * 0.8f * Envelope(u); },
+         p.Ink(ink::kTeal, 0.85f), 1.1f, 220);
+  if (e.mode == kVoLumTremoloModeHarmonic)
   {
-    // The high band swells while the low band dips.
+    // The high band swells while the low band dips; X-OVER moves the border between them.
     const float half = TremPeriod(e) * 0.5f;
-    p.Plot([&](float u) { return -(0.02f + TremGain(e, u + half) * 0.74f) * b.h * Envelope(u); },
-           p.Ink(ink::kBlue, 0.8f), 1.5f, 200);
+    const float share = 0.5f + 0.4f * (1.f - e.n[kTrmCrossover]);
+    p.Plot([&](float u) { return -TremGain(e, u + half) * share * b.h * Envelope(u); }, p.Ink(ink::kBlue), 1.3f, 110);
   }
-  for (const float side : {1.f, -1.f})
-  {
-    if (side < 0.f && !p.mBig)
-      break;
-    p.Plot([&](float u) { return side * TremGain(e, u) * b.h * 0.78f * Envelope(u); },
-           p.mOn ? p.Ink(VoLumColors::GOLD, side > 0.f ? 1.f : 0.35f) : p.Ink(ink::kDim, 0.9f), p.mBig ? 2.2f : 1.4f,
-           200);
-  }
+  p.Glow([&](float u) { return TremGain(e, u) * b.h * 0.86f * Envelope(u); }, VoLumColors::GOLD, 1.5f, 110);
 }
 
-inline void DrawEffectPicture(IGraphics& g, Section section, const EffectState& e, const PicBox& box, bool big)
+// One pedal's stretch of the signal line.
+inline void DrawEffectPicture(IGraphics& g, Section section, const EffectState& e, const PicBox& box)
 {
-  const float fade = e.on || e.empty ? 1.f : (big ? 0.6f : 0.45f);
-  PicturePen pen(g, box, big, e.on, fade);
+  const bool lit = e.on && !e.empty;
+  const bool waves = section == Delay || section == Reverb; // these two stand on the line
+  if (!lit || waves)
+    g.DrawLine(
+      ink::kTeal.WithOpacity(lit ? 0.55f : 0.8f), box.x, box.cy, box.x + box.w, box.cy, nullptr, lit ? 1.2f : 1.5f);
+  if (e.empty)
+    return;
+  PicturePen pen(g, box, lit);
   switch (section)
   {
     case Pitch: DrawPitchPicture(pen, e); break;
@@ -330,15 +315,34 @@ inline void DrawEffectPicture(IGraphics& g, Section section, const EffectState& 
   }
 }
 
-// The gold dot. Big ones ring up when hovered or selected for the keyboard.
-inline void DrawSignalDot(IGraphics& g, float x, float y, bool big, bool hot, bool selected, bool lit)
+// A setting's star: four points, so it reads as one of the map's stars and not as a knob.
+inline void DrawSettingStar(IGraphics& g, float x, float y, const IColor& color, bool lit, bool hot)
 {
-  const IColor gold = lit ? VoLumColors::GOLD : VoLumColors::GOLD_DIM.WithOpacity(0.7f);
-  if (hot || selected)
-    DrawSoftGlowCircle(g, x, y, big ? 22.f : 13.f, VoLumColors::GOLD.WithOpacity(0.5f));
-  g.FillCircle(IColor(255, 23, 18, 10), x, y, big ? 6.5f : 3.8f);
-  g.FillCircle(hot ? VoLumColors::TEXT_BRIGHT : gold, x, y, big ? 5.f : 2.8f);
-  g.DrawCircle(gold.WithOpacity(hot || selected ? 1.f : 0.6f), x, y, big ? 8.5f : 5.2f, nullptr, 1.2f);
+  const float outer = hot ? 5.6f : 4.6f;
+  const float inner = outer * 0.36f;
+  if (lit || hot)
+  {
+    // Its light runs along the thread, not into the rows above and below.
+    g.PathTransformSave();
+    g.PathTransformTranslate(x, y);
+    g.PathTransformScale(outer * 2.4f / kStarReach, 1.f);
+    DrawSoftGlowCircle(g, 0.f, 0.f, kStarReach, color.WithOpacity(hot ? 0.75f : 0.5f));
+    g.PathTransformRestore();
+  }
+  g.PathClear();
+  for (int i = 0; i < 8; ++i)
+  {
+    const float a = static_cast<float>(i) * kTau / 8.f;
+    const float r = i % 2 == 0 ? outer : inner;
+    const float px = x + std::cos(a) * r;
+    const float py = y + std::sin(a) * r;
+    if (i == 0)
+      g.PathMoveTo(px, py);
+    else
+      g.PathLineTo(px, py);
+  }
+  g.PathClose();
+  g.PathFill(hot ? VoLumColors::TEXT_BRIGHT : (lit ? color : MixInk(ink::kNight, color, 0.6f)));
 }
 
 // VoLum's slide switch at any size.

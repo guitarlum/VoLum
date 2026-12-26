@@ -54,13 +54,31 @@ inline void DrawCompareButton(IGraphics& g, const char* previous, const IColor& 
   g.DrawText(name, FitTextToWidth(g, name, previous, rest.W()).c_str(), rest);
 }
 
-inline void DrawLaneHint(IGraphics& g, bool picking)
+// Which of the two amps the stars change, before the first click tells.
+inline void DrawLaneSwitch(IGraphics& g, const MapView& view, bool hotMain, bool hotSupport)
 {
-  const IRECT r = kLaneHint.As<IRECT>();
-  g.FillRoundRect(IColor(236, 12, 20, 24), r, 3.f);
-  g.DrawRoundRect(VoLumColors::TEAL, r, 3.f);
-  g.DrawText(VoLumType::Label(11.5f, VoLumColors::TEAL), picking ? "Pick a star for SUPPORT" : "Stars change SUPPORT",
-             r.GetVShifted(1.f));
+  const IRECT r = kLaneSwitch.As<IRECT>();
+  g.FillRoundRect(IColor(236, 12, 16, 22), r, 3.f);
+  if (view.pickingSupport)
+  {
+    g.DrawRoundRect(VoLumColors::TEAL, r, 3.f);
+    g.DrawText(VoLumType::Label(11.5f, VoLumColors::TEAL), "Pick a star for SUPPORT", r.GetVShifted(1.f));
+    return;
+  }
+  g.DrawRoundRect((view.supportFocused ? VoLumColors::TEAL : VoLumColors::CORNER).WithOpacity(0.6f), r, 3.f);
+  g.DrawText(VoLumType::Label(10.f, VoLumColors::CREAM_DIM), "CHANGE",
+             IRECT(r.L + 3.f, r.T, kLaneMain.L + 1.f, r.B).GetVShifted(1.f));
+  const auto half = [&](const Box& box, const char* label, const IColor& lane, bool on, bool hot) {
+    const IRECT h = box.As<IRECT>().GetPadded(-2.f);
+    if (on || hot)
+      g.FillRoundRect(lane.WithOpacity(on ? 0.24f : 0.12f), h, 2.5f);
+    if (on)
+      g.DrawRoundRect(lane.WithOpacity(0.85f), h, 2.5f);
+    g.DrawText(VoLumType::Label(10.5f, on ? lane : (hot ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM)), label,
+               h.GetVShifted(1.f));
+  };
+  half(kLaneMain, "MAIN", VoLumColors::GOLD, !view.supportFocused, hotMain);
+  half(kLaneSupport, "SUPPORT", VoLumColors::TEAL, view.supportFocused, hotSupport);
 }
 
 // An amp in use that is out of sight: its picture, its lane and what a click does.

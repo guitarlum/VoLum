@@ -35,10 +35,13 @@ inline constexpr Box kKeepPedals{150.f, 53.f, 266.f, 75.f};
 // A/B, back to the amp before this one; the narrow box stands there while there is none.
 inline constexpr Box kCompare{274.f, 53.f, 414.f, 75.f};
 inline constexpr Box kCompareIdle{274.f, 53.f, 312.f, 75.f};
-inline constexpr Box kLaneHint{422.f, 53.f, 574.f, 75.f};
+// Which lane a star changes. Only there with Dual Amp, and always there then.
+inline constexpr Box kLaneSwitch{418.f, 53.f, 576.f, 75.f};
+inline constexpr Box kLaneMain{469.f, 53.f, 511.f, 75.f};
+inline constexpr Box kLaneSupport{511.f, 53.f, 576.f, 75.f};
 // Amps in use that are not in sight. One alone takes the right slot.
 inline constexpr Box kChips[2] = {{582.f, 50.f, 734.f, 77.f}, {738.f, 50.f, 890.f, 77.f}};
-// Custom rows scroll below the buttons, never behind them.
+// Custom stars stay below the buttons.
 inline constexpr float kCustomClipT = 78.f;
 
 inline constexpr int kFactoryCount = 15;
@@ -52,7 +55,8 @@ struct MapMemory
 {
   bool customPage = false;
   bool pageKnown = false;
-  float scroll = 0.f;
+  float pan = 0.f; // of the custom sky
+  bool panKnown = false;
   // The amp before this one, per lane: where A/B goes and where the dotted trail ends.
   int previous = kNoStar;
   int previousSupport = kNoStar;
@@ -112,48 +116,53 @@ inline const std::array<int, kFactoryCount>& GainOrder()
   return kOrder;
 }
 
-// One step through "clean to high gain, then the custom amps", wrapping at both ends.
-inline int StepStar(int current, int customCount, int direction)
+// One step to the next star on the right or left: clean to high gain, then the custom sky,
+// whose amps `customOrder` lists from left to right. Wraps at both ends.
+inline int StepStar(int current, const std::vector<int>& customOrder, int direction)
 {
-  const auto& order = GainOrder();
-  const int total = kFactoryCount + std::max(0, customCount);
-  int pos = 0;
-  if (IsCustomStar(current))
-    pos = kFactoryCount + (current - kCustomBase);
-  else
-    for (int i = 0; i < kFactoryCount; ++i)
-      if (order[static_cast<std::size_t>(i)] == current)
-        pos = i;
-  const int next = ((pos + direction) % total + total) % total;
-  return next < kFactoryCount ? order[static_cast<std::size_t>(next)] : kCustomBase + (next - kFactoryCount);
+  std::vector<int> walk(GainOrder().begin(), GainOrder().end());
+  for (const int custom : customOrder)
+    walk.push_back(kCustomBase + custom);
+  const int total = static_cast<int>(walk.size());
+  const auto at = std::find(walk.begin(), walk.end(), current);
+  const int pos = at == walk.end() ? 0 : static_cast<int>(at - walk.begin());
+  return walk[static_cast<std::size_t>(((pos + direction) % total + total) % total)];
 }
 
 inline constexpr float kStarArt = 56.f;
+inline constexpr float kCustomStarArt = 46.f; // these pictures fill their square
 inline constexpr float kChosenArt = 140.f;
 inline constexpr float kPartnerZoom = 0.45f; // between a small star and the chosen one
 inline constexpr float kRingRadius = 70.f; // the channels, round the chosen amp
 inline constexpr float kPartnerRing = 48.f;
 inline constexpr float kPreviousRing = 27.f; // brackets round the amp A/B goes back to
 
+// The ring of the Dual Amp partner grows and shrinks with its picture.
+inline float PartnerRingNow(float zoom)
+{
+  return kPartnerRing * Lerp(kStarArt, kChosenArt, zoom) / Lerp(kStarArt, kChosenArt, kPartnerZoom);
+}
+
 // --- What the pointer is on ---------------------------------------------------------
+// All of it in the coordinates of the stars; on the custom sky the caller adds the pan.
 
 inline constexpr float kStarCore = 22.f; // the picture of a small star itself
 inline constexpr float kBigFrom = 0.3f; // from this zoom on a star is a disc, not a small one
 
-inline Box StarHitBox(const Pt& p, float scroll)
+inline Box StarHitBox(const Pt& p)
 {
-  return {p.x - 42.f, p.y - scroll - 30.f, p.x + 42.f, p.y - scroll + 40.f};
+  return {p.x - 42.f, p.y - 30.f, p.x + 42.f, p.y + 40.f};
 }
 
 // The small star whose picture is under the pointer. It beats everything else on the map:
 // what looks like a star is that star, also while it passes a bigger one.
-inline int HitStarCore(const std::vector<Pt>& stars, const std::vector<float>& zooms, float scroll, float x, float y)
+inline int HitStarCore(const std::vector<Pt>& stars, const std::vector<float>& zooms, float x, float y)
 {
   int best = -1;
   float bestD = kStarCore;
   for (std::size_t i = 0; i < stars.size(); ++i)
   {
-    const float d = std::hypot(x - stars[i].x, y - (stars[i].y - scroll - 2.f));
+    const float d = std::hypot(x - stars[i].x, y - (stars[i].y - 2.f));
     if (zooms[i] < kBigFrom && d < bestD)
     {
       bestD = d;
@@ -167,9 +176,9 @@ inline int HitStarCore(const std::vector<Pt>& stars, const std::vector<float>& z
 // disc of an enlarged one, then a name, then the nearest star that is close. `names` are
 // where the names stand at the moment; it may be empty.
 inline int HitStar(const std::vector<Pt>& stars, const std::vector<float>& zooms, const std::vector<Box>& names,
-                   float scroll, float x, float y)
+                   float x, float y)
 {
-  if (const int core = HitStarCore(stars, zooms, scroll, x, y); core >= 0)
+  if (const int core = HitStarCore(stars, zooms, x, y); core >= 0)
     return core;
   int disc = -1;
   int close = -1;
@@ -177,13 +186,13 @@ inline int HitStar(const std::vector<Pt>& stars, const std::vector<float>& zooms
   float closeD = 1.0e6f;
   for (std::size_t i = 0; i < stars.size(); ++i)
   {
-    const float d = std::hypot(x - stars[i].x, y - (stars[i].y - scroll - 2.f));
+    const float d = std::hypot(x - stars[i].x, y - (stars[i].y - 2.f));
     if (zooms[i] >= kBigFrom && d < Lerp(kStarCore, kRingRadius, zooms[i]) && d < discD)
     {
       discD = d;
       disc = static_cast<int>(i);
     }
-    if (d < closeD && StarHitBox(stars[i], scroll).Contains(x, y))
+    if (d < closeD && StarHitBox(stars[i]).Contains(x, y))
     {
       closeD = d;
       close = static_cast<int>(i);
@@ -192,7 +201,7 @@ inline int HitStar(const std::vector<Pt>& stars, const std::vector<float>& zooms
   if (disc >= 0)
     return disc;
   for (std::size_t i = 0; i < names.size(); ++i)
-    if (names[i].Contains(x, y + scroll))
+    if (names[i].Contains(x, y))
       return static_cast<int>(i);
   return close;
 }
@@ -202,14 +211,14 @@ inline int HitStar(const std::vector<Pt>& stars, const std::vector<float>& zooms
 inline constexpr float kSweepHold = 26.f;
 
 // The star a drag across the sky is over.
-inline int NearestStar(const std::vector<Pt>& stars, float scroll, float x, float y, int current)
+inline int NearestStar(const std::vector<Pt>& stars, float x, float y, int current)
 {
   int best = -1;
   float bestD = 1.0e12f;
   for (std::size_t i = 0; i < stars.size(); ++i)
   {
-    const float d = std::hypot(x - stars[i].x, (y + scroll - stars[i].y) * 1.2f)
-                    - (static_cast<int>(i) == current ? kSweepHold : 0.f);
+    const float d =
+      std::hypot(x - stars[i].x, (y - stars[i].y) * 1.2f) - (static_cast<int>(i) == current ? kSweepHold : 0.f);
     if (d < bestD)
     {
       bestD = d;
@@ -240,12 +249,12 @@ inline Arc ChannelArc(int index, int count)
   return {from + gap, from + seg - gap};
 }
 
-inline int HitChannelArc(const Pt& chosen, float scroll, int count, float x, float y)
+inline int HitChannelArc(const Pt& chosen, int count, float x, float y)
 {
   if (count < 1)
     return -1;
   const float dx = x - chosen.x;
-  const float dy = y - (chosen.y - scroll - 2.f);
+  const float dy = y - (chosen.y - 2.f);
   const float d = std::sqrt(dx * dx + dy * dy);
   if (d < kRingRadius - 10.f || d > kRingRadius + 12.f)
     return -1;
@@ -255,15 +264,15 @@ inline int HitChannelArc(const Pt& chosen, float scroll, int count, float x, flo
   return std::clamp(static_cast<int>((angle - kRingStart) / (kRingSpan / static_cast<float>(count))), 0, count - 1);
 }
 
-inline Box EditButton(const Pt& chosen, float scroll)
+inline Box EditButton(const Pt& chosen)
 {
-  const float y = chosen.y - scroll + 75.f;
+  const float y = chosen.y + 75.f;
   return {chosen.x - 26.f, y - 11.f, chosen.x - 2.f, y + 11.f};
 }
 
-inline Box DeleteButton(const Pt& chosen, float scroll)
+inline Box DeleteButton(const Pt& chosen)
 {
-  const float y = chosen.y - scroll + 75.f;
+  const float y = chosen.y + 75.f;
   return {chosen.x + 2.f, y - 11.f, chosen.x + 26.f, y + 11.f};
 }
 

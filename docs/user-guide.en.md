@@ -31,7 +31,7 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 1. **Connect your guitar.** In the standalone app, open Settings (the gear, top right), stay on **SIGNAL** and click **Audio & MIDI devices...**. Pick your audio interface, one mono input for the guitar, and your outputs. In a DAW, put VoLum on a track that records your guitar.
 2. **Play.** VoLum opens on PLAY with five Sounds ready on programs 0 to 4. Click one, or step through them with the arrow keys or a MIDI foot controller.
 3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp on the star map, then a channel and a cab.
-4. **Add pedals and effects.** Every pedal has its place on the line below the map: in front of **AMP** the pedals, behind it chorus, delay, reverb and tremolo. Click its power switch to turn it on, click the pedal to set it up.
+4. **Add pedals and effects.** Every pedal has its own column below the map: on the left the pedals in front of the amp, on the right chorus, delay, reverb and tremolo. Click a pedal's name to turn it on, then drag the stars below it.
 5. **Save the tone.** Click **SAVE** in the header or press **Ctrl+S**, type a name and press Enter. Back in PLAY, **+ Add this sound** puts it on the next free program number.
 
 ## The BUILD Screen
@@ -43,39 +43,37 @@ BUILD is where you make a tone.
 1. **Star map:** every amp is a star. Left is clean, right is high gain; the lower half is vintage, the upper half modern. **FACTORY** shows the 15 bundled amps, **CUSTOM** your own.
 2. **The chosen amp:** its picture, its name and an arc for each channel around it. Click an arc to change the channel.
 3. **KEEP PEDALS:** keeps all pedals and effects while you try other amps. **A/B** beside it goes back to the amp you had before, and forth again with the next click, also between a bundled amp and one of your own.
-4. **Signal line:** your guitar runs from **IN** on the left through the pedals, the amp and the effects to **OUT** on the right. Everything on the line is on screen all the time, with its power switch, its mode and one dot you can drag. A mode or pedal name with a small arrow opens its list right there.
-5. **The open section:** one section is open and shows all its settings. Click another one to open it (or press `1`, `2`, `3`).
+4. **The amp:** the strip below the map holds everything the chosen amp has: channel, cab, levels, noise gate, tone and **DUAL AMP**.
+5. **The signal line:** your guitar runs from **IN** on the left through the four pedals, up through the amp, and through the four effects to **OUT** on the right. Every pedal shows what it does to your signal, its modes and all its settings. Nothing opens or closes: amp, pedals and effects stay on screen together.
 6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
 7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
 
 The preset name sits in the middle of the header, with `<` and `>` to step through presets.
 
-**Gold dots:** an effect shows what it does as a picture, and the gold dots in it are its settings. Drag a dot; the value moves with it. Many dots hold two settings: pull sideways for one, up or down for the other. Arrows at the dot show the ways it goes, and one pull only ever changes one setting. The mouse wheel and a double-click (reset) act on the one that is lit. Each setting also has its own label with name and value: drag it, turn it with the wheel or double-click it. `Shift` or `Ctrl` makes a drag finer. Everything stays editable while the pedal is off.
+**Every setting is a star:** it has its name on the left, its value on the right and a star on a line below. Drag anywhere in the row: right is more, left is less, and nothing else changes. The mouse wheel turns it, a double-click resets it, and `Shift` or `Ctrl` makes a drag finer. Click a setting and press `Enter` to type an exact value. All of this also works while the pedal is off.
 
-**Look before you click:** rest the pointer on a closed section and a small card lists its settings. With the pointer on its dot, a line below the section shows at once what the dot changes and the value, also while you drag.
+**See what a sound changes:** the stars of a pedal form a small constellation. When you pick another amp or preset, every star glides to its new place and the picture above changes with it, so you see at once what is different.
 
 ### Each Amp Remembers Its Rig
 
-VoLum remembers cab, channel, knobs, PRE pedals, POST effects and Dual Amp separately for every amp. Switch back to an amp and everything is where you left it.
+VoLum remembers cab, channel, settings, PRE pedals, POST effects and Dual Amp separately for every amp. Switch back to an amp and everything is where you left it.
 
-To keep the same pedals or effects while you try different amps, click **KEEP PEDALS** on the map, or the **lock** above the PRE or the POST half of the line to keep just that half. A **Store** arrow appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
+To keep the same pedals or effects while you try different amps, click **KEEP PEDALS** on the map, or the **lock** beside **PRE** or **POST** to keep just that half. A **Store** arrow appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
 
 ## Amps And Cabs
 
-Click a star, or drag across the sky: the amp nearest to the pointer is chosen and loads when you stop. Every amp keeps its place on the map; the stars beside the chosen one only step aside a little. `Up` / `Down` walk through all amps from clean to high gain, then through your own. A rough guide:
+Click a star, or drag across the sky: the amp nearest to the pointer is chosen and loads when you stop. Every amp keeps its place on the map; the stars beside the chosen one only step aside a little. `Up` / `Down` walk through all amps from clean to high gain, then through your own from left to right. A rough guide:
 
 - **Clean, blues and boutique:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat.
 - **Vintage and classic-rock crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
 - **Modern and high gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
 - **Do-it-all:** Ampete One pairs an American and a British voice in one amp.
 
-**Channels:** every amp has two to six channels, one per captured gain setting. Click its number in the AMP section, click an arc around the star, or press `Left` / `Right`.
+**Channels:** every amp has two to six channels, one per captured gain setting. Click its number in the amp strip, click an arc around the star, or press `Left` / `Right`.
 
 **Cabs:** **No Cab** (the amp alone), **G12**, **G65**, **V30**, or **Custom IR** for your own cabinet (see [Custom IRs](#custom-irs)). `S` / `Shift+S` step through No Cab, G12, G65 and V30 (pick Custom IR with its own button).
 
-**Knobs:** **INPUT**, **GATE** (noise gate), **BASS**, **MID**, **TREBLE** and **OUTPUT**. **OUTPUT** fully down (`−∞`) mutes the amp.
-
-In the AMP section INPUT, GATE and OUTPUT are the upright sliders, and the curve in the middle is the tone: pull its three dots up or down.
+**Settings:** **INPUT**, **GATE** (noise gate), **BASS**, **MID**, **TREBLE** and **OUTPUT**. **OUTPUT** fully down (`−∞`) mutes the amp. The two lamps switch the noise gate and the tone controls (**EQ**) on and off.
 
 All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer struggles, try **LITE** in [Settings](#signal-tab).
 
@@ -83,13 +81,13 @@ All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer stru
 
 ![VoLum PRE section](user-guide-pre.png)
 
-PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. They are the first four sections of the line. The power switch turns a pedal on or off without opening it; a click anywhere else opens it (or press `1`, then `Left` / `Right`). `Space` (`B` in a plug-in) switches the open one.
+PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. They are the four columns on the left. Click a pedal's name or its picture to turn it on or off, like stepping on it. With the keyboard, `1` goes to PRE, `Left` / `Right` to the next pedal, and `Space` (`B` in a plug-in) switches it.
 
 ### Pitch
 
 ![VoLum Pitch pedal in Transpose mode](user-guide-pitch-transpose.png)
 
-Pick **TRANSPOSE** or **OCTAVER** (the default).
+Click **TRANSPOSE** or **OCTAVER** (the default).
 
 - **TRANSPOSE** shifts your whole signal for drop tunings. **SEMI** goes from −12 to +7 semitones (starts at −2), **MIX** blends in your dry tone, **LEVEL** sets the output. **INSTANT** (default) is for single notes and leads, with the lowest latency; **POLY** is for chords, with a little more latency.
 - **OCTAVER** adds octaves and follows chords. **OCT DN**, **OCT UP** and **DRY** set the levels of octave down, octave up and your own note; **LEVEL** sets the output. **VINTAGE** is gritty and darker, **MODERN** stays clean.
@@ -104,17 +102,17 @@ Pick **TRANSPOSE** or **OCTAVER** (the default).
 
 ![VoLum PRE pedal capture menu](user-guide-pre-pedal.png)
 
-**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click an empty slot and the list opens. To change the pedal, click its name. Your own pedals appear under **CUSTOM**.
+**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click an empty slot and the list opens. To change the pedal, click the button with its name. Your own pedals appear under **CUSTOM**.
 
 Good starting points: Nuke, Bender, Myth or Mash for clean amps, Revival Drive at the edge of breakup, Klon, TS, TS+ or Fatbee for mid and high gain.
 
-The knobs are **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** and **LEVEL**.
+The settings are **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** and **LEVEL**.
 
 ## POST Effects
 
 ![VoLum POST section](user-guide-post.png)
 
-POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. They are the last four sections of the line. The power switch turns an effect on or off without opening it, and its mode name opens the list of modes. Click anywhere else to open it (or press `3`, then `Left` / `Right`). Each mode remembers its own knob settings.
+POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. They are the four columns on the right (`3` on the keyboard). A click on the name or the picture turns an effect on or off. Every mode is a word below the picture: click it and it plays. Each mode remembers its own settings.
 
 ### Chorus
 
@@ -127,18 +125,18 @@ Chorus runs right after the amp and cab, before Delay, Reverb and Tremolo.
 - **CLEAR:** a wide Dimension-style chorus that stays in tune in mono.
 - **ENSEMBLE** (default): an 80s rack chorus spread across left, centre and right.
 
-The knobs are **RATE**, **DEPTH**, **TONE**, **WIDTH** (0% is mono) and **MIX**.
+The settings are **RATE**, **DEPTH**, **TONE**, **WIDTH** (0% is mono) and **MIX**.
 
 ### Delay
 
-Pick **DIGITAL**, **ANALOG** or **REVERSE**. The knobs are **TIME**, **FEEDBACK**, **MIX**, **TONE**, plus **GRIT**, **WEAR** or **BLOOM** for the mode's character.
+Pick **DIGITAL**, **ANALOG** or **REVERSE**. The settings are **TIME**, **FEEDBACK**, **MIX**, **TONE**, plus **GRIT**, **WEAR** or **BLOOM** for the mode's character.
 
 - **PING-PONG** (Digital and Analog) bounces the repeats between left and right. They sound a little quieter than the plain delay.
-- **TEMPO SYNC** turns **TIME** into a note **DIVISION**: 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
+- **SYNC** locks the delay to the tempo and turns **TIME** into a **NOTE** length: 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
 
 ### Reverb
 
-Pick **HALL**, **PLATE** or **OKTAVERB**. The knobs are **MIX**, **DECAY**, **TONE** and **PRE-DLY**. **OKTAVERB** adds a pitch-shifted shimmer (**HALO**, **SHIMMER** or **BLOOM**) and an **INTENSITY** knob.
+Pick **HALL**, **PLATE** or **OKTAVERB**. The settings are **MIX**, **DECAY**, **TONE** and **PRE-DLY**. **OKTAVERB** adds a pitch-shifted shimmer (**HALO**, **SHIMMER** or **BLOOM**) and its **INTENSITY**.
 
 ### Tremolo
 
@@ -150,7 +148,7 @@ Tremolo runs last, so it pulses everything, reverb included.
 - **BIAS:** a smooth, even pulse.
 - **HARMONIC:** lows and highs pulse in turn; **X-OVER** sets where they split.
 
-The knobs are **RATE**, **DEPTH**, **SHAPE** (smooth to square) and **MIX**. **TEMPO SYNC** works like the delay's.
+The settings are **RATE**, **DEPTH**, **SHAPE** (smooth to square) and **MIX**. **SYNC** works like the delay's.
 
 ### Tempo
 
@@ -162,14 +160,14 @@ Delay and Tremolo share one tempo. In a DAW they follow the song; in the standal
 
 Dual Amp plays two amps at once: **MAIN** and **SUPPORT**.
 
-1. Open the AMP section (`2`).
-2. Click the **Dual Amp** button at its top right, or press `Space` (`B` in a plug-in).
-3. The map now says **Choose support amp**: click the star of the second amp. You can also click **CHOOSE SUPPORT** and pick from a list; **(none)** in that list empties the side again.
-4. Click **MAIN** or **SUPPORT** (or press `Tab`) to choose which amp you edit. The star map follows: with SUPPORT open, a star changes the SUPPORT amp.
+1. Click **DUAL AMP** at the right end of the amp strip. With the keyboard, press `2`, then `Space` (`B` in a plug-in).
+2. The map now says **Pick a star for SUPPORT**: click the star of the second amp. If this amp already had a partner, it comes back, and the next star you click changes the partner, never the MAIN amp.
+3. **CHANGE MAIN / SUPPORT** above the map shows which amp the stars change. Click the other word to switch, click **MAIN** or **SUPPORT** in the amp strip, or press `Tab`. The strip then shows that amp's channel, cab and settings.
+4. For a list instead of the map, click **SUPPORT** in the amp strip once more; **(none)** in that list empties the side again.
 
-MAIN is brass, SUPPORT is teal, on the map and on the line. Each side has its own channel, cab or IR and knobs. The two dots on the line between **L** and **R** are their **PAN**. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
+MAIN is brass, SUPPORT is teal, on the map and in the amp strip. Each side has its own channel, cab or IR and settings. The flags **M** and **S** between **L** and **R** are their **PAN**: drag them sideways. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
 
-An amp in use that is on the other page of the map, or scrolled out of sight, shows its picture and name at the top right of the map. Click it to edit that amp or to go to its star.
+An amp in use that is on the other page of the map, or panned out of sight, shows its picture and name at the top right of the map. Click it to edit that amp or to go to its star.
 
 SUPPORT has a **Ø** (polarity) button, on by default. If a pair sounds thin or hollow, toggle it.
 
@@ -321,7 +319,7 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
 4. Click **Save amp**.
 
-Your amps are on the **CUSTOM** page of the star map. Choose one, then use the pen and the bin below its name to edit or delete it.
+Your amps have a sky of their own, the **CUSTOM** page of the star map. Amps whose names begin with the same word, such as "Mesa Clean" and "Mesa Lead", form a constellation with that name. When the sky is wider than the window, turn the mouse wheel or drag the bar below it. Choose an amp, then use the pen and the bin below its name to edit or delete it.
 
 ### Custom IRs
 
@@ -329,7 +327,7 @@ Your amps are on the **CUSTOM** page of the star map. Choose one, then use the p
 
 A custom IR replaces the cab, so the current channel needs a No Cab capture. Every bundled amp has one; on a custom amp, use a channel with a file that starts with `AMP`, `DI` or `DIRECT`. On other channels the Custom IR button is greyed out.
 
-1. Click **Custom IR** in the cab row of the AMP section.
+1. Click **Custom IR** in the amp strip.
 2. Click **Manage custom IRs...**, then **+ Import IR (.wav)**.
 3. Pick the IR from the **Custom IR** menu.
 
@@ -502,23 +500,23 @@ Keys work when no text box is open.
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` / `3` | Open PRE / AMP / POST |
+| `1` / `2` / `3` | Go to PRE / AMP / POST |
 | `Up` / `Down` | Next cleaner / next heavier amp |
 | `Left` / `Right` | AMP: previous / next channel. PRE and POST: previous / next pedal |
 | `Tab` / `Shift+Tab` | Next / previous pedal; in Dual Amp, MAIN / SUPPORT |
 | `S` / `Shift+S` | Next / previous cab |
-| `Enter` | Select a knob |
+| `Enter` | Select a setting |
 | `Space` (standalone), `B` (plug-in) | Switch the selected pedal on or off; in AMP, Dual Amp |
 
-**Selected knob**
+**Selected setting**
 
 | Key | Action |
 | --- | --- |
-| `Up` / `Down` | Turn the knob (`Shift` for small steps) |
-| `Left` / `Right` | Select the previous / next knob |
+| `Up` / `Down` | More / less (`Shift` for small steps) |
+| `Left` / `Right` | Select the previous / next setting |
 | `Enter` | Type an exact value |
 | `Delete` / `Backspace` | Reset to default |
-| `Esc` | Deselect the knob |
+| `Esc` | Deselect the setting |
 
 **PLAY**
 

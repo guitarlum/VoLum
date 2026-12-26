@@ -103,8 +103,7 @@ enum ECtrlTags
   kCtrlTagInputCalibrationLevel,
   kCtrlTagVoLumUpdateBadge,
   kCtrlTagVoLumAtlasMap,
-  kCtrlTagVoLumLineMove,
-  kCtrlTagVoLumModeMenu,
+  kCtrlTagVoLumAmpStrip,
   kCtrlTagVoLumSpeakerRow,
   kCtrlTagVoLumKeyboardHint,
   kCtrlTagVoLumFooter,
@@ -140,8 +139,8 @@ enum ECtrlTags
 
 // Every anchored dropdown. Whatever opens, closes or checks "a dropdown" walks
 // this list; a copy that missed one left the IR menu clickable over PLAY.
-inline constexpr int kVoLumDropdownTags[] = {kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu,
-                                             kCtrlTagVoLumSupportAmpMenu, kCtrlTagVoLumModeMenu};
+inline constexpr int kVoLumDropdownTags[] = {
+  kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu, kCtrlTagVoLumSupportAmpMenu};
 
 enum EMsgTags
 {
@@ -162,10 +161,10 @@ enum EMsgTags
 // restore, GetUI() and iPlug's Send*FromDelegate helpers do not reach the editor for it.
 using VolumHostBase = volum::HostRestoreDelegate<iplug::Plugin, iplug::IEditorDelegate>;
 
-class VoLumLensKnob;
+class VoLumStarRowControl;
 namespace volum::line
 {
-struct AmpLens;
+class LineView;
 }
 
 class NeuralAmpModeler final : public VolumHostBase
@@ -348,14 +347,15 @@ public:
   // lambda); defined in VoLumLayoutBuild.inc.cpp.
   void _BuildVoLumLayout(iplug::igraphics::IGraphics* pGraphics);
   // BUILD's star map and signal line, called from _BuildVoLumLayout; defined in
-  // VoLumNightAtlasMap / Line / Lens.inc.cpp.
+  // VoLumNightAtlasMap / Line / Deck.inc.cpp.
   void _BuildNightAtlas(iplug::igraphics::IGraphics* pGraphics);
   void _AttachAtlasMap(iplug::igraphics::IGraphics* pGraphics);
   void _AttachSignalLine(iplug::igraphics::IGraphics* pGraphics);
-  void _AttachLens(iplug::igraphics::IGraphics* pGraphics, std::array<VoLumLensKnob*, kNumParams>& knobs);
-  void _AttachAmpLens(iplug::igraphics::IGraphics* pGraphics);
-  void _VolumPlaceAmpLens(const volum::line::AmpLens& lens);
+  void _AttachAmpStrip(iplug::igraphics::IGraphics* pGraphics, const std::shared_ptr<volum::line::LineView>& view);
+  void _AttachPedalRows(iplug::igraphics::IGraphics* pGraphics, int section,
+                        const std::shared_ptr<volum::line::LineView>& view);
   void _VolumRefreshBuildView();
+  void _VolumRefreshSignalLine();
   void _VolumHideDropdowns();
   // The amp of a lane as a star of the map: catalog index, or kCustomBase + custom index.
   int _VolumStarOfLane(bool support);
@@ -363,12 +363,10 @@ public:
   bool _VolumPickingSupport();
   void _VolumFocusAmpLane(bool support);
   void _VolumClickAmpLane(bool dualChip, bool supportHalf, const iplug::igraphics::IRECT& anchor);
+  void _VolumToggleDualAmp();
   void _VolumToggleKeepPedals();
   bool _VolumPreSlotEmpty(int slot);
-  void _VolumSetFromLine(int paramIdx, double normalized);
-  void _VolumSetDivision(int paramIdx, int division);
-  void _VolumShowModeMenu(int section, const iplug::igraphics::IRECT& anchor);
-  void _VolumOpenSection(int section);
+  void _VolumFocusSection(int section);
   void _UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx = nullptr);
   void _ToggleVoLumTuner();
   void _ToggleVoLumMetronomePanel();
@@ -660,12 +658,7 @@ private:
   // The delay AGE knob is renamed per mode (GRIT/WEAR/BLOOM) and picks up a per-mode
   // tooltip explaining what it actually does in that mode.
   // All pointers are non-owning views into the IGraphics tree; nullptr until UI is attached.
-  VoLumLensKnob* mVolumDelayAgeKnob = nullptr;
-  // Tremolo tempo-sync DIVISION stepper (shown in the RATE slot when Sync is on).
-  // Non-owning view; refreshed from kTremoloDivision in _UpdateVoLumLayout.
-  class VoLumChannelStepControl* mVolumTremoloDivStep = nullptr;
-  // Delay tempo-sync DIVISION stepper (shown in the TIME slot when Sync is on).
-  class VoLumChannelStepControl* mVolumDelayDivStep = nullptr;
+  VoLumStarRowControl* mVolumDelayAgeKnob = nullptr;
   std::vector<std::string> mVolumChannelFiles;
   std::vector<std::string> mVolumChannelLabels;
   std::vector<std::string> mVolumSupportChannelFiles;

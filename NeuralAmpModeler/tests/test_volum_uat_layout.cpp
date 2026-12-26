@@ -836,7 +836,7 @@ TEST_CASE("PLAY rail follows the LIVE slot instead of pinning it")
   CHECK(play.find("mCurTip") != std::string::npos);
 }
 
-TEST_CASE("BUILD status row shares one line under the sections, status left and hint right")
+TEST_CASE("BUILD status row shares one line under the pedals, status left and hint right")
 {
   const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");
   const std::string footer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
@@ -847,9 +847,9 @@ TEST_CASE("BUILD status row shares one line under the sections, status left and 
   REQUIRE(hintClass != std::string::npos);
   const std::string footerBody = footer.substr(footerClass, 3400);
   const std::string hintBody = hint.substr(hintClass, 1200);
-  // Clear of the sections above, inside the window, and clear of each other: a long
+  // Clear of the pedals above, inside the window, and clear of each other: a long
   // capture name must not run into the shortcuts.
-  CHECK(volum::line::kStatusT >= volum::line::kSectionB);
+  CHECK(volum::line::kStatusT >= volum::line::kColumnB);
   CHECK(volum::line::kStatusB <= 600.f);
   CHECK(layout.find("VoLumFooterControl(IRECT(volum::line::kLineL, kStatusT, 290.f, kStatusB))") != std::string::npos);
   CHECK(layout.find("VoLumKeyboardHintControl(IRECT(290.f, kStatusT, volum::line::kLineR, kStatusB))")

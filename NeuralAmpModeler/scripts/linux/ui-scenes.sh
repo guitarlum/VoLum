@@ -413,7 +413,7 @@ capture_all() {
     run_scene "$scale" signal "" "key h" || fail "scene signal-s$scale"
     run_scene "$scale" system "" "key h" "click 600 113" || fail "scene system-s$scale"
     run_scene "$scale" tuner "" "key t" || fail "scene tuner-s$scale"
-    run_scene "$scale" custom "" "click 111 64" "click 174 118" "click 160 229" || fail "scene custom-s$scale"
+    run_scene "$scale" custom "" "click 111 64" "click 501 175" "click 487 253" || fail "scene custom-s$scale"
     run_scene "$scale" pack "" "key h" "click 600 113" "click 525 346" || fail "scene pack-s$scale"
   done
   for scale in $SCALES; do
@@ -717,9 +717,9 @@ host_text() {
   drive "click 743 22" || { fail "text entry: no editor window"; return; }
   sleep 0.8
   # CUSTOM page, its first amp, then the pen under the chosen star.
-  drive "click 111 64" "click 174 118" || { fail "text entry: no editor window"; return; }
+  drive "click 111 64" "click 501 175" || { fail "text entry: no editor window"; return; }
   sleep 0.4
-  drive "click 160 229" || { fail "text entry: no editor window"; return; }
+  drive "click 487 253" || { fail "text entry: no editor window"; return; }
   sleep 0.8
   CAP="$work/home/.local/share/VoLum/capture"
   grab reaper-text-builder || true
@@ -786,9 +786,9 @@ host_red() {
   if reaper_session "$work" ""; then
     drive "click 743 22" || true
     sleep 0.8
-    drive "click 111 64" "click 174 118" || true
+    drive "click 111 64" "click 501 175" || true
     sleep 0.4
-    drive "click 160 229" || true
+    drive "click 487 253" || true
     sleep 0.8
     drive "click 200 121" || true
     sleep 0.6

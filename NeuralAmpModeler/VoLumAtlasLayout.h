@@ -108,6 +108,8 @@ inline constexpr float kArtHalf = 20.f; // what a small star fills
 inline constexpr float kStarGap = 58.f; // between two small stars
 inline constexpr float kRingGap = 25.f; // between a small star's centre and the ring
 inline constexpr float kPartnerHalf = kPartnerRing + 2.f;
+inline constexpr float kPartnerPlateHalf = 48.f;
+inline constexpr float kPartnerTop = 125.f; // its plate still fits above its ring
 inline constexpr float kRowB = 77.f; // the button row and the chips end here
 
 // From the pinned star outwards, everybody stays behind the one before.
@@ -156,15 +158,16 @@ inline std::vector<Pt> LayoutFactory(int chosen, int partner, float rowR)
     p[of(i)].y += (home[of(i)].y - p[of(i)].y) * share;
   };
 
+  constexpr int kSettle = 70; // the last passes only make room
   for (int pass = 0; pass < 90; ++pass)
   {
     if (chosen >= 0)
-      draw(chosen, 0.25f);
+      draw(chosen, pass < kSettle ? 0.25f : 0.f);
     for (int i = 0; i < kFactoryCount; ++i)
     {
       if (i == chosen)
         continue;
-      draw(i, 0.08f);
+      draw(i, pass < kSettle ? 0.08f : 0.f);
       Pt& q = p[of(i)];
       const bool big = i == partner;
       if (chosen >= 0)
@@ -179,7 +182,7 @@ inline std::vector<Pt> LayoutFactory(int chosen, int partner, float rowR)
         if (d < need)
           Push(q, c, dx * (need - d) / d, dy * (need - d) / d, share);
         // ... and of the name plate.
-        const float room = big ? kPartnerHalf : kArtHalf + 3.f;
+        const float room = big ? kPartnerHalf + 6.f : kArtHalf + 3.f;
         const Box plate = ChosenPlate(c, kHomes[chosen].plate, false);
         dx = q.x - std::clamp(q.x, plate.L, plate.R);
         dy = q.y - 4.f - std::clamp(q.y - 4.f, plate.T, plate.B);
@@ -188,6 +191,14 @@ inline std::vector<Pt> LayoutFactory(int chosen, int partner, float rowR)
           q.x += q.x < c.x ? -4.f : 4.f;
         else if (d < room)
           Push(q, c, dx * (room - d) / d, dy * (room - d) / d, share);
+        // The partner's own plate goes under its star: beside the chosen amp's, not on it.
+        if (big)
+        {
+          const Box own = PartnerPlate(q, kPartnerPlateHalf);
+          const float into = std::min(own.R, plate.R) - std::max(own.L, plate.L) + 4.f;
+          if (into > 0.f && into < kPartnerPlateHalf && own.T < plate.B && plate.T < own.B)
+            Push(q, c, q.x < c.x ? -into : into, 0.f, share);
+        }
       }
       for (int j = 0; j < kFactoryCount; ++j)
       {
@@ -208,13 +219,16 @@ inline std::vector<Pt> LayoutFactory(int chosen, int partner, float rowR)
       if (i == chosen)
       {
         q.x = std::clamp(q.x, kMapL + kRingRadius + 9.f, kMapR - kRingRadius - 6.f);
-        const bool byClean = ChosenPlate(q, kHomes[chosen].plate, false).L < kCleanWord.R;
-        q.y = std::clamp(q.y, highest(q.x, kRingRadius), (byClean ? kCleanWord.T : 318.f) - kPlateB);
+        const Box plate = ChosenPlate(q, kHomes[chosen].plate, false);
+        const bool byWord = plate.L < kCleanWord.R || plate.R > kHighGainWord.L;
+        q.y = std::clamp(q.y, highest(q.x, kRingRadius), (byWord ? kCleanWord.T : 318.f) - kPlateB);
       }
       else if (i == partner)
       {
         q.x = std::clamp(q.x, 52.f, 846.f);
-        q.y = std::clamp(q.y, highest(q.x, kPartnerHalf), 244.f);
+        // Right above the chosen amp there is no height to spare, and its plate goes beside it.
+        const bool above = chosen >= 0 && std::fabs(q.x - p[of(chosen)].x) < kPartnerHalf * 0.5f;
+        q.y = std::clamp(q.y, std::max(highest(q.x, kPartnerHalf), above ? kPartnerTop - 10.f : kPartnerTop), 246.f);
       }
       else
       {
@@ -226,137 +240,6 @@ inline std::vector<Pt> LayoutFactory(int chosen, int partner, float rowR)
     KeepOrder(p, pin, EraOrder(), 2.f, [](Pt& q) -> float& { return q.y; });
   }
   return p;
-}
-
-// --- The custom page ------------------------------------------------------------------
-// A loose grid in library order. A row opens up for the chosen amp and the partner: the
-// rows below move down and the stars beside them move apart. Every amp keeps its row and
-// its place in it, so nothing has to be found again after a choice.
-
-inline constexpr int kCustomColumns = 8;
-inline constexpr float kCustomStepX = 104.f;
-inline constexpr float kCustomStepY = 82.f;
-
-// Cell 0 is the "Add amp" ring; custom amps fill the cells after it. The ring sits a
-// little further left, clear of the first amp when that one is chosen.
-inline Pt CustomCell(int cell)
-{
-  constexpr float kFirstY = 118.f;
-  if (cell == 0)
-    return {54.f, kFirstY};
-  const int col = cell % kCustomColumns;
-  const int row = cell / kCustomColumns;
-  return {70.f + static_cast<float>(col) * kCustomStepX + (row % 2 ? 16.f : 0.f),
-          kFirstY + static_cast<float>(row) * kCustomStepY};
-}
-inline Box AddAmpBox(float scroll)
-{
-  const Pt p = CustomCell(0);
-  return {p.x - 32.f, p.y - scroll - 28.f, p.x + 32.f, p.y - scroll + 42.f};
-}
-inline int CustomRow(int index)
-{
-  return (index + 1) / kCustomColumns;
-}
-
-inline std::vector<Pt> CustomBase(int count)
-{
-  std::vector<Pt> base;
-  base.reserve(static_cast<std::size_t>(std::max(0, count)));
-  for (int i = 0; i < count; ++i)
-    base.push_back(CustomCell(i + 1));
-  return base;
-}
-
-inline std::vector<Pt> LayoutCustom(int count, int chosen, int partner)
-{
-  std::vector<Pt> p = CustomBase(count);
-  if (chosen == partner || partner >= count)
-    partner = -1;
-  if (chosen >= count)
-    chosen = -1;
-
-  enum class Size
-  {
-    Star,
-    Partner,
-    Chosen
-  };
-  const auto size = [&](int i) { return i == chosen ? Size::Chosen : (i == partner ? Size::Partner : Size::Star); };
-  // Between two neighbours: rings, plates and names of both stay apart.
-  const auto gap = [&](int a, int b) {
-    const Size s = std::max(size(a), size(b));
-    const Size t = std::min(size(a), size(b));
-    if (s == Size::Chosen)
-      return t == Size::Partner ? 166.f : 120.f;
-    // Eight in a row with both enlarged amps among them: every pixel counts.
-    return s == Size::Partner ? 98.f : 94.f;
-  };
-  const auto leftmost = [&](int i) { return i == 0 ? 168.f : (size(i) == Size::Star ? 54.f : 78.f); };
-  const auto rightmost = [&](int i) { return size(i) == Size::Star ? 836.f : 812.f; };
-
-  float down = 0.f;
-  for (int row = 0; row <= CustomRow(count - 1) && count > 0; ++row)
-  {
-    const int first = std::max(0, row * kCustomColumns - 1);
-    const int last = std::min(count, (row + 1) * kCustomColumns - 1) - 1;
-    const auto here = [&](int i) { return i >= first && i <= last; };
-    for (int i = first; i <= last; ++i)
-      p[static_cast<std::size_t>(i)].y += down;
-    if (!here(chosen) && !here(partner))
-      continue;
-
-    // An enlarged star hangs a little lower: its ring clears the row above.
-    if (here(partner))
-      p[static_cast<std::size_t>(partner)].y += 20.f;
-    if (here(chosen))
-      p[static_cast<std::size_t>(chosen)].y += 36.f;
-    down += here(chosen) ? 75.f : 50.f;
-
-    const auto x = [&](int i) -> float& { return p[static_cast<std::size_t>(i)].x; };
-    const int pin = here(chosen) ? chosen : partner;
-    x(pin) = std::clamp(x(pin), leftmost(pin), rightmost(pin));
-    for (int i = pin + 1; i <= last; ++i)
-      x(i) = std::max(x(i), x(i - 1) + gap(i - 1, i));
-    for (int i = pin - 1; i >= first; --i)
-      x(i) = std::min(x(i), x(i + 1) - gap(i, i + 1));
-    for (int i = last; i >= first; --i)
-      x(i) = std::min(x(i), i == last ? rightmost(i) : std::min(rightmost(i), x(i + 1) - gap(i, i + 1)));
-    for (int i = first; i <= last; ++i)
-      x(i) = std::max(x(i), i == first ? leftmost(i) : std::max(leftmost(i), x(i - 1) + gap(i - 1, i)));
-  }
-  return p;
-}
-
-// Where the stars of a page lie. `chosen` and `partner` index into the page, -1 means
-// that amp is not on it.
-inline std::vector<Pt> LayoutStars(bool customPage, int count, int chosen, int partner, float rowR = kCompare.R)
-{
-  return customPage ? LayoutCustom(count, chosen, partner) : LayoutFactory(chosen, partner, rowR);
-}
-
-// How far the custom page scrolls: names, plates and buttons of the last rows included.
-inline float CustomMaxScroll(const std::vector<Pt>& stars, int chosen, int partner = kNoStar)
-{
-  float bottom = 0.f;
-  for (std::size_t i = 0; i < stars.size(); ++i)
-  {
-    const bool big = static_cast<int>(i) == chosen;
-    const bool mid = static_cast<int>(i) == partner;
-    bottom = std::max(bottom, stars[i].y + (big ? kCustomPlateB + 8.f : (mid ? 80.f : 52.f)));
-  }
-  return std::max(0.f, bottom - kMapB);
-}
-
-inline float ScrollToShow(float starY, float scroll, float maxScroll)
-{
-  const float top = starY - kRingRadius - 8.f - kCustomClipT;
-  const float bottom = starY + kCustomPlateB + 8.f - kMapB;
-  if (scroll > top)
-    scroll = top;
-  if (scroll < bottom)
-    scroll = bottom;
-  return std::clamp(scroll, 0.f, std::max(0.f, maxScroll));
 }
 
 } // namespace volum::atlas

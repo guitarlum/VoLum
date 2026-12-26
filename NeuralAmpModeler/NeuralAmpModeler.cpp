@@ -54,8 +54,11 @@
 #include "VoLumPlaySurface.h"
 #include "VoLumPackOverlay.h"
 #include "VoLumAtlasMap.h"
-#include "VoLumLensTips.h"
-#include "VoLumSignalLine.h"
+#include "VoLumAmpStrip.h"
+#include "VoLumDeckButtons.h"
+#include "VoLumPedalColumn.h"
+#include "VoLumSettingTips.h"
+#include "VoLumStarRow.h"
 #include "VoLumWriteDebounce.h"
 
 using namespace iplug;
@@ -170,7 +173,7 @@ const IVStyle volumStyle = IVStyle{true,
                                    DEFAULT_SHADOW_OFFSET,
                                    DEFAULT_WIDGET_FRAC,
                                    DEFAULT_WIDGET_ANGLE};
-// Label and value stay off: VoLumLensKnob draws its own, and a visible value would open the
+// Label and value stay off: VoLumStarRowControl draws its own, and a visible value would open the
 // framework's text prompt instead of VoLum's exact entry.
 const IVStyle volumKnobStyle =
   volumStyle.WithShowLabel(false).WithShowValue(false).WithDrawFrame(false).WithWidgetFrac(0.75f).WithColor(
@@ -2841,5 +2844,5 @@ void NeuralAmpModeler::_UpdateMeters(sample** inputPointer, sample** outputPoint
 #include "VoLumLayoutBuild.inc.cpp"
 #include "VoLumNightAtlasMap.inc.cpp"
 #include "VoLumNightAtlasLine.inc.cpp"
-#include "VoLumNightAtlasLens.inc.cpp"
+#include "VoLumNightAtlasDeck.inc.cpp"
 #include "VoLumUpdateCheck.inc.cpp"

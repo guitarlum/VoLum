@@ -1115,7 +1115,7 @@ function Test-SaveDialog {
   $settings | Add-Member -NotePropertyName volumUiMode -NotePropertyValue "build" -Force
   $settings | ConvertTo-Json -Depth 60 | Set-Content $settingsPath -Encoding UTF8
   Remove-Item $logPath -Force -ErrorAction SilentlyContinue
-  $preKnob = @(215, 433)   # COMP INPUT, its handle in the section that key 1 opens
+  $preKnob = @(173, 484)   # COMP INPUT, the first row of its column
   $build = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
     $h = [VoLumE2eUi]::PlugWindow($proc.MainWindowHandle)
@@ -1184,7 +1184,7 @@ function Test-SaveDialog {
 
   # One-slot rail: Add sits under the thumb (VoLumPlaySurface AddRect), centre ~803,161.
   $railAdd = @(803, 161)
-  $preKnob = @(215, 433)   # COMP INPUT once key 1 opened it (same as BUILD Ctrl+S case)
+  $preKnob = @(173, 484)   # COMP INPUT (same as BUILD Ctrl+S case)
   $named = "factory add sound"
   $factory = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
@@ -1288,7 +1288,7 @@ function Invoke-SaveOnLiveSwitch {
 
   $presetsBefore = (Get-PresetRows (Read-Json $contentPath)).Count
   Remove-Item $logPath -Force -ErrorAction SilentlyContinue
-  $preKnob = @(215, 433)   # COMP INPUT once key 1 opened it
+  $preKnob = @(173, 484)   # COMP INPUT
   $tweak = [bool]$TweakThenPlay
   $run = Invoke-VoLumRun -SandboxRoot $sandbox -SettleSec 7 -Drive {
     param($proc)
@@ -2382,14 +2382,14 @@ function Test-Midi {
 #
 # VOLUM_IMPORT_OPEN_PATHS stands in for the native multi-select Open dialog
 # (VoLumHarnessEnv.h). Canvas coordinates (900x600, BUILD): Custom IR cab
-# (545, 393); its menu's only row on an empty library is Manage (first row
-# ~(545, 415)); the capture name under NAM 1 (143, 523) opens the pedal chooser,
-# whose last row is Manage (210, 558) with no custom pedals; the Manage panel's
+# (588, 340); its menu's only row on an empty library is Manage (first row
+# ~(620, 370)); the pedal name in the NAM 1 column (262, 462) opens the pedal chooser,
+# whose last row is Manage (310, 428) with no custom pedals; the Manage panel's
 # Import button spans y 161-189 (VoLumCustomOverlay.h PanelRect / DrawManage).
 # --------------------------------------------------------------------------
 $script:ImportUi = @{
-  irCab = @(545, 393); irManage = @(545, 415)
-  nam1Name = @(143, 523); pedalManage = @(210, 558)
+  irCab = @(588, 340); irManage = @(620, 370)
+  nam1Name = @(262, 462); pedalManage = @(310, 428)
   importBtn = @(450, 175); firstRow = @(300, 216)
 }
 

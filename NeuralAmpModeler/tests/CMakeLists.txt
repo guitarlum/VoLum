@@ -23,6 +23,7 @@ add_executable(NeuralAmpModeler-Tests
   test_volum_user_settings_io.cpp
   test_volum_ui_regressions.cpp
   test_volum_atlas_map.cpp
+  test_volum_atlas_custom.cpp
   test_volum_signal_line.cpp
   test_volum_ui_sync_plan.cpp
   test_volum_host_restore_gate.cpp

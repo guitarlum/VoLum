@@ -1,4 +1,5 @@
-// Night Atlas star map: positions, hit-testing and stepping of BUILD's amp browser.
+// Night Atlas star map: where the bundled amps lie, what the pointer hits and where the names
+// stand. The user's own amps are in test_volum_atlas_custom.cpp.
 
 #include "third_party/doctest.h"
 
@@ -26,11 +27,7 @@ const std::vector<NameWidth> kNameWidths = {{63.1f, 38.7f}, {88.0f, 43.5f}, {67.
 
 std::vector<Pt> Factory(int chosen, int partner = kNoStar, float rowR = kCompare.R)
 {
-  return LayoutStars(false, kFactoryCount, chosen, partner, rowR);
-}
-std::vector<Pt> Custom(int count, int chosen, int partner = kNoStar)
-{
-  return LayoutStars(true, count, chosen, partner);
+  return LayoutFactory(chosen, partner, rowR);
 }
 
 std::vector<float> ZoomsFor(std::size_t count, int chosen, int partner)
@@ -89,7 +86,7 @@ TEST_CASE("atlas: across the map is clean to high gain, up is modern, and no amp
   int looked = 0;
   for (int chosen = -1; chosen < kFactoryCount; ++chosen)
     for (int partner = -1; partner < kFactoryCount; ++partner)
-      for (const float rowR : {kCompare.R, kLaneHint.R, kMapR})
+      for (const float rowR : {kCompare.R, kLaneSwitch.R, kMapR})
       {
         if (chosen >= 0 && partner == chosen)
           continue;
@@ -121,6 +118,7 @@ TEST_CASE("atlas: across the map is clean to high gain, up is modern, and no amp
 TEST_CASE("atlas: a choice only nudges the stars, so an amp is found where it was")
 {
   const auto& home = FactoryBase();
+  int far = 0;
   for (int chosen = 0; chosen < kFactoryCount; ++chosen)
     for (int partner = -1; partner < kFactoryCount; ++partner)
     {
@@ -132,9 +130,12 @@ TEST_CASE("atlas: a choice only nudges the stars, so an amp is found where it wa
       float most = 0.f;
       for (int i = 0; i < kFactoryCount; ++i)
         most = std::max(most, Apart(stars[i], home[i]));
-      CHECK(most <= (partner < 0 ? 34.f : 60.f));
-      CHECK(Apart(stars[chosen], home[chosen]) <= 30.f);
+      // Two amps that lie side by side both grow, so those few pairs need more than a nudge.
+      CHECK(most <= (partner < 0 ? 40.f : 82.f));
+      CHECK(Apart(stars[chosen], home[chosen]) <= (partner < 0 ? 30.f : 49.f));
+      far += most > 60.f ? 1 : 0;
     }
+  CHECK(far <= 8); // of 210
 }
 
 TEST_CASE("atlas: whichever amp is chosen, no star hides another and all stay on the map")
@@ -153,7 +154,7 @@ TEST_CASE("atlas: whichever amp is chosen, no star hides another and all stay on
     for (int i = 0; i < kFactoryCount; ++i)
     {
       CAPTURE(i);
-      CHECK(HitStar(stars, zooms, {}, 0.f, stars[i].x, stars[i].y) == i);
+      CHECK(HitStar(stars, zooms, {}, stars[i].x, stars[i].y) == i);
       if (i != chosen)
       {
         CHECK(Art(stars[i]).L >= kMapL + 14.f);
@@ -202,14 +203,14 @@ TEST_CASE("atlas: with Dual Amp the partner star gets room too")
         continue;
       CAPTURE(chosen);
       CAPTURE(partner);
-      const auto stars = Factory(chosen, partner, kLaneHint.R);
+      const auto stars = Factory(chosen, partner, kLaneSwitch.R);
       const auto zooms = ZoomsFor(stars.size(), chosen, partner);
       CHECK(Apart(stars[partner], stars[chosen]) >= kRingRadius + kPartnerRing - 8.f);
       CHECK(stars[chosen].x - kRingRadius >= kMapL + 8.f);
       CHECK(stars[partner].x - kPartnerRing >= kMapL + 2.f);
       for (int i = 0; i < kFactoryCount; ++i)
       {
-        CHECK(HitStar(stars, zooms, {}, 0.f, stars[i].x, stars[i].y) == i);
+        CHECK(HitStar(stars, zooms, {}, stars[i].x, stars[i].y) == i);
         if (i == chosen || i == partner)
           continue;
         CHECK(Apart(stars[chosen], stars[i]) >= kRingRadius + 11.f);
@@ -224,7 +225,7 @@ TEST_CASE("atlas: with Dual Amp the partner star gets room too")
 
 TEST_CASE("atlas: with Dual Amp both names can be read, whichever two amps are in use")
 {
-  const std::vector<Box> row{kFactoryTab, kCustomTab, kKeepPedals, kCompare, kLaneHint};
+  const std::vector<Box> row{kFactoryTab, kCustomTab, kKeepPedals, kCompare, kLaneSwitch};
   int looked = 0;
   int below = 0;
   for (int chosen = -1; chosen < kFactoryCount; ++chosen)
@@ -234,7 +235,7 @@ TEST_CASE("atlas: with Dual Amp both names can be read, whichever two amps are i
         continue;
       CAPTURE(chosen);
       CAPTURE(partner);
-      const auto stars = Factory(chosen, partner, kLaneHint.R);
+      const auto stars = Factory(chosen, partner, kLaneSwitch.R);
       const float half = kNameWidths[static_cast<std::size_t>(partner)].line * 0.5f + 4.f;
       const Box second = PlacePartnerPlate(stars, chosen, partner, half, row);
       // What the page draws is what PlaceNames keeps the other names away from.
@@ -252,10 +253,13 @@ TEST_CASE("atlas: with Dual Amp both names can be read, whichever two amps are i
         CHECK_FALSE(second.Overlaps(used));
       if (chosen >= 0)
       {
-        CHECK_FALSE(second.Overlaps(ChosenPlate(stars[chosen], kHomes[chosen].plate, false)));
+        const Box plate = ChosenPlate(stars[chosen], kHomes[chosen].plate, false);
+        CHECK_FALSE(second.Overlaps(plate));
         CHECK(RingReach(stars, chosen, second) >= kRingRadius);
+        CHECK(RingReach(stars, partner, plate) >= kPartnerRing); // the other name on this picture
       }
-      CHECK(RingReach(stars, partner, second) >= 20.f); // its own picture stays in sight
+      // Not on its own picture either. Round 3 let 20 px pass here, and two pairs were tight.
+      CHECK(RingReach(stars, partner, second) >= kPartnerRing);
       CHECK(RingReach(stars, partner, second) <= kPartnerRing + 12.f); // and the name belongs to it
       for (int i = 0; i < kFactoryCount; ++i)
         if (i != chosen && i != partner)
@@ -282,6 +286,31 @@ TEST_CASE("atlas: the name plate of an amp in use leaves CLEAN and HIGH GAIN rea
     }
 }
 
+TEST_CASE("atlas: a line between two stars stops at a name and goes on behind it")
+{
+  const Pt left{100.f, 100.f};
+  const Pt right{200.f, 100.f};
+  using Parts = std::vector<std::pair<float, float>>;
+  CHECK(ClearParts(left, right, {}) == Parts{{0.f, 1.f}});
+  CHECK(ClearParts(left, right, {{120.f, 110.f, 150.f, 120.f}}) == Parts{{0.f, 1.f}}); // the name is below it
+  const Parts broken = ClearParts(left, right, {{150.f, 90.f, 175.f, 110.f}, {120.f, 95.f, 130.f, 105.f}});
+  REQUIRE(broken.size() == 3);
+  CHECK(broken[0].second == doctest::Approx(0.2f));
+  CHECK(broken[1].first == doctest::Approx(0.3f));
+  CHECK(broken[1].second == doctest::Approx(0.5f));
+  CHECK(broken[2].first == doctest::Approx(0.75f));
+  // Two names that touch leave nothing between them, and one that covers all leaves nothing.
+  CHECK(ClearParts(left, right, {{90.f, 90.f, 160.f, 110.f}, {150.f, 90.f, 180.f, 110.f}}) == Parts{{0.8f, 1.f}});
+  CHECK(ClearParts(left, right, {{90.f, 90.f, 210.f, 110.f}}).empty());
+
+  // Whatever slope: no point of the clear parts is on a name.
+  const Box name{140.f, 120.f, 170.f, 133.f};
+  for (float y = 60.f; y <= 200.f; y += 7.f)
+    for (const auto& [from, to] : ClearParts({100.f, y}, {200.f, 260.f - y}, {name}))
+      for (float t = from + 0.001f; t < to - 0.001f; t += 0.01f)
+        CHECK_FALSE(name.Contains(Lerp(100.f, 200.f, t), Lerp(y, 260.f - y, t)));
+}
+
 TEST_CASE("atlas: a click in the middle of a flight hits the star it was aimed at")
 {
   int moved = 0;
@@ -303,7 +332,7 @@ TEST_CASE("atlas: a click in the middle of a flight hits the star it was aimed a
         {
           CAPTURE(i);
           const Pt& p = flight.Now()[i];
-          CHECK(HitStar(flight.Now(), flight.Zooms(), {}, 0.f, p.x, p.y) == i);
+          CHECK(HitStar(flight.Now(), flight.Zooms(), {}, p.x, p.y) == i);
           moved += Apart(p, flight.Goal()[i]) > 20.f ? 1 : 0;
         }
       }
@@ -315,10 +344,10 @@ TEST_CASE("atlas: the picture of a small star beats the ring and disc it passes"
 {
   const std::vector<Pt> stars = {{400.f, 180.f}, {450.f, 180.f}};
   const std::vector<float> zooms = {1.f, 0.1f};
-  CHECK(HitStarCore(stars, zooms, 0.f, 450.f, 178.f) == 1);
-  CHECK(HitStar(stars, zooms, {}, 0.f, 450.f, 178.f) == 1);
-  CHECK(HitStar(stars, zooms, {}, 0.f, 405.f, 178.f) == 0);
-  CHECK(HitStarCore(stars, zooms, 0.f, 405.f, 178.f) == -1);
+  CHECK(HitStarCore(stars, zooms, 450.f, 178.f) == 1);
+  CHECK(HitStar(stars, zooms, {}, 450.f, 178.f) == 1);
+  CHECK(HitStar(stars, zooms, {}, 405.f, 178.f) == 0);
+  CHECK(HitStarCore(stars, zooms, 405.f, 178.f) == -1);
 }
 
 TEST_CASE("atlas: a name picks its own star, also where it stands closer to another one")
@@ -326,9 +355,8 @@ TEST_CASE("atlas: a name picks its own star, also where it stands closer to anot
   const std::vector<Pt> stars = {{200.f, 200.f}, {262.f, 200.f}};
   const std::vector<float> zooms = {0.f, 0.f};
   const std::vector<Box> names = {{205.f, 223.f, 285.f, 236.f}, {}};
-  CHECK(HitStar(stars, zooms, names, 0.f, 255.f, 230.f) == 0);
-  CHECK(HitStar(stars, zooms, {}, 0.f, 255.f, 230.f) == 1);
-  CHECK(HitStar(stars, zooms, names, 40.f, 255.f, 190.f) == 0); // scrolled
+  CHECK(HitStar(stars, zooms, names, 255.f, 230.f) == 0);
+  CHECK(HitStar(stars, zooms, {}, 255.f, 230.f) == 1);
 }
 
 TEST_CASE("atlas: a sweep settles on one star wherever the pointer rests, and it is the one below it")
@@ -349,7 +377,7 @@ TEST_CASE("atlas: a sweep settles on one star wherever the pointer rests, and it
           float done = 1.f;
           for (int frame = 0; frame < 200; ++frame)
           {
-            const int next = NearestStar(flight.Now(), 0.f, x, y, lit);
+            const int next = NearestStar(flight.Now(), x, y, lit);
             if (next != lit)
             {
               lit = next;
@@ -375,167 +403,50 @@ TEST_CASE("atlas: a sweep settles on one star wherever the pointer rests, and it
   for (int i = 0; i < kFactoryCount; ++i)
     factory.push_back(Factory(i));
   settles(factory, 318.f);
-
-  std::vector<std::vector<Pt>> custom;
-  for (int i = 0; i < 30; ++i)
-    custom.push_back(Custom(30, i));
-  settles(custom, 500.f);
 }
 
 TEST_CASE("atlas: a drag across the sky passes star after star")
 {
   const auto& base = FactoryBase();
   for (int i = 0; i < kFactoryCount; ++i)
-    CHECK(NearestStar(base, 0.f, base[i].x, base[i].y, (i + 1) % kFactoryCount) == i);
-  CHECK(NearestStar({}, 0.f, 10.f, 10.f, -1) == -1);
+    CHECK(NearestStar(base, base[i].x, base[i].y, (i + 1) % kFactoryCount) == i);
+  CHECK(NearestStar({}, 10.f, 10.f, -1) == -1);
 
   std::set<int> seen;
   int lit = -1;
   for (float x = 40.f; x < 880.f; x += 4.f)
   {
-    lit = NearestStar(Factory(lit), 0.f, x, 220.f, lit);
+    lit = NearestStar(Factory(lit), x, 220.f, lit);
     seen.insert(lit);
   }
   CHECK(seen.size() >= 10);
 }
 
-TEST_CASE("atlas: stepping walks clean to high gain, then the custom amps, and wraps")
+TEST_CASE("atlas: stepping walks clean to high gain, then the custom sky from left to right, and wraps")
 {
   const auto& order = GainOrder();
+  const std::vector<int> customs = {2, 0, 1}; // as they lie in the sky, not as they were made
   for (int i = 0; i + 1 < kFactoryCount; ++i)
-    CHECK(StepStar(order[i], 3, 1) == order[i + 1]);
-  CHECK(StepStar(order[kFactoryCount - 1], 3, 1) == kCustomBase);
-  CHECK(StepStar(kCustomBase + 2, 3, 1) == order[0]);
-  CHECK(StepStar(order[0], 3, -1) == kCustomBase + 2);
-  CHECK(StepStar(order[0], 0, -1) == order[kFactoryCount - 1]);
+    CHECK(StepStar(order[i], customs, 1) == order[i + 1]);
+  CHECK(StepStar(order[kFactoryCount - 1], customs, 1) == kCustomBase + 2);
+  CHECK(StepStar(kCustomBase + 2, customs, 1) == kCustomBase);
+  CHECK(StepStar(kCustomBase + 1, customs, 1) == order[0]);
+  CHECK(StepStar(order[0], customs, -1) == kCustomBase + 1);
+  CHECK(StepStar(order[0], {}, -1) == order[kFactoryCount - 1]);
+  CHECK(StepStar(kNoStar, customs, 1) == order[1]); // nothing chosen yet: from the clean end
 
+  std::vector<int> fifty;
+  for (int i = 0; i < 50; ++i)
+    fifty.push_back((i * 7) % 50);
   std::set<int> all;
   int at = order[0];
   for (int i = 0; i < kFactoryCount + 50; ++i)
   {
     all.insert(at);
-    at = StepStar(at, 50, 1);
+    at = StepStar(at, fifty, 1);
   }
   CHECK(all.size() == static_cast<std::size_t>(kFactoryCount + 50));
   CHECK(at == order[0]);
-}
-
-TEST_CASE("atlas: a library of 50 custom amps scrolls fully into view without overlap")
-{
-  constexpr int kCount = 50;
-  const auto base = CustomBase(kCount);
-  for (int chosen = -1; chosen < kCount; ++chosen)
-    for (int partner : {-1, 0, 6, 7, 8, 24, 48, 49})
-    {
-      if (partner == chosen)
-        continue;
-      CAPTURE(chosen);
-      CAPTURE(partner);
-      const auto stars = Custom(kCount, chosen, partner);
-      REQUIRE(stars.size() == base.size());
-      const float max = CustomMaxScroll(stars, chosen, partner);
-      CHECK(max > 200.f);
-      if (chosen >= 0)
-      {
-        const float shown = ScrollToShow(stars[chosen].y, 0.f, max);
-        CHECK(stars[chosen].y - shown + kCustomPlateB <= kMapB); // edit and delete buttons included
-        CHECK(stars[chosen].y - shown - 2.f - kRingRadius >= kCustomClipT); // and the whole ring
-        CHECK(std::fabs(stars[chosen].x - base[chosen].x) < kCustomStepX);
-      }
-
-      // What each amp covers: its art, and the ring, plate and buttons of the enlarged ones.
-      const auto covers = [&](int i) {
-        const Pt& p = stars[i];
-        if (i == chosen)
-          return std::vector<Box>{{p.x - 72.f, p.y - 34.f, p.x + 72.f, p.y + 30.f},
-                                  {p.x - 52.f, p.y - 54.f, p.x + 52.f, p.y + 40.f},
-                                  {p.x - 26.f, p.y - 73.f, p.x + 26.f, p.y + kCustomPlateB}};
-        if (i == partner)
-          return std::vector<Box>{
-            {p.x - 50.f, p.y - 26.f, p.x + 50.f, p.y + 74.f}, {p.x - 26.f, p.y - 51.f, p.x + 26.f, p.y + 74.f}};
-        return std::vector<Box>{Art(p)};
-      };
-      const auto label = [&](int i) {
-        const float half = CustomLabelWidth(stars, i, chosen, partner) * 0.5f;
-        const float cx = std::clamp(stars[i].x, half, kMapR - half - 12.f);
-        return Box{cx - half, stars[i].y + 28.f, cx + half, stars[i].y + 40.f};
-      };
-      const auto hits = [](const std::vector<Box>& a, const std::vector<Box>& b) {
-        int n = 0;
-        for (const Box& p : a)
-          for (const Box& q : b)
-            n += p.Overlaps(q) ? 1 : 0;
-        return n;
-      };
-      int clashes = 0;
-      for (int i = 0; i < kCount; ++i)
-      {
-        CHECK(stars[i].y - max + 40.f <= kMapB);
-        const bool plain = i != chosen && i != partner;
-        if (plain)
-        {
-          CHECK(CustomLabelWidth(stars, i, chosen, partner) >= 84.f);
-          CHECK(label(i).L >= kMapL);
-          CHECK(label(i).R <= kMapR - 8.f); // clear of the scrollbar
-        }
-        for (int j = 0; j < kCount; ++j)
-        {
-          if (j == i)
-            continue;
-          clashes += j > i ? hits(covers(i), covers(j)) : 0;
-          clashes += plain ? hits({label(i)}, covers(j)) : 0;
-          clashes += plain && j != chosen && j != partner && label(i).Overlaps(label(j)) ? 1 : 0;
-        }
-        clashes += hits(covers(i), {AddAmpBox(0.f)});
-      }
-      CHECK(clashes == 0);
-    }
-  CHECK(CustomMaxScroll(CustomBase(3), -1) == 0.f);
-  CHECK(ScrollToShow(500.f, 0.f, 0.f) == 0.f);
-}
-
-TEST_CASE("atlas: every custom amp keeps its row and its place in it, whatever is chosen")
-{
-  constexpr int kCount = 37;
-  const auto base = CustomBase(kCount);
-  for (int chosen = -1; chosen < kCount; ++chosen)
-    for (int partner = -1; partner < kCount; ++partner)
-    {
-      if (chosen >= 0 && partner == chosen)
-        continue;
-      const auto stars = Custom(kCount, chosen, partner);
-      int wrong = 0;
-      for (int i = 0; i < kCount; ++i)
-      {
-        wrong += std::fabs(stars[i].x - base[i].x) < kCustomStepX ? 0 : 1;
-        if (i == 0)
-          continue;
-        if (CustomRow(i) == CustomRow(i - 1))
-          wrong += stars[i].x > stars[i - 1].x + 90.f ? 0 : 1;
-        // Row by row further down, by the amps that did not grow.
-        for (int j = 0; j < i; ++j)
-          if (CustomRow(j) < CustomRow(i) && i != chosen && j != chosen && i != partner && j != partner)
-            wrong += stars[j].y < stars[i].y ? 0 : 1;
-      }
-      CAPTURE(chosen);
-      CAPTURE(partner);
-      CHECK(wrong == 0);
-    }
-
-  // Rows above the choice do not move at all, and beside it only sideways.
-  const auto stars = Custom(kCount, 20);
-  for (int i = 0; i < kCount; ++i)
-    if (CustomRow(i) <= CustomRow(20) && i != 20)
-      CHECK(stars[i].y == doctest::Approx(base[i].y));
-}
-
-TEST_CASE("atlas: the Add amp ring never sits under a custom star")
-{
-  const auto stars = Custom(12, 0);
-  const Box add = AddAmpBox(0.f);
-  for (const Pt& p : stars)
-    CHECK_FALSE(add.Padded(-4.f).Contains(p.x, p.y));
-  CHECK(add.R <= stars[0].x - kRingRadius); // clear of the first amp's channel ring
 }
 
 TEST_CASE("atlas: channel arcs are hit where they are drawn, for one to many channels")
@@ -551,20 +462,25 @@ TEST_CASE("atlas: channel arcs are hit where they are drawn, for one to many cha
       const float mid = (arc.from + arc.to) * 0.5f / 57.29578f;
       const float x = c.x + std::sin(mid) * kRingRadius;
       const float y = c.y - 2.f - std::cos(mid) * kRingRadius;
-      CHECK(HitChannelArc(c, 0.f, count, x, y) == i);
-      CHECK(HitChannelArc(c, 30.f, count, x, y - 30.f) == i);
+      CHECK(HitChannelArc(c, count, x, y) == i);
     }
-  CHECK(HitChannelArc(c, 0.f, 4, c.x, c.y) == -1);
-  CHECK(HitChannelArc(c, 0.f, 4, c.x, c.y + kRingRadius - 2.f) == -1); // the name plate side
-  CHECK(HitChannelArc(c, 0.f, 0, c.x, c.y - kRingRadius) == -1);
+  CHECK(HitChannelArc(c, 4, c.x, c.y) == -1);
+  CHECK(HitChannelArc(c, 4, c.x, c.y + kRingRadius - 2.f) == -1); // the name plate side
+  CHECK(HitChannelArc(c, 0, c.x, c.y - kRingRadius) == -1);
 }
 
 TEST_CASE("atlas: edit and delete sit side by side below the name plate")
 {
   const Pt c{450.f, 180.f};
-  CHECK_FALSE(EditButton(c, 0.f).Overlaps(DeleteButton(c, 0.f)));
-  CHECK(EditButton(c, 0.f).T >= c.y + 60.f);
-  CHECK(EditButton(c, 25.f).T == doctest::Approx(EditButton(c, 0.f).T - 25.f));
+  const Box plate = ChosenPlate(c, 60.f, true);
+  CHECK_FALSE(EditButton(c).Overlaps(DeleteButton(c)));
+  for (const Box& button : {EditButton(c), DeleteButton(c)})
+  {
+    CHECK(button.T >= plate.T + 20.f); // below the name
+    CHECK(button.B <= plate.B);
+    CHECK(button.L >= plate.L);
+    CHECK(button.R <= plate.R);
+  }
 }
 
 TEST_CASE("atlas: a star flight comes to rest, and a new choice in mid-flight never jumps")
@@ -611,7 +527,7 @@ TEST_CASE("atlas: amp names never cover each other, whichever amps are chosen")
       CAPTURE(partner);
       std::vector<Box> row{kFactoryTab, kCustomTab, kKeepPedals, kCompare};
       if (partner >= 0)
-        row.push_back(kLaneHint); // SUPPORT is the lane being edited
+        row.push_back(kLaneSwitch); // SUPPORT is the lane being edited
       const auto stars = Factory(chosen, partner, row.back().R);
       const auto labels = PlaceNames(stars, kNameWidths, chosen, partner, row);
       REQUIRE(labels.size() == stars.size());
@@ -627,7 +543,7 @@ TEST_CASE("atlas: amp names never cover each other, whichever amps are chosen")
         CHECK(a.R <= kMapR);
         CHECK(a.B <= kMapB);
         CHECK(a.T >= kMapT);
-        CHECK(SharedArea(a, plate) <= (partner < 0 ? 0.f : 40.f));
+        CHECK(SharedArea(a, plate) == 0.f);
         CHECK(SharedArea(a, second) == 0.f);
         for (const Box& used : row)
           CHECK_FALSE(a.Overlaps(used));
@@ -654,19 +570,23 @@ TEST_CASE("atlas: amp names never cover each other, whichever amps are chosen")
             CHECK_FALSE(a.Padded(-0.5f).Overlaps(labels[static_cast<std::size_t>(j)].box.Padded(-0.5f)));
       }
     }
-  CHECK(touching <= 24);
+  CHECK(touching <= 10);
   CHECK(covering <= 60);
   CHECK(misread <= 24);
 }
 
 TEST_CASE("atlas: the button row is one line, and neither a ring nor a name stands behind it")
 {
-  const std::vector<Box> full{kFactoryTab, kCustomTab, kKeepPedals, kCompare, kLaneHint, kChips[0], kChips[1]};
+  const std::vector<Box> full{kFactoryTab, kCustomTab, kKeepPedals, kCompare, kLaneSwitch, kChips[0], kChips[1]};
   for (std::size_t i = 0; i + 1 < full.size(); ++i)
     CHECK(full[i].R + 3.f <= full[i + 1].L);
   CHECK(full.back().R <= kMapR);
   CHECK(kChips[0].B <= kCustomClipT); // the custom page scrolls underneath
   CHECK(kCompareIdle.L == kCompare.L);
+  // CHANGE [MAIN][SUPPORT]: two halves that meet, inside the switch, with room for the word.
+  CHECK(kLaneMain.R == kLaneSupport.L);
+  CHECK(kLaneSupport.R == kLaneSwitch.R);
+  CHECK(kLaneMain.L - kLaneSwitch.L >= 45.f);
 
   for (int chosen = -1; chosen < kFactoryCount; ++chosen)
     for (int partner = -1; partner < kFactoryCount; ++partner)
@@ -723,16 +643,6 @@ TEST_CASE("atlas: the card of a star never covers the name of an amp in use")
         CHECK_FALSE(card.Contains(stars[i].x, stars[i].y - 2.f));
       }
     }
-}
-
-TEST_CASE("atlas: a custom name uses the room it has and stops before its neighbours")
-{
-  CHECK(CustomLabelWidth(CustomBase(1), 0, -1) == doctest::Approx(138.f));
-  // The last amp of a row and the first of the next are neighbours in the list only.
-  CHECK(CustomLabelWidth(CustomBase(8), 7, -1) == doctest::Approx(138.f));
-  const auto row = CustomBase(3);
-  for (int i = 0; i < 3; ++i)
-    CHECK(CustomLabelWidth(row, i, -1) < row[1].x - row[0].x);
 }
 
 TEST_CASE("atlas: a sweep over many amps loads only the one it rests on")
@@ -836,31 +746,6 @@ TEST_CASE("atlas: amps in use that are out of sight stand in the button row, bot
   v.support = kNoStar;
   v.pickingSupport = true;
   CHECK(ChipsFor(v, v.main, nothing).size() == 1);
-}
-
-TEST_CASE("atlas: with 50 custom amps the lane that is rows away keeps a chip, wherever the page is scrolled")
-{
-  constexpr int kCount = 50;
-  MapView v;
-  v.dual = true;
-  v.main = kCustomBase + 1;
-  v.support = kCustomBase + 47;
-  const auto stars = Custom(kCount, 1, 47);
-  const float max = CustomMaxScroll(stars, 1, 47);
-  int two = 0;
-  for (float scroll = 0.f; scroll <= max; scroll += 10.f)
-  {
-    CAPTURE(scroll);
-    const auto inSight = [&](int id) {
-      const float y = stars[static_cast<std::size_t>(id - kCustomBase)].y - scroll;
-      return y > kCustomClipT + 4.f && y < kMapB - 4.f;
-    };
-    const auto chips = ChipsFor(v, v.main, inSight);
-    CHECK(chips.size() == static_cast<std::size_t>((inSight(v.main) ? 0 : 1) + (inSight(v.support) ? 0 : 1)));
-    CHECK(chips.size() >= 1); // they are too far apart to be seen together
-    two += chips.size() == 2 ? 1 : 0;
-  }
-  CHECK(two > 5);
 }
 
 TEST_CASE("atlas: A/B goes back and forth between the last two amps, in either lane")

@@ -100,12 +100,12 @@ public:
   void Draw(IGraphics& g) override
   {
     const std::string labels[] = {"No Cab", mCabNames[0], mCabNames[1], mCabNames[2]};
-    const float noCabW = 64.f;
+    const float noCabW = 53.f;
     const float btnW = 52.f;
 
     const float btnH = std::min(26.f, mRECT.H());
-    const float gap = 6.f;
-    const float divGap = 12.f;
+    const float gap = 5.f;
+    const float divGap = 9.f;
 
     // Single row, no section captions: [No Cab] | [cab1] [cab2] [cab3] | [~ Custom IR]
     const float cabsW = 3.f * btnW + 2.f * gap;

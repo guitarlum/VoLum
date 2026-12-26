@@ -9,7 +9,8 @@
 // map behind. While nothing moves it draws nothing: a running flight or scroll is the
 // only thing that keeps it dirty.
 //
-// How it is drawn is in VoLumAtlasMapDraw.h, included at the end.
+// What the pointer does is in VoLumAtlasMapInput.h, how it is drawn in VoLumAtlasMapDraw.h; both
+// are included at the end.
 //
 // The stars are hit where they are drawn: the picture, the pointer and a sweep all read
 // StarFlight::Now(). A click in the middle of a flight lands on the star it was aimed at.
@@ -21,6 +22,7 @@
 #include "VoLumAmpeteCatalog.h"
 #include "VoLumAtlasArt.h"
 #include "VoLumAtlasButtons.h"
+#include "VoLumAtlasCustom.h"
 #include "VoLumAtlasNames.h"
 #include "VoLumAtlasModel.h"
 #include "VoLumAtlasPick.h"
@@ -49,6 +51,7 @@ struct MapHooks
   std::function<MapView()> view;
   std::function<void(int star)> pick; // load into the lane being edited (or SUPPORT while picking)
   std::function<void()> swapLane;
+  std::function<void(bool support)> editLane;
   std::function<void(int channel)> setChannel;
   std::function<void()> toggleKeepPedals;
   std::function<void()> dismissMenus;
@@ -90,6 +93,7 @@ public:
     mCustomNames = names;
     mCustomArts = arts;
     mCustomArts.resize(mCustomNames.size(), 0);
+    mSky = volum::atlas::MakeCustomSky(mCustomNames);
     mHover = {};
     Relayout(false); // at once: a click may come before the next tick
     mLayoutStale = true;
@@ -110,7 +114,7 @@ public:
       if (!InSight(id))
         continue;
       const auto i = static_cast<std::size_t>(OnPage(id));
-      const Pt at{mFlight.Goal()[i].x, mFlight.Goal()[i].y - Scroll()};
+      const Pt at{mFlight.Goal()[i].x - Pan(), mFlight.Goal()[i].y};
       const float ring = id == mShown ? volum::atlas::kRingRadius : volum::atlas::kPartnerRing;
       out.push_back({at.x - ring, at.y - ring, at.x + ring, at.y + ring});
       out.push_back(PlateOf(id, at));
@@ -122,7 +126,7 @@ public:
   // and the Up/Down keys: a held key glides over the names and loads where it stops.
   void Step(int direction)
   {
-    Preview(volum::atlas::StepStar(mShown == volum::atlas::kNoStar ? mView.main : mShown, GetCustomCount(), direction));
+    Preview(volum::atlas::StepStar(mShown == volum::atlas::kNoStar ? mView.main : mShown, mSky.order, direction));
   }
 
   bool IsDirty() override
@@ -135,166 +139,13 @@ public:
 
   void Draw(IGraphics& g) override;
 
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
-  {
-    (void)mod;
-    const auto pressed = mSecondPress.Press();
-    ClearVoLumKnobSelection(this);
-    if (mHooks.dismissMenus)
-      mHooks.dismissMenus();
-
-    mDrag = Drag::None;
-    mDownX = mPointerX = x;
-    mDownY = mPointerY = y;
-    mSweepFrom = mView.Focus();
-    const Hit hit = HitTest(x, y);
-    switch (hit.zone)
-    {
-      case Zone::FactoryTab: ShowPage(false); break;
-      case Zone::CustomTab: ShowPage(true); break;
-      case Zone::KeepPedals: Call(mHooks.toggleKeepPedals); break;
-      case Zone::Compare:
-        if (const int previous = Previous(); previous != volum::atlas::kNoStar && mHooks.pick)
-        {
-          mPending.Cancel();
-          mHooks.pick(previous);
-        }
-        break;
-      case Zone::Chip:
-        if (Chips()[static_cast<std::size_t>(hit.index)].focused)
-          ShowShown();
-        else
-          Call(mHooks.swapLane);
-        break;
-      case Zone::Channel:
-        if (mHooks.setChannel && hit.index != mView.channel)
-          mHooks.setChannel(hit.index);
-        break;
-      case Zone::Edit:
-        if (mHooks.editCustom)
-          mHooks.editCustom(mShown - volum::atlas::kCustomBase);
-        break;
-      case Zone::Delete:
-        if (mHooks.deleteCustom)
-          mHooks.deleteCustom(mShown - volum::atlas::kCustomBase);
-        break;
-      case Zone::Add: Call(mHooks.addCustom); break;
-      case Zone::Scrollbar:
-      {
-        IRECT track, thumb;
-        ScrollGeometry(track, thumb);
-        mGrabDY = y >= thumb.T && y <= thumb.B ? y - thumb.T : thumb.H() * 0.5f;
-        mDrag = Drag::Scrollbar;
-        ScrollThumbTo(y);
-        break;
-      }
-      case Zone::Star:
-        mDrag = Drag::Armed;
-        ClickStar(StarId(hit.index));
-        break;
-      case Zone::Sky: mDrag = Drag::Armed; break;
-      case Zone::None: break;
-    }
-    Poll();
-    SetDirty(false);
-  }
-
-  // Buttons repeat on a fast second press. Stars do not: the first press already moved
-  // the sky, so whatever is under the pointer now was never aimed at. iPlug releases the
-  // mouse after a double-click, so no drag may start here.
-  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
-  {
-    if (!mSecondPress.Take())
-      return;
-    const Zone zone = HitTest(x, y).zone;
-    if (zone == Zone::FactoryTab || zone == Zone::CustomTab || zone == Zone::KeepPedals || zone == Zone::Compare
-        || zone == Zone::Scrollbar)
-      OnMouseDown(x, y, mod);
-    mDrag = Drag::None;
-  }
-
-  void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
-  {
-    (void)dX;
-    (void)dY;
-    (void)mod;
-    mPointerX = x;
-    mPointerY = y;
-    if (mDrag == Drag::Scrollbar)
-    {
-      ScrollThumbTo(y);
-      return;
-    }
-    if (mDrag == Drag::Armed && std::hypot(x - mDownX, y - mDownY) > 8.f)
-    {
-      mDrag = Drag::Sweep;
-      mHover = {};
-    }
-    if (mDrag == Drag::Sweep)
-      SweepOver();
-  }
-
-  void OnMouseUp(float x, float y, const IMouseMod& mod) override
-  {
-    (void)x;
-    (void)y;
-    (void)mod;
-    if (mDrag == Drag::Sweep)
-    {
-      SweepOver(); // the star under the pointer now, wherever the others have moved to
-      CommitPending();
-    }
-    if (mDrag != Drag::None)
-      SetDirty(false);
-    mDrag = Drag::None;
-  }
-
-  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
-  {
-    (void)mod;
-    // The wheel scrolls the CUSTOM page and walks the FACTORY one. A page that has nothing to
-    // scroll stays put instead of jumping to another amp.
-    if (mMemory.customPage)
-    {
-      // Touchpads stream fractions and track the finger 1:1, wheel notches glide.
-      mScrollTarget = std::clamp(
-        (mGliding ? mScrollTarget : mMemory.scroll) - d * (std::fabs(d) < 1.f ? 40.f : 80.f), 0.f, MaxScroll());
-      if (std::fabs(d) < 1.f)
-      {
-        mMemory.scroll = mScrollTarget;
-        mGliding = false;
-      }
-      else
-        mGliding = true;
-      SetDirty(false);
-    }
-    else
-    {
-      const int steps = mWheel.OnDelta(d);
-      for (int i = 0; i < std::abs(steps); ++i)
-        Step(steps > 0 ? -1 : 1);
-    }
-    OnMouseOver(x, y, mod);
-  }
-
-  void OnMouseOver(float x, float y, const IMouseMod& mod) override
-  {
-    (void)mod;
-    mPointerX = x;
-    mPointerY = y;
-    Hover();
-  }
-
-  void OnMouseOut() override
-  {
-    mHover = {};
-    if (!mTip.empty())
-    {
-      mTip.clear();
-      SetTooltip("");
-    }
-    SetDirty(false);
-  }
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override;
+  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override;
+  void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override;
+  void OnMouseUp(float x, float y, const IMouseMod& mod) override;
+  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override;
+  void OnMouseOver(float x, float y, const IMouseMod& mod) override;
+  void OnMouseOut() override;
 
 private:
   enum class Zone
@@ -307,6 +158,8 @@ private:
     Delete,
     Add,
     Chip,
+    LaneMain,
+    LaneSupport,
     FactoryTab,
     CustomTab,
     KeepPedals,
@@ -369,8 +222,13 @@ private:
     const int index = mMemory.customPage ? id - volum::atlas::kCustomBase : id;
     return index < PageCount() ? index : -1;
   }
-  float Scroll() const { return mMemory.customPage ? mMemory.scroll : 0.f; }
-  float MaxScroll() const { return volum::atlas::CustomMaxScroll(mFlight.Goal(), OnPage(mShown), OnPage(PartnerId())); }
+  // A star at x stands at x - Pan() on the screen.
+  float Pan() const { return mMemory.customPage ? mMemory.pan : 0.f; }
+  Pt OnScreen(const Pt& p) const { return {p.x - Pan(), p.y}; }
+  volum::atlas::PanRange Range() const
+  {
+    return volum::atlas::CustomPan(mFlight.Goal(), OnPage(mShown), OnPage(PartnerId()));
+  }
   // One amp can fill both lanes; then there is no second star to draw.
   int PartnerId() const { return mView.Partner() == mShown ? volum::atlas::kNoStar : mView.Partner(); }
   // The amp A/B goes back to.
@@ -380,27 +238,26 @@ private:
     return id - volum::atlas::kCustomBase < GetCustomCount() ? id : volum::atlas::kNoStar;
   }
 
-  // On this page and not scrolled away. A glide counts as done, so nothing blinks.
+  // On this page and not panned away. A glide counts as done, so nothing blinks.
   bool InSight(int id) const
   {
     const int i = OnPage(id);
     if (i < 0 || !mMemory.customPage)
       return i >= 0;
-    const float y = mFlight.Goal()[static_cast<std::size_t>(i)].y - (mGliding ? mScrollTarget : mMemory.scroll);
-    return y > volum::atlas::kCustomClipT + 4.f && y < mRECT.B - 4.f;
+    const float x = mFlight.Goal()[static_cast<std::size_t>(i)].x - (mGliding ? mPanTarget : mMemory.pan);
+    return x > volum::atlas::kSkyL && x < volum::atlas::kSkyR - 4.f;
   }
   std::vector<volum::atlas::Chip> Chips() const
   {
     return volum::atlas::ChipsFor(mView, mShown, [this](int id) { return InSight(id); });
   }
-  bool ShowsLaneHint() const { return mView.pickingSupport || (mView.dual && mView.supportFocused); }
   // How far the button row reaches, for the factory stars that would like to stand behind it.
   float RowRight() const
   {
     using namespace volum::atlas;
     if (!mMemory.customPage && !Chips().empty())
       return kMapR;
-    return ShowsLaneHint() ? kLaneHint.R : kCompare.R;
+    return mView.dual ? kLaneSwitch.R : kCompare.R;
   }
 
   void Poll()
@@ -444,21 +301,21 @@ private:
     }
     if (mGliding)
     {
-      const float gap = mScrollTarget - mMemory.scroll;
+      const float gap = mPanTarget - mMemory.pan;
       if (std::fabs(gap) < 0.6f)
       {
-        mMemory.scroll = mScrollTarget;
+        mMemory.pan = mPanTarget;
         mGliding = false;
       }
       else
-        mMemory.scroll += gap * 0.35f;
+        mMemory.pan += gap * 0.3f;
       if (mHover.zone != Zone::None)
         Hover();
       SetDirty(false);
     }
     // After opening, the big star pictures are prepared one per frame so the first visit
     // to an amp does not stall. Then this stops for good.
-    if (mPainted && !mView.covered && !mFlight.Flying() && !mArt.Warm())
+    if (mPainted && !mView.covered && !mFlight.Flying() && !mArt.Warm(!mCustomNames.empty()))
       SetDirty(false);
   }
 
@@ -467,7 +324,8 @@ private:
     const int chosen = OnPage(mShown);
     const int partner = OnPage(PartnerId());
     mRowRight = RowRight();
-    std::vector<Pt> next = volum::atlas::LayoutStars(mMemory.customPage, PageCount(), chosen, partner, mRowRight);
+    std::vector<Pt> next = mMemory.customPage ? volum::atlas::LayoutCustom(mSky, chosen, partner)
+                                              : volum::atlas::LayoutFactory(chosen, partner, mRowRight);
     std::vector<float> zoom(next.size(), 0.f);
     if (partner >= 0)
       zoom[static_cast<std::size_t>(partner)] = volum::atlas::kPartnerZoom;
@@ -479,18 +337,24 @@ private:
     mNames.clear(); // placed again with the next frame, which can measure text
     mPageOfStars = mMemory.customPage;
     mLayoutStale = false;
-    if (mReveal && mMemory.customPage && chosen >= 0 && mDrag != Drag::Sweep)
-      Reveal(chosen, animate);
+    if (mMemory.customPage)
+      Settle(mReveal && mDrag != Drag::Sweep ? chosen : -1, animate);
     mReveal = false;
   }
 
-  void Reveal(int index, bool glide)
+  // Pans the custom sky no further than it goes, and to a star when one is given.
+  void Settle(int show, bool glide)
   {
-    mScrollTarget =
-      volum::atlas::ScrollToShow(mFlight.Goal()[static_cast<std::size_t>(index)].y, mMemory.scroll, MaxScroll());
-    mGliding = glide;
-    if (!glide)
-      mMemory.scroll = mScrollTarget;
+    const auto range = Range();
+    if (!mMemory.panKnown)
+      mMemory.pan = range.scrolls ? range.lo : (range.lo + range.hi) * 0.5f;
+    mMemory.panKnown = true;
+    const float from = mGliding ? mPanTarget : mMemory.pan;
+    mPanTarget = show >= 0 ? volum::atlas::PanToShow(mFlight.Goal()[static_cast<std::size_t>(show)].x, from, range)
+                           : std::clamp(from, range.lo, range.hi);
+    mGliding = glide && mPanTarget != mMemory.pan;
+    if (!mGliding)
+      mMemory.pan = mPanTarget;
     SetDirty(false);
   }
 
@@ -498,7 +362,7 @@ private:
   void ShowShown()
   {
     if (const int here = OnPage(mShown); here >= 0)
-      Reveal(here, true);
+      Settle(mMemory.customPage ? here : -1, true);
     else
       ShowPage(!mMemory.customPage);
   }
@@ -525,27 +389,9 @@ private:
     Relayout(false);
   }
 
-  void SweepOver()
-  {
-    const int nearest = volum::atlas::NearestStar(Stars(), Scroll(), mPointerX, mPointerY, OnPage(mShown));
-    if (nearest >= 0)
-      Preview(StarId(nearest));
-  }
+  void SweepOver();
 
-  void ClickStar(int id)
-  {
-    using volum::atlas::StarClick;
-    mPending.Cancel();
-    switch (volum::atlas::ClickMeans(mView, mShown, id))
-    {
-      case StarClick::Nothing: break;
-      case StarClick::SwapLane: Call(mHooks.swapLane); break;
-      case StarClick::Pick:
-        if (mHooks.pick)
-          mHooks.pick(id);
-        break;
-    }
-  }
+  void ClickStar(int id);
 
   // The selection moves now, the capture loads when the pointer rests.
   void Preview(int id)
@@ -573,152 +419,22 @@ private:
 
   // --- Hit-testing ---------------------------------------------------------------
 
-  Hit HitTest(float x, float y) const
-  {
-    using namespace volum::atlas;
-    if (kFactoryTab.Contains(x, y))
-      return {Zone::FactoryTab};
-    if (kCustomTab.Contains(x, y))
-      return {Zone::CustomTab};
-    if (kKeepPedals.Contains(x, y))
-      return {Zone::KeepPedals};
-    if ((Previous() != kNoStar ? kCompare : kCompareIdle).Contains(x, y))
-      return {Zone::Compare};
-    const auto chips = Chips();
-    for (std::size_t i = 0; i < chips.size(); ++i)
-      if (ChipBox(i, chips.size()).Contains(x, y))
-        return {Zone::Chip, static_cast<int>(i)};
-    if (mMemory.customPage)
-    {
-      if (MaxScroll() > 0.f && x >= kMapR - 14.f)
-        return {Zone::Scrollbar};
-      if (y < kCustomClipT)
-        return {Zone::Sky};
-    }
-    if (!mRECT.Contains(x, y))
-      return {};
-    // A picture first: what looks like a star is that star, also in front of a bigger one.
-    if (const int star = HitStarCore(Stars(), mFlight.Zooms(), Scroll(), x, y); star >= 0)
-      return {Zone::Star, star};
-    const int chosen = OnPage(mShown);
-    if (chosen >= 0 && Zoom(chosen) > kNamesFrom)
-    {
-      const Pt& c = Stars()[static_cast<std::size_t>(chosen)];
-      if (mMemory.customPage && Zoom(chosen) >= 0.9f)
-      {
-        if (EditButton(c, Scroll()).Contains(x, y))
-          return {Zone::Edit};
-        if (DeleteButton(c, Scroll()).Contains(x, y))
-          return {Zone::Delete};
-      }
-      if (const int arc = HitChannelArc(c, Scroll(), mView.channelCount, x, y); arc >= 0)
-        return {Zone::Channel, arc};
-      if (PlateOf(mShown, {c.x, c.y - Scroll()}).Contains(x, y))
-        return {Zone::Star, chosen};
-    }
-    if (const int star = HitStar(Stars(), mFlight.Zooms(), NamesNow(), Scroll(), x, y); star >= 0)
-      return {Zone::Star, star};
-    if (mMemory.customPage && AddAmpBox(Scroll()).Contains(x, y))
-      return {Zone::Add};
-    return {Zone::Sky};
-  }
+  Hit HitTest(float x, float y) const;
 
   // What the pointer is on, with the tooltip that goes with it.
-  void Hover()
-  {
-    const Hit hit = HitTest(mPointerX, mPointerY);
-    if (hit == mHover)
-      return;
-    mHover = hit;
-    std::string tip;
-    switch (hit.zone)
-    {
-      case Zone::KeepPedals:
-        tip = mView.keepPedals ? "PRE and POST stay while you change amps. Unlock to go back to this amp's own pedals"
-                               : "Keep PRE and POST while you try other amps";
-        break;
-      case Zone::Compare:
-        tip = Previous() != volum::atlas::kNoStar
-                ? std::string("Back to ") + NameOf(Previous())
-                : "Back and forth between two amps, once you have picked a second one";
-        break;
-      case Zone::Chip:
-      {
-        const auto chip = Chips()[static_cast<std::size_t>(hit.index)];
-        tip = chip.focused ? "Show this amp on the map" : (chip.support ? "Edit the SUPPORT amp" : "Edit the MAIN amp");
-        break;
-      }
-      case Zone::Star:
-        if (StarId(hit.index) == PartnerId() && !mView.pickingSupport)
-          tip = mView.supportFocused ? "Edit the MAIN amp" : "Edit the SUPPORT amp";
-        break;
-      case Zone::Channel: tip = "Channel"; break;
-      case Zone::Edit: tip = "Edit custom amp"; break;
-      case Zone::Delete: tip = "Delete custom amp"; break;
-      case Zone::Add: tip = "Create a custom amp"; break;
-      default: break;
-    }
-    if (mTip != tip)
-    {
-      mTip = tip;
-      SetTooltip(mTip.c_str());
-    }
-    SetDirty(false);
-  }
+  void Hover();
 
   // The names travel with their stars.
-  Box NameNow(int i) const
-  {
-    const auto at = static_cast<std::size_t>(i);
-    if (at >= mNames.size() || mNames[at].box.W() <= 0.f)
-      return {};
-    const float dx = Stars()[at].x - mFlight.Goal()[at].x;
-    const float dy = Stars()[at].y - mFlight.Goal()[at].y;
-    const Box& b = mNames[at].box;
-    return {b.L + dx, b.T + dy, b.R + dx, b.B + dy};
-  }
-  std::vector<Box> NamesNow() const
-  {
-    std::vector<Box> names;
-    for (int i = 0; i < static_cast<int>(mNames.size()); ++i)
-      names.push_back(NameNow(i));
-    return names;
-  }
+  Box NameNow(int i) const;
+  std::vector<Box> NamesNow() const;
 
   // The name plate of an amp in use, for a star at `at` on the screen.
-  Box PlateOf(int id, const Pt& at) const
-  {
-    if (id == mShown)
-      return volum::atlas::ChosenPlate(at, mTitle.half, volum::atlas::IsCustomStar(id));
-    const int i = OnPage(id);
-    if (i < 0 || i >= static_cast<int>(std::min(mNames.size(), mFlight.Goal().size())))
-      return volum::atlas::PartnerPlate(at, 58.f); // not measured yet
-    const Box& b = mNames[static_cast<std::size_t>(i)].box;
-    const float dx = at.x - mFlight.Goal()[static_cast<std::size_t>(i)].x;
-    const float dy = at.y - mFlight.Goal()[static_cast<std::size_t>(i)].y;
-    return {b.L + dx, b.T + dy, b.R + dx, b.B + dy};
-  }
+  Box PlateOf(int id, const Pt& at) const;
 
-  void ScrollGeometry(IRECT& track, IRECT& thumb) const
-  {
-    const float view = mRECT.H();
-    const auto m =
-      volum::amplist::ComputeScroll(mRECT.T + 2.f, mRECT.B - 2.f, view - 4.f, view - 4.f + MaxScroll(), Scroll());
-    track = IRECT(mRECT.R - 8.f, m.trackTop, mRECT.R - 4.f, m.trackTop + m.trackH);
-    thumb = IRECT(track.L, m.thumbY, track.R, m.thumbY + m.thumbH);
-  }
+  // Along the bottom of the custom sky.
+  void ScrollGeometry(IRECT& track, IRECT& thumb) const;
 
-  void ScrollThumbTo(float y)
-  {
-    IRECT track, thumb;
-    ScrollGeometry(track, thumb);
-    const float room = track.H() - thumb.H();
-    if (room <= 0.f)
-      return;
-    mMemory.scroll = std::clamp((y - mGrabDY - track.T) / room, 0.f, 1.f) * MaxScroll();
-    mGliding = false;
-    SetDirty(false);
-  }
+  void ScrollThumbTo(float x);
 
   // --- Layers --------------------------------------------------------------------
 
@@ -735,8 +451,8 @@ private:
   {
     using namespace volum::atlas;
     std::vector<Box> row{kFactoryTab, kCustomTab, kKeepPedals, Previous() != kNoStar ? kCompare : kCompareIdle};
-    if (ShowsLaneHint())
-      row.push_back(kLaneHint);
+    if (mView.dual)
+      row.push_back(kLaneSwitch);
     const std::size_t chips = Chips().size();
     for (std::size_t i = 0; i < chips; ++i)
       row.push_back(ChipBox(i, chips));
@@ -748,25 +464,12 @@ private:
 
   // Building a layer resets the clip region, so everything the page needs is built before
   // the first star is drawn.
-  void EnsureLayers(IGraphics& g)
-  {
-    if (mNames.size() != Stars().size())
-      FitNames(g);
-    mArt.Sky(g, this, mMemory.customPage);
-    for (int i = 0; i < static_cast<int>(Stars().size()); ++i)
-      if (Visible(i))
-        ArtLayer(g, StarId(i), Zoom(i) > 0.2f);
-    for (const auto& chip : Chips())
-      ArtLayer(g, chip.id, false);
-    if (mPainted)
-      mArt.WarmOne(g, this);
-    mPainted = true;
-  }
+  void EnsureLayers(IGraphics& g);
 
   bool Visible(int i) const
   {
-    const float y = Stars()[static_cast<std::size_t>(i)].y - Scroll();
-    return y > mRECT.T - 100.f && y < mRECT.B + 100.f;
+    const float x = OnScreen(Stars()[static_cast<std::size_t>(i)]).x;
+    return x > mRECT.L - 40.f && x < mRECT.R + 100.f;
   }
 
   // --- Drawing ---------------------------------------------------------------------
@@ -790,15 +493,7 @@ private:
   void DrawPaths(IGraphics& g) const;
 
   // Small stars first, so the chosen amp always lies on top.
-  std::vector<int> DrawOrder() const
-  {
-    std::vector<int> order;
-    for (int i = 0; i < static_cast<int>(Stars().size()); ++i)
-      if (Visible(i))
-        order.push_back(i);
-    std::stable_sort(order.begin(), order.end(), [this](int a, int b) { return Zoom(a) < Zoom(b); });
-    return order;
-  }
+  std::vector<int> DrawOrder() const;
 
   void DrawStar(IGraphics& g, int i);
 
@@ -810,7 +505,8 @@ private:
   // except the names of the amps in use.
   void DrawStarCard(IGraphics& g) const;
 
-  void DrawAddAmp(IGraphics& g) const;
+  void DrawAddAmp(IGraphics& g);
+  void DrawConstellationNames(IGraphics& g) const;
 
   void DrawRow(IGraphics& g);
 
@@ -821,6 +517,7 @@ private:
 
   std::vector<std::string> mCustomNames;
   std::vector<int> mCustomArts;
+  volum::atlas::CustomSky mSky;
 
   volum::atlas::StarFlight mFlight;
   Clock::time_point mFlightStart{};
@@ -832,8 +529,8 @@ private:
   bool mReveal = false;
 
   bool mGliding = false;
-  float mScrollTarget = 0.f;
-  float mGrabDY = 0.f;
+  float mPanTarget = 0.f;
+  float mGrabDX = 0.f;
 
   volum::atlas::RestingPick mPending;
   int mSweepFrom = volum::atlas::kNoStar;
@@ -852,4 +549,5 @@ private:
   bool mPainted = false;
 };
 
+#include "VoLumAtlasMapInput.h"
 #include "VoLumAtlasMapDraw.h"

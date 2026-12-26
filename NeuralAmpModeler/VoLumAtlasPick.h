@@ -76,7 +76,7 @@ inline void RememberPrevious(MapMemory& memory, const MapView& before, const Map
     memory.previousSupport = left(before.support, now.support);
 }
 
-// An amp in use that is not in sight: on the other page, or scrolled away. It stands in the
+// An amp in use that is not in sight: on the other page, or panned away. It stands in the
 // button row with its picture and name.
 struct Chip
 {

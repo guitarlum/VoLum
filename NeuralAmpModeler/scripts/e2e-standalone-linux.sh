@@ -792,12 +792,12 @@ import_batch() {
   check "[$kind] app opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
   if [[ "$kind" == IR ]]; then
-    click_at 545 393 0.6
-    click_at 545 415 0.7
+    click_at 588 340 0.6
+    click_at 620 370 0.7
   else
-    # The capture name under NAM 1 on the signal line opens the pedal menu; Manage is its last row.
-    click_at 143 523 0.6
-    click_at 210 558 0.7
+    # The pedal name in the NAM 1 column opens the pedal menu; Manage is its last row.
+    click_at 262 462 0.6
+    click_at 310 428 0.7
   fi
   click_at 450 175 1.2
   shot "$SESS/import-$kind.png"
@@ -1359,10 +1359,10 @@ scenario_dialog_open() {
   end_session
 }
 
-# BUILD: the CUSTOM page of the star map, then its Add amp tile.
+# BUILD: the CUSTOM page of the star map, then its Add amp ring.
 open_builder() {
   click_at 111 64 0.5
-  click_at 54 118 0.8
+  click_at 54 178 0.8
 }
 
 scenario_dialog_import() {
@@ -1381,8 +1381,8 @@ scenario_dialog_import() {
   check "import launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
   log_mark
-  click_at 545 393 0.6
-  click_at 545 415 0.7
+  click_at 588 340 0.6
+  click_at 620 370 0.7
   click_at 450 175 0.4
   local i n=0
   for i in $(seq 40); do
@@ -1418,8 +1418,8 @@ PY
   id=$(wait_gfx || true)
   check "cancel launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 545 393 0.6
-  click_at 545 415 0.7
+  click_at 588 340 0.6
+  click_at 620 370 0.7
   click_at 450 175 0.4
   sleep 1.5
   quit_app term >/dev/null

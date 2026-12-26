@@ -11,32 +11,50 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace volum::atlas
 {
 
-// Widest name that reaches neither its neighbours in the row nor an enlarged amp's ring.
-inline float CustomLabelWidth(const std::vector<Pt>& stars, int index, int chosen, int partner = kNoStar)
-{
-  float width = 138.f;
-  const Pt& p = stars[static_cast<std::size_t>(index)];
-  for (const int i : {index - 1, index + 1})
-  {
-    if (i < 0 || i >= static_cast<int>(stars.size()) || CustomRow(i) != CustomRow(index))
-      continue;
-    const float dx = std::fabs(stars[static_cast<std::size_t>(i)].x - p.x);
-    if (i == chosen)
-      width = std::min(width, (dx - kRingRadius - 4.f) * 2.f);
-    else if (i == partner)
-      width = std::min(width, (dx - kPartnerRing - 2.f) * 2.f);
-    else
-      width = std::min(width, dx - 6.f);
-  }
-  return std::max(24.f, width);
-}
-
 inline constexpr float kLabelH = 13.f;
+
+// The parts of a line between two stars that no name stands on, from 0 to 1 along the line.
+inline std::vector<std::pair<float, float>> ClearParts(const Pt& a, const Pt& b, const std::vector<Box>& names)
+{
+  std::vector<std::pair<float, float>> covered;
+  for (const Box& name : names)
+  {
+    float in = 0.f;
+    float out = 1.f;
+    const auto clip = [&](float from, float way, float lo, float hi) {
+      if (std::fabs(way) < 1.0e-3f)
+      {
+        if (from < lo || from > hi)
+          out = -1.f;
+        return;
+      }
+      in = std::max(in, std::min((lo - from) / way, (hi - from) / way));
+      out = std::min(out, std::max((lo - from) / way, (hi - from) / way));
+    };
+    clip(a.x, b.x - a.x, name.L, name.R);
+    clip(a.y, b.y - a.y, name.T, name.B);
+    if (out > in)
+      covered.push_back({in, out});
+  }
+  std::sort(covered.begin(), covered.end());
+  std::vector<std::pair<float, float>> clear;
+  float at = 0.f;
+  for (const auto& [in, out] : covered)
+  {
+    if (in > at)
+      clear.push_back({at, in});
+    at = std::max(at, out);
+  }
+  if (at < 1.f)
+    clear.push_back({at, 1.f});
+  return clear;
+}
 
 inline float SharedArea(const Box& a, const Box& b)
 {
@@ -95,11 +113,13 @@ inline Box PlacePartnerPlate(const std::vector<Pt>& stars, int chosen, int partn
     float dy;
   };
   // In order of preference.
-  constexpr Spot kSpots[] = {{0.f, 0.f, 47.f},     {0.f, 0.f, -74.f},  {-0.3f, 0.f, 47.f},   {0.3f, 0.f, 47.f},
-                             {-0.3f, 0.f, -74.f},  {0.3f, 0.f, -74.f}, {-0.6f, 0.f, 47.f},   {0.6f, 0.f, 47.f},
-                             {-0.6f, 0.f, -74.f},  {0.6f, 0.f, -74.f}, {-0.9f, 0.f, 47.f},   {0.9f, 0.f, 47.f},
-                             {-1.f, -52.f, -15.f}, {1.f, 52.f, -15.f}, {-1.f, -52.f, -38.f}, {1.f, 52.f, -38.f},
-                             {-1.f, -31.f, 31.f},  {1.f, 31.f, 31.f},  {0.f, 0.f, -54.f}};
+  constexpr Spot kSpots[] = {
+    {0.f, 0.f, 47.f},     {0.f, 0.f, -78.f},   {-0.3f, 0.f, 47.f},   {0.3f, 0.f, 47.f},    {-0.3f, 0.f, -78.f},
+    {0.3f, 0.f, -78.f},   {-0.6f, 0.f, 47.f},  {0.6f, 0.f, 47.f},    {-0.6f, 0.f, -78.f},  {0.6f, 0.f, -78.f},
+    {-0.9f, 0.f, 47.f},   {0.9f, 0.f, 47.f},   {-1.f, -52.f, -15.f}, {1.f, 52.f, -15.f},   {-1.f, -52.f, -38.f},
+    {1.f, 52.f, -38.f},   {-1.f, -52.f, 8.f},  {1.f, 52.f, 8.f},     {-1.f, -36.f, 34.f},  {1.f, 36.f, 34.f},
+    {-1.f, -36.f, -65.f}, {1.f, 36.f, -65.f},  {-1.f, -49.f, -3.f},  {1.f, 49.f, -3.f},    {-1.f, -49.f, -27.f},
+    {1.f, 49.f, -27.f},   {-1.f, -46.f, 18.f}, {1.f, 46.f, 18.f},    {-1.f, -46.f, -47.f}, {1.f, 46.f, -47.f}};
   constexpr float kHeight = 27.f;
   constexpr float kNever = 1.0e5f;
   const Pt& star = stars[static_cast<std::size_t>(partner)];
@@ -125,7 +145,7 @@ inline Box PlacePartnerPlate(const std::vector<Pt>& stars, int chosen, int partn
     if (both)
       cost +=
         SharedArea(b.Padded(3.f), plate) * 10.f + std::max(0.f, kRingRadius + 3.f - RingReach(stars, chosen, b)) * 30.f;
-    cost += std::max(0.f, kPartnerRing - 4.f - RingReach(stars, partner, b)) * 6.f;
+    cost += std::max(0.f, kPartnerRing + 1.f - RingReach(stars, partner, b)) * 60.f;
     for (int i = 0; i < static_cast<int>(stars.size()); ++i)
       if (i != chosen && i != partner)
       {

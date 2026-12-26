@@ -7,7 +7,7 @@
 //   VoLumTriptychMotifs.h — one motif per effect, used on PLAY's stomps
 //   VoLumTriptychMenus.h  — the captured-pedal menu
 //
-// BUILD itself: VoLumAtlasMap.h (star map), VoLumSignalLine.h (signal line).
+// BUILD itself: VoLumAtlasMap.h (star map), VoLumPedalColumn.h and VoLumAmpStrip.h (signal line).
 
 #include "VoLumCoreControls.h"
 #include "VoLumTriptychMenus.h"
