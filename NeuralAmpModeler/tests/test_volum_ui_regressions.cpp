@@ -37,6 +37,13 @@ std::string ReadText(const std::filesystem::path& path)
   return text;
 }
 
+// The star map's class and the header that holds its drawing.
+std::string ReadStarMapSource()
+{
+  const auto root = RepoRoot() / "NeuralAmpModeler";
+  return ReadText(root / "VoLumAtlasMap.h") + "\n" + ReadText(root / "VoLumAtlasMapDraw.h");
+}
+
 // Read NeuralAmpModeler.cpp plus its tail-included siblings. They are
 // all part of the same plugin translation unit; we treat them as one
 // logical source blob for source-string regression locks so a hygiene
@@ -1079,12 +1086,14 @@ TEST_CASE("Percent value labels render natural percent text")
 
 TEST_CASE("Long amp names never run past their star, their lane or the partner's plate")
 {
-  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string map = ReadStarMapSource();
   const std::string lens = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
 
   RequireContains(map, "FitTextToWidth(g, title, name, 190.f)"); // chosen star
   RequireContains(map, "FitTextToWidth(g, text, name, width)"); // every other star
-  RequireContains(map, "FitTextToWidth(g, name, NameOf(visitor.id), nameR - nameL)"); // amp on the other page
+  const std::string buttons = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasButtons.h");
+  RequireContains(buttons, "FitTextToWidth(g, text, name, ink.W())"); // chip of an amp out of sight
+  RequireContains(buttons, "FitTextToWidth(g, name, previous, rest.W())"); // A/B
   RequireContains(lens, "Flip polarity");
 }
 
@@ -1601,6 +1610,16 @@ TEST_CASE("F-08 every mode knob has one host-knob id and Reverb/Oktaverb share t
   CHECK(volum::HostKnobBit(kInputLevel) == 0);
 }
 
+// The same for a member written inside its class.
+static std::string InlineMember(const std::string& src, const std::string& signature)
+{
+  const auto start = src.find(signature);
+  REQUIRE(start != std::string::npos);
+  const auto end = src.find("\n  }", start);
+  REQUIRE(end != std::string::npos);
+  return src.substr(start, end - start);
+}
+
 static std::string FunctionBody(const std::string& src, const std::string& signature)
 {
   const auto start = src.find(signature);
@@ -1766,15 +1785,81 @@ TEST_CASE("VoLum layer caches use the !g.CheckLayer idiom (re-render only when i
   RequireDoesNotContain(coreControls, "|| g.CheckLayer(");
 }
 
+TEST_CASE("A pull, the wheel and a double-click on a dot change one setting each")
+{
+  // Regression: a dot with two settings told the host about both, reset both and let the
+  // wheel reach only one. What each action picks is tested in test_volum_signal_line.cpp;
+  // this pins that the section asks.
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
+  const std::string reset = InlineMember(section, "  void ResetDot(int index)\n");
+  RequireContains(reset, "const int idx = Active(Dots()[index]);");
+  RequireDoesNotContain(reset, "h.yi");
+  const std::string wheel =
+    InlineMember(section, "  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override\n");
+  RequireContains(wheel, "const int idx = Active(Dots()[hit.index]);");
+  const std::string take = InlineMember(section, "  void Take(int idx)\n");
+  RequireContains(take, "mView->hooks.gesture(Table()[idx].param, true);");
+  const std::string end = InlineMember(section, "  Drag EndDrag()\n");
+  RequireContains(end, "mView->hooks.gesture(Table()[drag.idx].param, false);");
+  // Pressing a dot tells the host nothing yet.
+  RequireDoesNotContain(InlineMember(section, "  void PressDot(int index)\n"), "gesture");
+}
+
+TEST_CASE("Choices on a closed section look like buttons at rest, not only under the pointer")
+{
+  const std::string draw = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumSignalLineDraw.h");
+  const auto at = draw.find("inline void DrawClosedMode(");
+  REQUIRE(at != std::string::npos);
+  const std::string body = draw.substr(at, draw.find("\n}\n", at) - at);
+  RequireContains(body, "g.DrawRoundRect(ink.WithOpacity(hot ? 0.95f : 0.45f)"); // edge
+  RequireContains(body, "g.DrawLine(ink, cx - 4.f, y, cx, y + 4.f"); // caret
+  RequireDoesNotContain(body, "if (hot)");
+}
+
+TEST_CASE("Menus over BUILD end above the status line and name the empty pedal slot")
+{
+  const std::string source = ReadPluginSource();
+  RequireContains(source, "return \"(none) - Empty slot\";");
+  RequireDoesNotContain(source, "\"Click to change\"");
+  const auto pedal = source.find("void NeuralAmpModeler::_VolumShowPreCaptureMenu(");
+  REQUIRE(pedal != std::string::npos);
+  RequireContains(source.substr(pedal, 5000), "const float lowest = volum::line::kStatusT - 2.f;");
+  const auto support = source.find("void NeuralAmpModeler::_VolumShowSupportAmpMenu(");
+  REQUIRE(support != std::string::npos);
+  const std::string body = source.substr(support, 4500);
+  RequireContains(body, "const float menuTop = volum::atlas::kLaneHint.B + 4.f;");
+  RequireContains(body, "VoLumListMenuControl::FitHeight(rows.size(), below ? spaceBelow : spaceAbove)");
+  // No list picks its own height any more, or a row gets cut again.
+  CHECK(source.find("std::min(VoLumListMenuControl::MenuHeight(") == std::string::npos);
+}
+
+TEST_CASE("The star map draws, hovers, clicks and sweeps on one set of star positions")
+{
+  // Regression: clicks were tested against where the stars were heading and sweeps against
+  // where they rest, while the picture showed them in flight. A quick second click then
+  // landed on a neighbour. The stars' home positions may not come back into this file.
+  const std::string map = ReadStarMapSource();
+  RequireContains(map, "const std::vector<Pt>& Stars() const { return mFlight.Now(); }");
+  RequireContains(map, "HitStarCore(Stars(), mFlight.Zooms(), Scroll(), x, y)");
+  RequireContains(map, "HitStar(Stars(), mFlight.Zooms(), NamesNow(), Scroll(), x, y)");
+  RequireContains(map, "NearestStar(Stars(), Scroll(), mPointerX, mPointerY, OnPage(mShown))");
+  RequireDoesNotContain(map, "FactoryBase()");
+  RequireDoesNotContain(map, "CustomBase(");
+  // Letting go picks the star below the pointer now, not the one that was there before.
+  const std::string up = InlineMember(map, "  void OnMouseUp(float x, float y, const IMouseMod& mod) override\n");
+  RequireContains(up, "SweepOver();");
+  RequireContains(up, "CommitPending();");
+}
+
 TEST_CASE("The custom map's scrollbar is draggable and keeps clear of the names")
 {
   // Regression: the amp list's scrollbar used to be draw-only (no OnMouseDown
   // scrollbar zone, no OnMouseDrag), so it could not be grabbed, and rows ran
   // right up to the bar.
-  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string map = ReadStarMapSource();
   RequireContains(map, "void OnMouseDrag(");
   RequireContains(map, "mDrag = Drag::Scrollbar;");
-  RequireContains(map, "mRECT.R - half - (custom ? 12.f : 2.f)");
+  RequireContains(map, "mRECT.R - half - 12.f");
 }
 
 TEST_CASE("Cached star art blits scale-invariant and invalidates on rescale (Q1)")
@@ -1785,7 +1870,7 @@ TEST_CASE("Cached star art blits scale-invariant and invalidates on rescale (Q1)
   // and OnRescale() must null the cached layers so they re-render crisp at the
   // new backing scale. This exact invariant regressed once during 1.2.0, so it
   // is pinned with teeth before any refactor pass.
-  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string map = ReadStarMapSource();
   const std::string art = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasArt.h");
   const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
 
@@ -1832,9 +1917,9 @@ TEST_CASE("Mode pickers route selection through the shared DrawVoLumSelection he
 
   // The amber picker, the channel buttons and the map's buttons all route through it.
   const std::string lens = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
-  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string buttons = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasButtons.h");
   RequireContains(lens, "DrawVoLumSelection(g, r, on, hot, VoLumSelectionStyle::Brass, 3.f, 0.f);");
-  RequireContains(map, "DrawVoLumSelection(g, r, on, hot, VoLumSelectionStyle::Brass, 3.f, 0.f);");
+  RequireContains(buttons, "DrawVoLumSelection(g, r, on, hot, VoLumSelectionStyle::Brass, 3.f, 0.f);");
   RequireContains(core, "DrawVoLumSelection(g, itemArea, isSelected, i == mHovered, VoLumSelectionStyle::AmberPicker,");
   // And neither hand-rolls the amber fill any more.
   RequireDoesNotContain(core, "g.FillRect(VoLumColors::AMBER, itemArea.GetPadded(-1.f));");

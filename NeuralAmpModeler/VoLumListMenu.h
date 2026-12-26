@@ -68,19 +68,23 @@ public:
     mRows = rows;
     mSelectedCode = selectedCode;
     mHovered = -1;
-    mScroll = 0.f;
+    ShowSelected();
     SetDirty(false);
   }
 
-  // Anchor the visible menu panel. Caller caps the height to the screen.
+  // Anchor the visible menu panel. FitHeight gives a height that ends on a row.
   void SetMenuRect(const IRECT& r)
   {
     mMenuRect = r;
-    mScroll = 0.f;
+    ShowSelected();
   }
 
   static constexpr float kRowH = 22.f;
-  static float MenuHeight(size_t rowCount) { return 12.f + (float)rowCount * kRowH; }
+  static float MenuHeight(size_t rowCount) { return kPadding + (float)rowCount * kRowH; }
+  static float FitHeight(size_t rowCount, float room)
+  {
+    return volum::scroll::WholeRowsHeight(rowCount, kRowH, kPadding, room);
+  }
 
   void Draw(IGraphics& g) override
   {
@@ -94,14 +98,14 @@ public:
     ClampScroll();
 
     g.PathClipRegion(mMenuRect);
-    float rowT = mMenuRect.T + 6.f - mScroll;
+    float rowT = mMenuRect.T + kPadding * 0.5f - Shown();
     for (int i = 0; i < (int)mRows.size(); i++)
     {
       const auto& r = mRows[(size_t)i];
       const IRECT row(mMenuRect.L + 8.f, rowT, mMenuRect.R - 8.f - sbW, rowT + kRowH);
       rowT += kRowH;
-      if (row.B < mMenuRect.T || row.T > mMenuRect.B)
-        continue;
+      if (row.B < mMenuRect.T + 7.f || row.T > mMenuRect.B - 7.f)
+        continue; // a neighbour only touches the padding
 
       // Group header (e.g. "CUSTOM"): styled like the PRE-pedal menu - a short
       // amber accent tick + small amber label, no selection affordance.
@@ -232,7 +236,24 @@ public:
   }
 
 private:
-  float ContentH() const { return 12.f + (float)mRows.size() * kRowH; }
+  static constexpr float kPadding = 12.f; // above and below the rows together
+
+  float ContentH() const { return MenuHeight(mRows.size()); }
+  // What is drawn and clicked. mScroll itself moves freely, so slow wheels add up.
+  float Shown() const { return volum::scroll::SnapToRow(mScroll, kRowH); }
+
+  // A long list opens at the entry in use, not at its top.
+  void ShowSelected()
+  {
+    mScroll = 0.f;
+    for (size_t i = 0; i < mRows.size(); ++i)
+      if (mRows[i].code == mSelectedCode && !mRows[i].header && !mRows[i].action)
+      {
+        const float top = (float)i * kRowH;
+        const float view = mMenuRect.H() - kPadding;
+        mScroll = volum::scroll::ScrollToReveal(0.f, top, top + kRowH, view, (float)mRows.size() * kRowH - view);
+      }
+  }
 
   volum::scroll::ScrollMetrics ScrollMetricsNow() const
   {
@@ -247,7 +268,8 @@ private:
 
   int RowAtY(float y) const
   {
-    const int idx = (int)((y - (mMenuRect.T + 6.f) + mScroll) / kRowH);
+    const float at = y - (mMenuRect.T + kPadding * 0.5f) + Shown();
+    const int idx = at < 0.f ? -1 : (int)(at / kRowH);
     return (idx >= 0 && idx < (int)mRows.size()) ? idx : -1;
   }
 

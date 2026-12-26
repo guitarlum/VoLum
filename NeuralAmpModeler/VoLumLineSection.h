@@ -43,6 +43,7 @@ public:
       mHover = {};
       if (mView->hovered == mSection)
         mView->Hover(volum::line::kSectionCount);
+      TellReadout();
     }
     mStale = true;
     Poll();
@@ -65,15 +66,15 @@ public:
     if (mSection == volum::line::Amp)
     {
       if (IsOpen())
-        volum::line::DrawOpenAmp(g, box, mAmp, mHover, mSelectedDot);
+        volum::line::DrawOpenAmp(g, box, mAmp, Look());
       else
         DrawClosedAmpTo(g, box);
       return;
     }
     if (IsOpen())
-      volum::line::DrawOpenEffect(g, mSection, box, {mEffect, mCapture, mHover, mSelectedDot});
+      volum::line::DrawOpenEffect(g, mSection, box, {mEffect, mCapture, Look()});
     else
-      volum::line::DrawClosedEffect(g, mSection, box, {mEffect, mCaptureShort, mHeadline, mHover});
+      volum::line::DrawClosedEffect(g, mSection, box, {mEffect, mCaptureShort, mHeadline, Look()});
   }
 
   // Also used by the opening move, at a position between closed and open.
@@ -107,10 +108,9 @@ public:
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
     const auto pressed = mSecondPress.Press();
-    mDrag = {};
+    EndDrag();
     const SpotHit hit = HitTest(x, y);
-    if (hit.spot != Spot::Dot) // the card stays up while a small dot is pulled: it shows the values
-      mView->Hover(volum::line::kSectionCount);
+    mView->Hover(volum::line::kSectionCount); // the card makes room; a pull has its own readout
     if (mView->hooks.dismissMenus && hit.spot != Spot::Capture && hit.spot != Spot::Label
         && hit.spot != Spot::SupportTab)
       mView->hooks.dismissMenus();
@@ -155,7 +155,7 @@ public:
       ResetDot(hit.index);
     else if (hit.spot != Spot::Body)
       OnMouseDown(x, y, mod);
-    mDrag = {}; // iPlug lets go of the mouse after a double-click
+    EndDrag(); // iPlug lets go of the mouse after a double-click
   }
 
   void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
@@ -165,14 +165,18 @@ public:
     if (!mDrag.active)
       return;
     const auto& h = mDrag.handle;
-    const volum::line::AxisGate before = mDrag.gate;
-    mDrag.gate.Move(dX, dY, h.xi >= 0, h.yi >= 0);
-    const bool fine = mod.S || mod.C;
-    if (mDrag.gate.x)
-      Pull(h.xi, mDrag.valueX, before.x ? dX : mDrag.gate.dx, h.perX, fine);
-    if (mDrag.gate.y)
-      Pull(h.yi, mDrag.valueY, before.y ? -dY : -mDrag.gate.dy, h.perY, fine);
+    auto& lock = mDrag.lock;
+    const bool decided = lock.Move(dX, dY, h.xi >= 0, h.yi >= 0);
+    if (decided)
+      Take(lock.x ? h.xi : h.yi);
+    if (mDrag.idx < 0)
+      return;
+    // The way made before the decision counts too, so the dot stays under the pointer.
+    const float by = lock.x ? (decided ? lock.dx : dX) : -(decided ? lock.dy : dY);
+    Pull(mDrag.idx, mDrag.value, by, lock.x ? h.perX : h.perY, mod.S || mod.C);
     Poll();
+    TellReadout();
+    SetDirty(false);
   }
 
   void OnMouseUp(float x, float y, const IMouseMod& mod) override
@@ -182,22 +186,15 @@ public:
     (void)mod;
     if (!mDrag.active)
       return;
-    const Drag drag = mDrag;
-    mDrag = {};
-    Gesture(drag.handle, false);
-    if (!drag.gate.Moved())
+    const Drag drag = EndDrag();
+    if (!drag.lock.Moved())
     {
       if (!IsOpen())
         Open();
-      else if (drag.wasSelected && drag.handle.xi >= 0 && drag.handle.yi >= 0)
-      {
-        // A second click on a dot with two settings hands the keyboard the other one.
-        const int x0 = KnobParam(drag.handle.xi);
-        const int y0 = KnobParam(drag.handle.yi);
-        if (x0 != kNoParameter && y0 != kNoParameter)
-          mView->hooks.select(IsSelected(x0) ? y0 : x0);
-      }
+      else
+        mView->hooks.select(KnobParam(Active(drag.handle)));
     }
+    TellReadout();
     SetDirty(false);
   }
 
@@ -206,12 +203,10 @@ public:
     const SpotHit hit = HitTest(x, y);
     if (hit.spot != Spot::Dot)
       return;
-    const auto dots = Dots();
-    const auto& h = dots[hit.index];
     const int steps = mWheel.OnDelta(d);
     if (steps == 0)
       return;
-    const int idx = h.xi >= 0 ? h.xi : h.yi;
+    const int idx = Active(Dots()[hit.index]);
     if (const int division = DivisionParam(idx); division >= 0)
     {
       const int rank = volum::line::DivisionRank(CurrentDivision(idx)) + (steps > 0 ? 1 : -1);
@@ -233,6 +228,7 @@ public:
     if (hit == mHover)
       return;
     mHover = hit;
+    TellReadout();
     const char* tip = "";
     if (hit.spot == Spot::Dual)
       tip = mAmp.dual ? "Back to one amp" : "Dual Amp: play a second amp beside this one";
@@ -254,6 +250,7 @@ public:
     mHover = {};
     if (mView->hovered == mSection)
       mView->Hover(volum::line::kSectionCount);
+    TellReadout();
     SetTooltip("");
     SetDirty(false);
   }
@@ -262,11 +259,10 @@ private:
   struct Drag
   {
     bool active = false;
-    bool wasSelected = false;
     volum::line::Handle handle;
-    volum::line::AxisGate gate;
-    double valueX = 0.0;
-    double valueY = 0.0;
+    volum::line::AxisLock lock;
+    int idx = -1; // the one setting this pull changes, once its direction is clear
+    double value = 0.0;
   };
 
   Box MyBox() const { return {mRECT.L, mRECT.T, mRECT.R, mRECT.B}; }
@@ -318,10 +314,10 @@ private:
         mHeadline = volum::line::HeadlineText(*GetDelegate(), mSection, mEffect);
       }
     }
-    const int selected = IsOpen() ? SelectedDot() : -1;
-    if (selected != mSelectedDot)
+    const int keyboard = IsOpen() ? KeyboardSetting() : -1;
+    if (keyboard != mKeyboard)
     {
-      mSelectedDot = selected;
+      mKeyboard = keyboard;
       SetDirty(false);
     }
     if (!changed)
@@ -374,9 +370,7 @@ private:
           continue;
         const Box chip = PanBox(l, support ? mAmp.panSupport : mAmp.panMain, support);
         pan->SetPanTravel(l.panR - l.panL);
-        pan->Place(ToRect(Box{std::max(l.panel.L + 2.f, chip.L - 34.f), chip.T,
-                              std::min(l.panel.R - 2.f, chip.R + 34.f), chip.B}),
-                   ToRect(chip));
+        pan->Place(ToRect(PanReach(l, chip)), ToRect(chip));
       }
       mView->hooks.placeAmp(l);
       return;
@@ -450,11 +444,6 @@ private:
     auto* knob = Knob(idx);
     return knob && !knob->IsDisabled() ? knob : nullptr;
   }
-  bool IsSelected(int param) const
-  {
-    const auto* knob = mView->hooks.knob(param);
-    return knob && knob->IsSelectedForKeyboard();
-  }
   // The parameter a dot hands to the keyboard. A division has no knob to select.
   int KnobParam(int idx) const { return Knob(idx) ? Table()[idx].param : kNoParameter; }
 
@@ -467,14 +456,28 @@ private:
   }
   int CurrentDivision(int idx) const { return volum::line::DragToDivision(mEffect.n[static_cast<std::size_t>(idx)]); }
 
-  int SelectedDot() const
+  int KeyboardSetting() const
   {
-    const auto dots = Dots();
-    for (int i = 0; i < dots.count; ++i)
-      for (const int idx : {dots[i].xi, dots[i].yi})
-        if (const auto* knob = Knob(idx); knob && knob->IsSelectedForKeyboard())
-          return i;
+    for (int i = 0; i < Table().count; ++i)
+      if (const auto* knob = Knob(i); knob && knob->IsSelectedForKeyboard())
+        return i;
     return -1;
+  }
+  int Active(const volum::line::Handle& h) const { return volum::line::ActiveSetting(h, mKeyboard, mPulled); }
+
+  volum::line::DotLook Look() const { return {mHover, mKeyboard, mPulled, mDrag.idx >= 0}; }
+
+  // A closed section has no value labels, so the readout below it says what its dot does.
+  void TellReadout()
+  {
+    volum::line::DotFocus next;
+    if (!IsOpen() && (mDrag.active || mHover.spot == Spot::Dot))
+    {
+      const auto h = mDrag.active ? mDrag.handle : Dots()[mHover.index];
+      next = {mSection, h.xi, h.yi, Active(h), mDrag.idx >= 0};
+    }
+    if (next.section == mSection || mView->dot.section == mSection)
+      mView->dot = next;
   }
 
   double ValueOf(int idx) const
@@ -487,31 +490,35 @@ private:
     return knob ? knob->GetValue() : 0.0;
   }
 
-  void Gesture(const volum::line::Handle& h, bool begin)
-  {
-    for (const int idx : {h.xi, h.yi})
-      if (idx >= 0)
-        mView->hooks.gesture(Table()[idx].param, begin);
-  }
-
   void PressDot(int index)
   {
-    const auto dots = Dots();
     mDrag.active = true;
-    mDrag.handle = dots[index];
-    mDrag.valueX = ValueOf(mDrag.handle.xi);
-    mDrag.valueY = ValueOf(mDrag.handle.yi);
-    if (IsOpen())
-    {
-      const int x = KnobParam(mDrag.handle.xi);
-      const int y = KnobParam(mDrag.handle.yi);
-      mDrag.wasSelected = (x != kNoParameter && IsSelected(x)) || (y != kNoParameter && IsSelected(y));
-      if (!mDrag.wasSelected)
-        mView->hooks.select(x != kNoParameter ? x : y);
-    }
-    else
+    mDrag.handle = Dots()[index];
+    if (!IsOpen())
       mView->hooks.select(kNoParameter); // the keyboard only works on what is on screen
-    Gesture(mDrag.handle, true);
+    TellReadout();
+  }
+
+  // The direction is clear: from here on this pull belongs to one setting.
+  void Take(int idx)
+  {
+    mPulled = idx;
+    if (IsOpen())
+      mView->hooks.select(KnobParam(idx));
+    if (DivisionParam(idx) < 0 && !UsableKnob(idx))
+      return; // switched off
+    mDrag.idx = idx;
+    mDrag.value = ValueOf(idx);
+    mView->hooks.gesture(Table()[idx].param, true);
+  }
+
+  Drag EndDrag()
+  {
+    const Drag drag = mDrag;
+    mDrag = {};
+    if (drag.idx >= 0)
+      mView->hooks.gesture(Table()[drag.idx].param, false);
+    return drag;
   }
 
   void Pull(int idx, double& value, float delta, float travel, bool fine)
@@ -528,20 +535,19 @@ private:
       knob->DragBy(value, delta, travel, fine);
   }
 
+  // Only the lit setting goes back to its default. The other one has its own value label.
   void ResetDot(int index)
   {
-    const auto h = Dots()[index];
-    Gesture(h, true);
-    for (const int idx : {h.xi, h.yi})
-    {
-      if (idx < 0)
-        continue;
-      if (const int division = DivisionParam(idx); division >= 0)
-        mView->hooks.setDivision(mSection, static_cast<int>(GetDelegate()->GetParam(division)->GetDefault()));
-      else if (auto* knob = UsableKnob(idx))
-        knob->SetValueToDefault();
-    }
-    Gesture(h, false);
+    const int idx = Active(Dots()[index]);
+    if (idx < 0)
+      return;
+    const int param = Table()[idx].param;
+    mView->hooks.gesture(param, true);
+    if (const int division = DivisionParam(idx); division >= 0)
+      mView->hooks.setDivision(mSection, static_cast<int>(GetDelegate()->GetParam(division)->GetDefault()));
+    else if (auto* knob = UsableKnob(idx))
+      knob->SetValueToDefault();
+    mView->hooks.gesture(param, false);
     Poll();
   }
 
@@ -575,7 +581,8 @@ private:
   std::string mHeadline;
   bool mStale = true;
   SpotHit mHover;
-  int mSelectedDot = -1;
+  int mKeyboard = -1; // table index the arrow keys change, -1 when it is not one of ours
+  int mPulled = -1; // table index pulled last
   Drag mDrag;
   ILayerPtr mArtLayer;
   volum::keyboard::WheelAccumulator mWheel;

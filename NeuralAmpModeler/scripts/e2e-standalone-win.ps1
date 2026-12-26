@@ -2384,12 +2384,12 @@ function Test-Midi {
 # (VoLumHarnessEnv.h). Canvas coordinates (900x600, BUILD): Custom IR cab
 # (545, 393); its menu's only row on an empty library is Manage (first row
 # ~(545, 415)); the capture name under NAM 1 (143, 523) opens the pedal chooser,
-# whose last row is Manage (210, 577) with no custom pedals; the Manage panel's
+# whose last row is Manage (210, 558) with no custom pedals; the Manage panel's
 # Import button spans y 161-189 (VoLumCustomOverlay.h PanelRect / DrawManage).
 # --------------------------------------------------------------------------
 $script:ImportUi = @{
   irCab = @(545, 393); irManage = @(545, 415)
-  nam1Name = @(143, 523); pedalManage = @(210, 577)
+  nam1Name = @(143, 523); pedalManage = @(210, 558)
   importBtn = @(450, 175); firstRow = @(300, 216)
 }
 

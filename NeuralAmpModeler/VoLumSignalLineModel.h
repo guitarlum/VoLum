@@ -47,7 +47,7 @@ inline constexpr float kCenterY = 452.f;
 inline constexpr float kOpenW = 412.f;
 inline constexpr float kClosedW = (kLineR - kLineL - kOpenW) / static_cast<float>(kSectionCount - 1);
 inline constexpr float kClosedClipT = 390.f;
-inline constexpr float kClosedClipB = 514.f;
+inline constexpr float kClosedClipB = 508.f;
 inline constexpr float kStatusT = 578.f;
 inline constexpr float kStatusB = 598.f;
 
@@ -325,14 +325,14 @@ inline const char* ClosedModeName(Section section, int mode)
   const std::vector<const char*> names = ModeNames(section);
   if (mode < 0 || mode >= static_cast<int>(names.size()))
     return "";
-  if (section == Pitch && mode == 0)
-    return "TRANSP.";
+  if (section == Pitch)
+    return mode == 0 ? "TRANSP." : "OCTAV.";
   if (section == Chorus && mode == 3)
     return "ENSEM.";
   if (section == Reverb && mode == kVoLumReverbModeOktaverb)
     return "OKTAV.";
   if (section == Trem && mode == kVoLumTremoloModeHarmonic)
-    return "HARMON.";
+    return "HARM.";
   return names[static_cast<std::size_t>(mode)];
 }
 

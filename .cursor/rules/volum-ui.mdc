@@ -12,9 +12,9 @@ alwaysApply: false
 Read the smallest owner first:
 
 - `VoLumControls.h`: umbrella only. Do not edit unless adding/removing includes.
-- BUILD, upper half (star map): `VoLumAtlasModel.h` (pure: star positions, layout, hit-test, stepping order) and `VoLumAtlasPick.h` (pure: what a star click means, loading at rest; both `test_volum_atlas_map.cpp`), `VoLumAtlasMap.h` (`VoLumAtlasMapControl`), wiring in `VoLumNightAtlasMap.inc.cpp`.
-- BUILD, lower half (signal line), pure part (`test_volum_signal_line.cpp`): `VoLumSignalLineModel.h` (sections, setting tables, modes, effect state) -> `VoLumSignalLineHandles.h` (dots, drags, value labels) -> `VoLumSignalLineLayout.h` (closed section, open section, AMP section, brackets).
-- BUILD, signal line, controls: `VoLumLineView.h` (shared state, hooks, PRE/POST brackets), `VoLumLineSection.h` (one section), `VoLumSignalLine.h` (opening move, hover card), `VoLumLensControls.h` (knobs, switches, channel buttons, divisions of the open section), `VoLumSignalLineDraw.h` / `VoLumSignalPictures.h` / `VoLumBuildGlyphs.h` (drawing), `VoLumLensTips.h` (tooltips). Wiring: `VoLumNightAtlasLine.inc.cpp`, `VoLumNightAtlasLens.inc.cpp`.
+- BUILD, upper half (star map): `VoLumAtlasModel.h` (pure: star ids, hit-test, stepping order, flight), `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` (pure: where every star, and every name and plate, lies for a choice) and `VoLumAtlasPick.h` (pure: what a star click means, A/B, chips, loading at rest; all three `test_volum_atlas_map.cpp`), `VoLumAtlasMap.h` (`VoLumAtlasMapControl`: state and pointer), `VoLumAtlasMapDraw.h` (its drawing), `VoLumAtlasButtons.h` (its button row and chips), wiring in `VoLumNightAtlasMap.inc.cpp`.
+- BUILD, lower half (signal line), pure part (`test_volum_signal_line.cpp`): `VoLumSignalLineModel.h` (sections, setting tables, modes, effect state) -> `VoLumSignalLineHandles.h` (dots, value labels) -> `VoLumLineDrag.h` (which one setting a pull, wheel or double-click means; place of the readout and the hover card) and `VoLumSignalLineLayout.h` (closed section, open section, AMP section, brackets).
+- BUILD, signal line, controls: `VoLumLineView.h` (shared state, hooks, PRE/POST brackets), `VoLumLineSection.h` (one section), `VoLumSignalLine.h` (opening move, hover card, readout of a closed dot), `VoLumLensControls.h` (knobs, switches, channel buttons, divisions of the open section), `VoLumSignalLineDraw.h` / `VoLumSignalPictures.h` / `VoLumBuildGlyphs.h` (drawing), `VoLumLensTips.h` (tooltips). Wiring: `VoLumNightAtlasLine.inc.cpp`, `VoLumNightAtlasLens.inc.cpp`.
 - `VoLumTriptychMotifs.h`: PITCH (double-helix) / COMP / PRE-NAM / DELAY / REVERB motifs used by PLAY's stomps.
 - `VoLumTriptychMenus.h`: PRE capture menu (support-amp + custom pickers now use the shared `VoLumListMenuControl` in `VoLumCustomUi.h`).
 - `VoLumCoreControls.h`: background, meters, footer, sub-mode pills, knob-selection clear control.
@@ -41,6 +41,8 @@ Architecture:
 - BUILD has nine sections in signal order (PITCH COMP NAM1 NAM2 AMP CHORUS DELAY REVERB TREM), exactly one open. `mVolumFocusedEffect` says which; `_UpdateVoLumLayout` opens it and places its controls.
 - BUILD controls pull: `IsDirty()` compares live state with what was painted, once per UI tick. Do not push state into them, and never call `SetDirty` from a poll that found nothing new: a resting view must paint no frame.
 - Every setting has one `VoLumLensKnob` for the life of the editor. Dots, wheel, keyboard and exact entry all edit through it, so host gestures and preset-dirty marks have one path.
+- The star map has one source of positions, `StarFlight::Now()`: drawing, hover, clicks and sweeps all read it. Never hit-test against a goal or home position. A new layout must keep the gain order in x and the era order in y.
+- One pull changes one setting (`AxisLock`), and the host hears of a gesture only once that setting is known.
 - A sweep over stars and held Up/Down previews names and loads the capture only at rest (`VoLumAtlasMapControl::Preview` / `CommitPending`).
 - `NeuralAmpModeler.cpp` is the compiled translation unit; these are tail-`#include`d (or path-preserved) siblings, NOT independent build targets — a `#include` pastes the sibling at that exact point, so moving a member function into a sibling is behavior-neutral:
   - `VoLumProcessBlock.inc.cpp`, `VoLumLoader.inc.cpp`
@@ -70,5 +72,5 @@ Selection language (SSOT — every mutually-exclusive control):
 Verification:
 
 - Prefer pure helper tests for layout/state before source-string locks:
-  - Signal line geometry belongs in `VoLumSignalLine*.h` (pure ones) / `test_volum_signal_line.cpp`, star map geometry in `VoLumAtlasModel.h` / `test_volum_atlas_map.cpp`.
+  - Signal line geometry belongs in `VoLumSignalLine*.h` (pure ones) / `test_volum_signal_line.cpp`, star map geometry in `VoLumAtlasLayout.h` / `VoLumAtlasNames.h` / `VoLumAtlasModel.h` / `test_volum_atlas_map.cpp`.
   - Custom star page scrollbar geometry belongs in `VoLumAmpListScroll.h` / `test_volum_amp_list_scroll.cpp`.

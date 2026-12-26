@@ -103,10 +103,12 @@ const char* NeuralAmpModeler::_VolumGetPreCaptureLabel(int captureIdx) const
   if (captureIdx >= volum::content::kCustomPedalIndexBase)
   {
     mVolumPreCaptureLabelScratch = volum::custom::PedalNameByLegacy(captureIdx);
-    return mVolumPreCaptureLabelScratch.empty() ? "Click to change" : mVolumPreCaptureLabelScratch.c_str();
+    return mVolumPreCaptureLabelScratch.empty() ? "unknown pedal" : mVolumPreCaptureLabelScratch.c_str();
   }
-  if (captureIdx <= 0 || captureIdx > static_cast<int>(mVolumPreCaptureLabels.size()))
-    return "Click to change";
+  if (captureIdx <= volum::kPreCaptureEmptyIndex)
+    return "(none) - Empty slot";
+  if (captureIdx > static_cast<int>(mVolumPreCaptureLabels.size()))
+    return "unknown pedal";
   return mVolumPreCaptureLabels[static_cast<size_t>(captureIdx - 1)].c_str();
 }
 
@@ -231,27 +233,14 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   // the right row instead of a factory row.
   const int selected = GetParam(captureParam)->Int();
   const float menuW = std::max(anchorRect.W() * 0.88f, 180.f);
-  const float fullH = VoLumPreCaptureMenuControl::MenuHeight(items);
-  // Cap the menu to the window: drop below the anchor when it fits, otherwise
-  // grow upward, and finally cap to the usable window height so a long imported
-  // pedal list never spills off-screen - the menu scrolls internally instead.
-  const IRECT uiBounds = GetUI()->GetBounds();
+  // Below the anchor when the list fits there, else upward from the status line, which may
+  // be showing a load error. The menu scrolls inside when even that is too short.
   const float top = anchorRect.B + 6.f;
-  const float spaceBelow = uiBounds.B - 6.f - top;
+  const float lowest = volum::line::kStatusT - 2.f;
   // The header is drawn over the map, so the list ends below it.
-  const float highest = uiBounds.T + volum::atlas::kMapT + 4.f;
-  const float maxOnScreen = uiBounds.B - 6.f - highest;
-  float menuT, menuH;
-  if (fullH <= spaceBelow)
-  {
-    menuT = top;
-    menuH = fullH;
-  }
-  else
-  {
-    menuH = std::min(fullH, maxOnScreen);
-    menuT = std::max(highest, uiBounds.B - 6.f - menuH);
-  }
+  const float highest = volum::atlas::kMapT + 4.f;
+  const float menuH = VoLumPreCaptureMenuControl::FitHeight(items, lowest - highest);
+  const float menuT = top + menuH <= lowest ? top : lowest - menuH;
   const IRECT menuRect(anchorRect.L, menuT, anchorRect.L + menuW, menuT + menuH);
 
   menu->SetTargetAndDrawRECTs(menuRect);

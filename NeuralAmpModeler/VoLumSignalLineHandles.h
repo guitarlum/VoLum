@@ -347,7 +347,8 @@ inline float DragValue(float value, float delta, float perRange, bool fine)
 inline constexpr float kRowH = 15.f;
 
 // Fixed widths, not measured ones: a label that resizes while a value changes would
-// jitter under the pointer.
+// jitter under the pointer. Made for the longest values ("2000 ms", "99.9%", "-80.0 dB")
+// with air between the two words.
 inline float RowWidth(const LensParam& p)
 {
   if (p.param == kDelayDivision || p.param == kTremoloDivision)
@@ -357,12 +358,14 @@ inline float RowWidth(const LensParam& p)
     chars += 1.f;
   const char s0 = p.suffix[0];
   const char s1 = s0 ? p.suffix[1] : '\0';
-  float value = 26.f;
-  if (s0 == '%' || (s0 == 's' && !s1))
-    value = 34.f;
+  float value = 24.f;
+  if (s0 == '%')
+    value = 32.f;
+  else if (s0 == 's')
+    value = s1 ? 30.f : 34.f; // semitones, seconds
   else if (s0)
-    value = 46.f;
-  return chars * 6.6f + value + 14.f;
+    value = s0 == 'd' ? 47.f : 50.f; // dB, then ms and Hz
+  return chars * 7.6f + value + 18.f;
 }
 
 inline float HandleLabelWidth(const Handle& h, const ParamTable& table)
@@ -391,10 +394,10 @@ inline Box PlaceBeside(const Handle& h, Side side, float w, float height, const 
   return {l, t, l + w, t + height};
 }
 
-inline constexpr int kLabelSpots = 11;
+inline constexpr int kLabelSpots = 13;
 
 // Spot 0 is the preferred side, then the four sides, then off one of the four corners,
-// then a step further out to the right or left.
+// then a step further out to the right or left, and last a step further below a corner.
 inline Box LabelSpot(const Handle& h, int spot, float w, float height, const Box& bounds)
 {
   constexpr Side kOrder[4] = {Side::Top, Side::Right, Side::Left, Side::Bottom};
@@ -402,6 +405,13 @@ inline Box LabelSpot(const Handle& h, int spot, float w, float height, const Box
     return PlaceBeside(h, h.side, w, height, bounds);
   if (spot < 5)
     return PlaceBeside(h, kOrder[spot - 1], w, height, bounds);
+  if (spot >= 11)
+  {
+    Handle low = h;
+    low.x += (spot == 11 ? 0.5f : -0.5f) * w;
+    low.y += 20.f;
+    return PlaceBeside(low, Side::Bottom, w, height, bounds);
+  }
   if (spot >= 9)
   {
     Handle away = h;
@@ -472,38 +482,6 @@ inline std::array<Box, 4> LabelBoxes(const HandleList& handles, const ParamTable
     out[static_cast<std::size_t>(i)] = spots[i][best[static_cast<std::size_t>(i)]];
   return out;
 }
-
-// A dot may change two settings at once. The second one only joins when the pointer
-// clearly goes that way, so a level pull on TIME does not smear into MIX.
-struct AxisGate
-{
-  float dx = 0.f;
-  float dy = 0.f;
-  bool x = false;
-  bool y = false;
-
-  void Move(float byX, float byY, bool hasX, bool hasY)
-  {
-    constexpr float kFirst = 3.f;
-    constexpr float kSecond = 14.f;
-    dx += byX;
-    dy += byY;
-    const auto tryX = [&] { x = x || (hasX && std::fabs(dx) > (y ? kSecond : kFirst)); };
-    const auto tryY = [&] { y = y || (hasY && std::fabs(dy) > (x ? kSecond : kFirst)); };
-    if (std::fabs(dx) >= std::fabs(dy))
-    {
-      tryX();
-      tryY();
-    }
-    else
-    {
-      tryY();
-      tryX();
-    }
-  }
-  // A pull along an axis the dot does not have is still a pull, not a click.
-  bool Moved() const { return x || y || std::hypot(dx, dy) > 5.f; }
-};
 
 // Every setting that does something in the current mode, in table order.
 inline std::vector<int> ShownParams(Section section, const EffectState& e)

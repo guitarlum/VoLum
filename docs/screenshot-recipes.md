@@ -136,7 +136,7 @@ coordinates: header toggle `(743, 22)`, gear `(869, 22)`, preset bar `(539, 23)`
 (ink band, not the cab row -- F5 is the control's feature name, not a capture
 key; F5 opens the tuner). Settings tabs SIGNAL / MIDI / SYSTEM `(300, 113)` /
 `(450, 113)` / `(600, 113)`. In BUILD the star map sits above y 322 and the signal line below it.
-Map tabs: **FACTORY** `(43, 64)`, **CUSTOM** `(111, 64)`, **KEEP PEDALS** `(208, 64)`.
+Map buttons: **FACTORY** `(43, 64)`, **CUSTOM** `(111, 64)`, **KEEP PEDALS** `(208, 64)`, **A/B** `(293, 64)`.
 A click on the lower part of a section opens it; with AMP open the section centres
 are x 56 / 99 / 143 / 187 (PITCH, COMP, NAM 1, NAM 2) and 643 / 687 / 730 / 774
 (CHORUS, DELAY, REVERB, TREM) at y 495. The mode or capture name at y 523 opens
@@ -214,7 +214,7 @@ capture with `capture-volum-canvas.ps1 -OutPath docs/user-guide-<name>.png`.
 | `user-guide-chorus.png` | ORS100 | `postChorusActive=true` | click CHORUS `(643, 495)`. The seed stores no Chorus voice, so it opens on the default: fail if it is not ENSEMBLE |
 | `user-guide-tremolo.png` | ORS100 | `postDelayActive=false, postTremoloActive=true, postTremoloMode=1` | click TREM `(774, 495)` |
 | `user-guide-dual-amp.png` | Marshall 2204 (lastAmpIdx 7) | none (dual on in sidecar) | `2` (AMP). Fail if either NAM slot is empty |
-| `user-guide-custom-amp.png` | Monomyth (**CUSTOM** `(111, 64)`, then its star `(174, 118)`; once chosen it stands at `(234, 166)`) | none | click pen icon `(220, 240)` to open builder |
+| `user-guide-custom-amp.png` | Monomyth (**CUSTOM** `(111, 64)`, then its star `(174, 118)`; once chosen it hangs a little lower, at `(174, 154)`) | none | click pen icon `(160, 229)` to open builder |
 | `user-guide-custom-ir.png` | Monomyth (ch1) | none | click "Custom IR" cab `(545, 393)` |
 | `user-guide-custom-pedal.png` | Monomyth | none | click **choose** under the empty NAM 1 `(143, 523)`. The chooser (CUSTOM **5000$ Klon** + **Manage custom pedals...**) is the shot |
 | `user-guide-tuner.png` | THC Sunset | none | key `t`. Background is the filled BUILD view |
@@ -314,7 +314,7 @@ on Windows, unset on both otherwise):
 | `signal-sN.png` | key `h` (Settings opens on SIGNAL) |
 | `system-sN.png` | key `h`, then SYSTEM at canvas `(600, 113)` |
 | `tuner-sN.png` | key `t` |
-| `custom-sN.png` | **CUSTOM** tab `(111, 64)`, the first amp `(174, 118)`, its pen `(220, 240)` |
+| `custom-sN.png` | **CUSTOM** tab `(111, 64)`, the first amp `(174, 118)`, its pen `(160, 229)` |
 | `pack-sN.png` | key `h`, SYSTEM `(600, 113)`, Export Pack `(525, 346)` |
 
 Windows references use the same canvas points through `ui-drive.ps1 -Locked`

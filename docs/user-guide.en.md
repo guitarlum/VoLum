@@ -42,17 +42,17 @@ BUILD is where you make a tone.
 
 1. **Star map:** every amp is a star. Left is clean, right is high gain; the lower half is vintage, the upper half modern. **FACTORY** shows the 15 bundled amps, **CUSTOM** your own.
 2. **The chosen amp:** its picture, its name and an arc for each channel around it. Click an arc to change the channel.
-3. **KEEP PEDALS:** keeps all pedals and effects while you try other amps.
-4. **Signal line:** your guitar runs from **IN** on the left through the pedals, the amp and the effects to **OUT** on the right. Everything on the line is on screen all the time, with its power switch, its mode and one dot you can drag.
+3. **KEEP PEDALS:** keeps all pedals and effects while you try other amps. **A/B** beside it goes back to the amp you had before, and forth again with the next click, also between a bundled amp and one of your own.
+4. **Signal line:** your guitar runs from **IN** on the left through the pedals, the amp and the effects to **OUT** on the right. Everything on the line is on screen all the time, with its power switch, its mode and one dot you can drag. A mode or pedal name with a small arrow opens its list right there.
 5. **The open section:** one section is open and shows all its settings. Click another one to open it (or press `1`, `2`, `3`).
 6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
 7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
 
 The preset name sits in the middle of the header, with `<` and `>` to step through presets.
 
-**Gold dots:** an effect shows what it does as a picture, and the gold dots in it are its settings. Drag a dot; the value moves with it. Many dots hold two settings, one sideways and one up and down. The mouse wheel turns the setting under the pointer, `Shift` or `Ctrl` makes a drag finer, a double-click resets. Everything stays editable while the pedal is off.
+**Gold dots:** an effect shows what it does as a picture, and the gold dots in it are its settings. Drag a dot; the value moves with it. Many dots hold two settings: pull sideways for one, up or down for the other. Arrows at the dot show the ways it goes, and one pull only ever changes one setting. The mouse wheel and a double-click (reset) act on the one that is lit. Each setting also has its own label with name and value: drag it, turn it with the wheel or double-click it. `Shift` or `Ctrl` makes a drag finer. Everything stays editable while the pedal is off.
 
-**Look before you click:** rest the pointer on a closed section and a small card lists its settings.
+**Look before you click:** rest the pointer on a closed section and a small card lists its settings. With the pointer on its dot, a line below the section shows at once what the dot changes and the value, also while you drag.
 
 ### Each Amp Remembers Its Rig
 
@@ -62,7 +62,7 @@ To keep the same pedals or effects while you try different amps, click **KEEP PE
 
 ## Amps And Cabs
 
-Click a star, or drag across the sky: the amp nearest to the pointer is chosen and loads when you stop. `Up` / `Down` walk through all amps from clean to high gain, then through your own. A rough guide:
+Click a star, or drag across the sky: the amp nearest to the pointer is chosen and loads when you stop. Every amp keeps its place on the map; the stars beside the chosen one only step aside a little. `Up` / `Down` walk through all amps from clean to high gain, then through your own. A rough guide:
 
 - **Clean, blues and boutique:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat.
 - **Vintage and classic-rock crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
@@ -168,6 +168,8 @@ Dual Amp plays two amps at once: **MAIN** and **SUPPORT**.
 4. Click **MAIN** or **SUPPORT** (or press `Tab`) to choose which amp you edit. The star map follows: with SUPPORT open, a star changes the SUPPORT amp.
 
 MAIN is brass, SUPPORT is teal, on the map and on the line. Each side has its own channel, cab or IR and knobs. The two dots on the line between **L** and **R** are their **PAN**. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
+
+An amp in use that is on the other page of the map, or scrolled out of sight, shows its picture and name at the top right of the map. Click it to edit that amp or to go to its star.
 
 SUPPORT has a **Ø** (polarity) button, on by default. If a pair sounds thin or hollow, toggle it.
 

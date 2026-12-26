@@ -146,7 +146,7 @@ Each amp x 4 speaker modes x channels = ~240 `.nam` files total.
 | `VoLumPrePedalCaptures.h` | PRE NAM capture metadata, grouping, discovery |
 | `VoLumPaths.h` | Rig discovery, channel file scanning, settings path |
 | `VoLumCoreControls.h` | Background, meters, footer, sub-mode pills |
-| `VoLumAtlasMap.h` | BUILD's star map (layout in `VoLumAtlasModel.h`) |
+| `VoLumAtlasMap.h` | BUILD's star map (layout in `VoLumAtlasLayout.h` and `VoLumAtlasNames.h`, drawing in `VoLumAtlasMapDraw.h`) |
 | `VoLumSignalLine.h` | BUILD's signal line (layout in `VoLumSignalLineLayout.h`) |
 | `VoLumKeyboardModel.h` | Keyboard focus rings and parameter step sizes |
 | `VoLumTunerDSP.h` | Chromatic tuner pitch detection and smoothing |

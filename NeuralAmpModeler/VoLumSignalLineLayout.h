@@ -22,9 +22,10 @@ inline Box ClosedPower(const Box& s)
 {
   return {s.MW() - 14.f, 367.f, s.MW() + 14.f, 387.f};
 }
+// The button with the mode, or the pedal of a NAM slot. It opens the list of choices.
 inline Box ClosedMode(const Box& s)
 {
-  return {s.L, 516.f, s.R, 534.f};
+  return {s.L + 1.f, 512.f, s.R - 1.f, 540.f};
 }
 inline constexpr float kSmallDotReach = 10.f;
 inline constexpr float kBigDotReach = 15.f;
@@ -87,12 +88,15 @@ inline RailList RailsFor(Section section, int mode)
 
 inline constexpr float kRailStep = 48.f;
 
-// The control rect of a rail: the bar itself plus the value above and the name below.
+// The control rect of a rail: the bar with its value and its name below, one right above
+// the other. The cap needs some room above the bar.
 inline constexpr float kRailHalf = 23.f;
+inline constexpr float kRailAbove = 10.f;
+inline constexpr float kRailBelow = 34.f;
 
 inline Box RailBox(float centerX, float top, float height, float half = kRailHalf)
 {
-  return {centerX - half, top - 21.f, centerX + half, top + height + 21.f};
+  return {centerX - half, top - kRailAbove, centerX + half, top + height + kRailBelow};
 }
 
 struct EffectLens
@@ -132,8 +136,8 @@ inline EffectLens LayoutEffectLens(Section section, int mode, const Box& panel)
   const float railsW = step * static_cast<float>(rails.count);
   l.picture = {panel.L + 10.f + left, panel.T + 40.f, panel.R - 10.f - railsW, panel.B - 32.f};
   l.pic = {l.picture.L, l.picture.W(), l.picture.MH() + 4.f, l.picture.H() * 0.5f - 10.f};
-  l.railT = l.picture.T + 20.f;
-  l.railH = l.picture.H() - 36.f;
+  l.railT = l.picture.T + 8.f;
+  l.railH = l.picture.H() - 38.f;
   l.gainRailX = panel.L + 32.f;
   l.railHalf = wide ? 31.f : kRailHalf;
   for (int i = 0; i < rails.count; ++i)
@@ -186,15 +190,15 @@ inline AmpLens LayoutAmpLens(const Box& panel, bool dual, bool supportEmpty)
   l.polarity = {panel.R - 70.f, y + 9.f, panel.R - 44.f, y + 30.f};
   l.channels = {dual ? l.supportTab.R + 6.f : x + 62.f, y + 9.f, (dual ? l.polarity.L : l.dual.L) - 6.f, y + 30.f};
   l.cabs = {x + 12.f, y + 37.f, panel.R - 12.f, y + 58.f};
-  l.railT = y + 82.f;
-  l.railH = dual ? 78.f : 100.f;
+  l.railT = y + 76.f;
+  l.railH = dual ? 84.f : 106.f;
   l.inputX = x + 34.f;
-  l.gateX = x + 84.f;
+  l.gateX = x + 92.f; // "-80.0 dB" beside "-20.0 dB"
   l.outputX = panel.R - 34.f;
-  l.tone = {x + 118.f, l.railT - 12.f, panel.R - 68.f, l.railT + l.railH + 10.f};
+  l.tone = {x + 126.f, l.railT - 12.f, panel.R - 68.f, l.railT + l.railH + 10.f};
   const float sw = l.railT + l.railH + (dual ? 17.f : 18.f);
-  l.gateSwitch = {x + 118.f, sw, x + 226.f, sw + 18.f};
-  l.eqSwitch = {x + 238.f, sw, x + 296.f, sw + 18.f};
+  l.gateSwitch = {x + 126.f, sw, x + 234.f, sw + 18.f};
+  l.eqSwitch = {x + 246.f, sw, x + 304.f, sw + 18.f};
   l.panY = panel.B - 17.f;
   l.panL = x + 34.f;
   l.panR = panel.R - 34.f;
@@ -211,7 +215,7 @@ inline PicBox TonePicture(const AmpLens& l)
 // The free strips beside the curve belong to its labels, so all three fit in one row.
 inline Box ToneLabelBounds(const AmpLens& l)
 {
-  return {l.tone.L - 12.f, l.tone.T, l.tone.R + 14.f, l.tone.B};
+  return {l.tone.L - 10.f, l.tone.T, l.tone.R + 19.f, l.tone.B};
 }
 
 inline float ToneY(const AmpLens& l, float knob)
@@ -235,6 +239,23 @@ inline Box PanBox(const AmpLens& l, float pan01, bool support)
 {
   const float x = Lerp(l.panL, l.panR, std::clamp(pan01, 0.f, 1.f));
   return support ? Box{x - 12.f, l.panY, x + 12.f, l.panY + 16.f} : Box{x - 12.f, l.panY - 16.f, x + 12.f, l.panY};
+}
+
+inline constexpr float kPanValueReach = 3.f + 32.f; // a gap past the selection frame, then "R100"
+
+// All a pan marker may draw on: itself and its value on either side.
+inline Box PanReach(const AmpLens& l, const Box& chip)
+{
+  return {std::max(l.panel.L + 2.f, chip.L - kPanValueReach), chip.T,
+          std::min(l.panel.R - 2.f, chip.R + kPanValueReach), chip.B};
+}
+
+// The value stands right of the marker, or left of it where the panel ends.
+inline Box PanValueBox(const Box& chip, const Box& reach)
+{
+  if (chip.R + kPanValueReach <= reach.R + 0.01f)
+    return {chip.R + 3.f, chip.T, chip.R + kPanValueReach, chip.B};
+  return {chip.L - kPanValueReach, chip.T, chip.L - 3.f, chip.B};
 }
 
 // Channel buttons keep their size until the lane runs out of room, then shrink evenly.

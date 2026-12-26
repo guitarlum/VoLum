@@ -362,7 +362,7 @@ void NeuralAmpModeler::_AttachAmpLens(IGraphics* pGraphics)
       const float w = 230.f;
       const auto bounds = pGfx->GetBounds();
       const float top = anchor.B + 4.f;
-      const float h = std::min(VoLumListMenuControl::MenuHeight(rows.size()), std::max(110.f, bounds.B - top - 8.f));
+      const float h = VoLumListMenuControl::FitHeight(rows.size(), volum::line::kStatusT - 2.f - top);
       float l = anchor.L;
       if (l + w > bounds.R - 4.f)
         l = bounds.R - 4.f - w;

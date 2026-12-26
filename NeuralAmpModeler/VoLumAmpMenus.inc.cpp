@@ -99,7 +99,7 @@ void NeuralAmpModeler::_VolumShowPresetMenu()
   const float w = std::max(anchor.W(), 220.f);
   const auto bounds = pGfx->GetBounds();
   const float top = anchor.B + 4.f;
-  const float h = std::min(VoLumListMenuControl::MenuHeight(rows.size()), std::max(110.f, bounds.B - top - 8.f));
+  const float h = VoLumListMenuControl::FitHeight(rows.size(), volum::line::kStatusT - 2.f - top);
   float l = anchor.L;
   if (l + w > bounds.R - 4.f)
     l = bounds.R - 4.f - w;
@@ -172,38 +172,17 @@ void NeuralAmpModeler::_VolumShowSupportAmpMenu(const IRECT& anchorRect)
   const float menuW = std::max(anchorRect.W() * 0.96f, 200.f);
   const float menuH = VoLumListMenuControl::MenuHeight(rows.size());
   const float panelW = static_cast<float>(pGfx->Width());
-  const float panelH = static_cast<float>(pGfx->Height());
   const float anchorL = std::min(anchorRect.L, panelW - menuW - 8.f);
 
-  // Prefer to drop the menu BELOW the SUPPORT tab so the tab stays clickable to
-  // dismiss the dropdown. The list scrolls internally, so cap the visible height to whichever
-  // gap (below / above) is larger and let the user scroll the rest.
-  const float spaceBelow = panelH - (anchorRect.B + 6.f) - 8.f;
-  // The header is drawn over the map, so the list must end below it or its first rows are hidden.
-  const float menuTop = volum::atlas::kMapT + 4.f;
+  // Below the SUPPORT tab when the whole list fits there, else on the side with more room.
+  // The tab stays free either way, so it can close the list again. Upward the list ends
+  // below the map's own row of buttons and hints, downward above the status line.
+  const float menuTop = volum::atlas::kLaneHint.B + 4.f;
   const float spaceAbove = anchorRect.T - 6.f - menuTop;
-  float menuT;
-  float visH;
-  if (menuH <= spaceBelow)
-  {
-    menuT = anchorRect.B + 6.f;
-    visH = menuH;
-  }
-  else if (menuH <= spaceAbove)
-  {
-    menuT = anchorRect.T - 6.f - menuH;
-    visH = menuH;
-  }
-  else if (spaceBelow >= spaceAbove)
-  {
-    menuT = anchorRect.B + 6.f;
-    visH = spaceBelow;
-  }
-  else
-  {
-    visH = spaceAbove;
-    menuT = anchorRect.T - 6.f - visH;
-  }
+  const float spaceBelow = volum::line::kStatusT - 2.f - (anchorRect.B + 6.f);
+  const bool below = menuH <= spaceBelow || spaceBelow >= spaceAbove;
+  const float visH = VoLumListMenuControl::FitHeight(rows.size(), below ? spaceBelow : spaceAbove);
+  const float menuT = below ? anchorRect.B + 6.f : anchorRect.T - 6.f - visH;
 
   const IRECT menuRect(anchorL, menuT, anchorL + menuW, menuT + visH);
 

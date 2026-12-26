@@ -656,7 +656,7 @@ PY
   check "amp-switch launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
   # Diezel's star while Soldano, the amp of SLO Crunch, is the chosen one.
-  click_at 832 100 0.8
+  click_at 828 120 0.8
   shot "$SESS/amp-switch.png"
   quit_app term; rc=$APP_RC
   check_eq "amp-switch launch closed" 0 "$rc"
@@ -797,7 +797,7 @@ import_batch() {
   else
     # The capture name under NAM 1 on the signal line opens the pedal menu; Manage is its last row.
     click_at 143 523 0.6
-    click_at 210 577 0.7
+    click_at 210 558 0.7
   fi
   click_at 450 175 1.2
   shot "$SESS/import-$kind.png"

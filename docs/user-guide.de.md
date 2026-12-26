@@ -42,17 +42,17 @@ In BUILD baust du einen Sound.
 
 1. **Sternkarte:** jeder Amp ist ein Stern. Links ist clean, rechts High Gain; unten liegen die Vintage-Amps, oben die modernen. **FACTORY** zeigt die 15 mitgelieferten Amps, **CUSTOM** deine eigenen.
 2. **Der gewählte Amp:** sein Bild, sein Name und rundherum ein Bogen für jeden Kanal. Ein Klick auf einen Bogen wechselt den Kanal.
-3. **KEEP PEDALS:** behält alle Pedale und Effekte, während du andere Amps ausprobierst.
-4. **Signallinie:** deine Gitarre läuft von **IN** links durch Pedale, Amp und Effekte bis **OUT** rechts. Alles auf der Linie ist immer zu sehen, mit Schalter, Modus und einem Punkt zum Ziehen.
+3. **KEEP PEDALS:** behält alle Pedale und Effekte, während du andere Amps ausprobierst. **A/B** daneben geht zum vorigen Amp zurück und mit dem nächsten Klick wieder hin, auch zwischen einem mitgelieferten und einem eigenen Amp.
+4. **Signallinie:** deine Gitarre läuft von **IN** links durch Pedale, Amp und Effekte bis **OUT** rechts. Alles auf der Linie ist immer zu sehen, mit Schalter, Modus und einem Punkt zum Ziehen. Ein Modus- oder Pedalname mit kleinem Pfeil öffnet seine Liste an Ort und Stelle.
 5. **Der offene Bereich:** ein Bereich ist geöffnet und zeigt alle Einstellungen. Ein Klick auf einen anderen öffnet diesen (oder drücke `1`, `2`, `3`).
 6. **Master-Feld (unten rechts):** globaler **MASTER**-Fader (+6 bis −40 dB / OFF) über zwei Live-Stereo-OUT-Metern, mit einer **MUTE**-Taste, die sich die Fader-Position merkt (schaltet das Gitarren-Rig stumm, während das Metronom hörbar bleibt). Ein Doppelklick springt zurück auf `0.0 dB` (Unity); Ziehen mit `Shift` oder `Strg` stellt fein ein. Der Master ist global und wird nie in Presets gespeichert, sodass deine Abhörlautstärke beim Amp- oder Preset-Wechsel gleich bleibt.
 7. **Toolbar (oben rechts):** PLAY/BUILD-Umschalter, Tuner, Metronom und Einstellungen.
 
 Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets.
 
-**Goldene Punkte:** ein Effekt zeigt als Bild, was er tut, und die goldenen Punkte darin sind seine Einstellungen. Zieh einen Punkt, der Wert wandert mit. Viele Punkte tragen zwei Einstellungen, eine seitwärts und eine nach oben und unten. Das Mausrad dreht die Einstellung unter dem Zeiger, `Shift` oder `Strg` macht das Ziehen feiner, ein Doppelklick setzt zurück. Alles bleibt auch bei ausgeschaltetem Pedal bedienbar.
+**Goldene Punkte:** ein Effekt zeigt als Bild, was er tut, und die goldenen Punkte darin sind seine Einstellungen. Zieh einen Punkt, der Wert wandert mit. Viele Punkte tragen zwei Einstellungen: seitwärts ziehst du die eine, nach oben oder unten die andere. Pfeile am Punkt zeigen, wohin er sich bewegen lässt, und ein Zug ändert immer nur eine Einstellung. Mausrad und Doppelklick (Zurücksetzen) wirken auf die hervorgehobene. Jede Einstellung hat außerdem ein eigenes Schild mit Name und Wert: zieh es, dreh es mit dem Mausrad oder setz es mit einem Doppelklick zurück. `Shift` oder `Strg` macht das Ziehen feiner. Alles bleibt auch bei ausgeschaltetem Pedal bedienbar.
 
-**Erst schauen, dann klicken:** bleib mit dem Zeiger auf einem geschlossenen Bereich, und eine kleine Karte listet seine Einstellungen auf.
+**Erst schauen, dann klicken:** bleib mit dem Zeiger auf einem geschlossenen Bereich, und eine kleine Karte listet seine Einstellungen auf. Steht der Zeiger auf seinem Punkt, zeigt eine Zeile unter dem Bereich sofort, was der Punkt ändert und welchen Wert er hat, auch während du ziehst.
 
 ### Jeder Amp merkt sich sein Rig
 
@@ -62,7 +62,7 @@ Willst du beim Ausprobieren verschiedener Amps dieselben Pedale oder Effekte beh
 
 ## Amps und Cabs
 
-Klicke einen Stern oder zieh über den Himmel: der Amp, der dem Zeiger am nächsten ist, wird gewählt und lädt, sobald du anhältst. `Up` / `Down` gehen durch alle Amps von clean bis High Gain und danach durch deine eigenen. Zur Orientierung:
+Klicke einen Stern oder zieh über den Himmel: der Amp, der dem Zeiger am nächsten ist, wird gewählt und lädt, sobald du anhältst. Jeder Amp behält seinen Platz auf der Karte; die Sterne neben dem gewählten rücken nur ein wenig zur Seite. `Up` / `Down` gehen durch alle Amps von clean bis High Gain und danach durch deine eigenen. Zur Orientierung:
 
 - **Clean, Blues und Boutique:** Sebago Texas Flood (eine Pedal-Plattform im Stil des Dumble Steel String Singer), THC Sunset, Bad Cat Mini Cat.
 - **Vintage und Classic-Rock-Crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
@@ -168,6 +168,8 @@ Dual Amp spielt zwei Amps gleichzeitig: **MAIN** und **SUPPORT**.
 4. Klicke **MAIN** oder **SUPPORT** (oder drücke `Tab`), um zu wählen, welchen Amp du bearbeitest. Die Sternkarte folgt: ist SUPPORT offen, wechselt ein Stern den SUPPORT-Amp.
 
 MAIN ist messingfarben, SUPPORT türkis, auf der Karte und auf der Linie. Jede Seite hat ihren eigenen Kanal, ihr Cab oder IR und ihre Regler. Die zwei Punkte auf der Linie zwischen **L** und **R** sind ihr **PAN**. Beim ersten Einschalten geht MAIN nach links und SUPPORT nach rechts.
+
+Liegt ein verwendeter Amp auf der anderen Seite der Karte oder ist er aus dem Blick gescrollt, stehen sein Bild und sein Name oben rechts auf der Karte. Ein Klick darauf bearbeitet diesen Amp oder bringt dich zu seinem Stern.
 
 SUPPORT hat eine **Ø**-Taste (Polarität), standardmäßig an. Klingt ein Paar dünn oder hohl, schalte sie um.
 

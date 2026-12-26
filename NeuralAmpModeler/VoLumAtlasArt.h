@@ -84,12 +84,17 @@ private:
   static void DrawStarGlyph(IGraphics& g, const IRECT& r, int amp)
   {
     constexpr float kIcon = 24.f;
-    constexpr float kGrow = 1.65f;
+    const int fractal = FractalCaseForAmp(amp);
+    const float grow = fractal == 8 ? 1.3f : 1.65f; // the Levy curve is half as wide again as the rest
     g.PathTransformSave();
     g.PathTransformTranslate(r.MW(), r.MH());
-    g.PathTransformScale(kGrow);
-    DrawSidebarMiniFractal(g, IRECT(-kIcon * 0.5f, -kIcon * 0.5f, kIcon * 0.5f, kIcon * 0.5f), FractalCaseForAmp(amp),
-                           IColor(235, 120, 210, 220), IColor(135, 100, 180, 200));
+    g.PathTransformScale(grow);
+    // Two of the glyphs are drawn nearly clear at their rim and get lost between the other
+    // stars. Laying them over themselves lifts exactly the faint parts.
+    const int passes = fractal == 10 ? 7 : (fractal == 12 ? 3 : 1); // Julia set, Burning Ship
+    for (int pass = 0; pass < passes; ++pass)
+      DrawSidebarMiniFractal(g, IRECT(-kIcon * 0.5f, -kIcon * 0.5f, kIcon * 0.5f, kIcon * 0.5f), fractal,
+                             IColor(235, 120, 210, 220), IColor(135, 100, 180, 200));
     g.PathTransformRestore();
   }
 
@@ -141,12 +146,6 @@ private:
     for (const float v : {0.33f, 0.66f})
       g.DrawLine(grid, r.L + 30.f, r.T + r.H() * v, r.R - 30.f, r.T + r.H() * v);
 
-    const auto side = [&](const char* text, float y, const IColor& c) {
-      const IText t(10.f, c, "Josefin-Bold", EAlign::Center, EVAlign::Middle, -90.f);
-      g.DrawText(t, text, IRECT(4.f, y - 40.f, 24.f, y + 40.f));
-    };
-    side("VINTAGE", 268.f, VoLumColors::AMBER.WithOpacity(0.85f));
-    side("MODERN", 118.f, VoLumColors::TEAL.WithOpacity(0.9f));
     g.DrawLine(VoLumColors::CREAM_DIM.WithOpacity(0.35f), 14.f, 150.f, 14.f, 234.f);
 
     const float y = 311.f;

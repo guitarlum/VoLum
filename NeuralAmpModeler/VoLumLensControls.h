@@ -150,7 +150,7 @@ private:
   {
     switch (mKind)
     {
-      case Kind::Rail: return mRECT.H() - 42.f;
+      case Kind::Rail: return mRECT.H() - volum::line::kRailAbove - volum::line::kRailBelow;
       case Kind::Row: return 160.f;
       case Kind::Pan: return mPanTravel;
     }
@@ -161,8 +161,8 @@ private:
   {
     const bool off = IsDisabled();
     const float x = mRECT.MW();
-    const float top = mRECT.T + 21.f;
-    const float bottom = mRECT.B - 21.f;
+    const float top = mRECT.T + volum::line::kRailAbove;
+    const float bottom = mRECT.B - volum::line::kRailBelow;
     const float h = bottom - top;
     const float v = static_cast<float>(GetValue());
     const float y = bottom - v * h;
@@ -189,10 +189,11 @@ private:
     if (IsSelectedForKeyboard())
       g.DrawRoundRect(VoLumColors::SEL_BORDER, IRECT(x - 12.f, y - 7.f, x + 12.f, y + 7.f), 3.f, nullptr, 1.3f);
 
+    // Value and name read as one block below the bar.
     g.DrawText(VoLumType::Label(12.f, off ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT), ValueText().c_str(),
-               IRECT(mRECT.L - 4.f, mRECT.T, mRECT.R + 4.f, mRECT.T + 15.f));
+               IRECT(mRECT.L - 4.f, bottom + 7.f, mRECT.R + 4.f, bottom + 21.f));
     g.DrawText(VoLumType::Label(11.f, hot ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM), mLabel.c_str(),
-               IRECT(mRECT.L - 4.f, mRECT.B - 15.f, mRECT.R + 4.f, mRECT.B));
+               IRECT(mRECT.L - 4.f, bottom + 20.f, mRECT.R + 4.f, bottom + 34.f));
   }
 
   void DrawRow(IGraphics& g)
@@ -200,10 +201,14 @@ private:
     g.FillRect(volum::line::ink::kPlate, mRECT);
     DrawVoLumSelection(g, mRECT, IsSelectedForKeyboard(), Hot(), VoLumSelectionStyle::Brass, 2.f, 0.5f);
     const IRECT ink = mRECT.GetPadded(-5.f, 0.f, -5.f, 0.f).GetVShifted(1.f);
-    g.DrawText(
-      VoLumType::Label(11.f, Hot() ? VoLumColors::CREAM : VoLumColors::CREAM_DIM, EAlign::Near), mLabel.c_str(), ink);
-    g.DrawText(VoLumType::Label(12.f, IsDisabled() ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT, EAlign::Far),
-               ValueText().c_str(), ink);
+    const std::string text = ValueText();
+    const IText value =
+      VoLumType::Label(12.f, IsDisabled() ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT, EAlign::Far);
+    // The row is made for the longest value. Should one still be longer, the name gives way.
+    const IText name = VoLumType::Label(11.f, Hot() ? VoLumColors::CREAM : VoLumColors::CREAM_DIM, EAlign::Near);
+    const float room = ink.W() - MeasureTextWidth(g, value, text.c_str()) - 5.f;
+    g.DrawText(name, FitTextToWidth(g, name, mLabel.c_str(), room).c_str(), ink);
+    g.DrawText(value, text.c_str(), ink);
   }
 
   void DrawPan(IGraphics& g)
@@ -233,11 +238,10 @@ private:
                IRECT(cx - 9.f, mid - 6.f, cx + 9.f, mid + 7.f));
     if (!hot && !selected)
       return;
-    // The value stands on the side with room.
-    const bool left = r.R + 34.f > mRECT.R;
-    const IRECT value = left ? IRECT(r.L - 32.f, r.T, r.L, r.B) : IRECT(r.R, r.T, r.R + 32.f, r.B);
-    g.DrawText(VoLumType::Label(11.f, VoLumColors::TEXT_BRIGHT, left ? EAlign::Far : EAlign::Near), ValueText().c_str(),
-               value.GetVShifted(1.f));
+    using volum::line::Box;
+    const Box value = volum::line::PanValueBox(Box{r.L, r.T, r.R, r.B}, Box{mRECT.L, mRECT.T, mRECT.R, mRECT.B});
+    g.DrawText(VoLumType::Label(11.f, VoLumColors::TEXT_BRIGHT, value.L < r.L ? EAlign::Far : EAlign::Near),
+               ValueText().c_str(), IRECT(value.L, value.T, value.R, value.B).GetVShifted(1.f));
   }
 
 public:

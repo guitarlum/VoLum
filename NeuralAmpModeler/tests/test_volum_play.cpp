@@ -640,6 +640,26 @@ TEST_CASE("PLAY rail scroll reveals the LIVE row instead of pinning it")
   CHECK(ScrollToReveal(100.f, 120.f, 186.f, 200.f, 500.f) == doctest::Approx(100.f));
 }
 
+TEST_CASE("A menu shows whole rows only, however little room it has")
+{
+  using volum::scroll::SnapToRow;
+  using volum::scroll::WholeRowsHeight;
+  CHECK(WholeRowsHeight(16, 22.f, 12.f, 1000.f) == doctest::Approx(12.f + 16.f * 22.f));
+  for (float room : {95.f, 194.f, 270.f, 281.9f})
+  {
+    const float h = WholeRowsHeight(16, 22.f, 12.f, room);
+    CHECK(h <= room);
+    CHECK(std::fmod(h - 12.f, 22.f) == doctest::Approx(0.f));
+    CHECK(room - h < 22.f); // not one row less than would fit
+    // The end of the list is a resting place too, so its last row is never cut either.
+    const float end = 16.f * 22.f - (h - 12.f);
+    CHECK(SnapToRow(end, 22.f) == doctest::Approx(end));
+  }
+  CHECK(WholeRowsHeight(16, 22.f, 12.f, 5.f) == doctest::Approx(34.f)); // one row at least
+  CHECK(SnapToRow(33.f, 22.f) == doctest::Approx(44.f));
+  CHECK(SnapToRow(10.f, 22.f) == doctest::Approx(0.f));
+}
+
 TEST_CASE("Default with no snapshot dirties against factory settings")
 {
   volum::VoLumAmpSettings live;

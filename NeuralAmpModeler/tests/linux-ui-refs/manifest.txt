@@ -14,8 +14,8 @@ scene tuner 2
 # Logical 900x600 rectangles. Scale 2 multiplies them with the framebuffer.
 # Sebago's star is a Clifford attractor; libm sin/cos is not bit-equal. Its place on
 # the map while THC Sunset is chosen, as in both scenes that show the map.
-mask main 257 224 58 48 sebago star
-mask tuner 257 224 58 48 sebago star
+mask main 29 207 58 48 sebago star
+mask tuner 29 207 58 48 sebago star
 # DirectSound reports no driver latency, so this line is "Plugin latency" and
 # the buffer the driver opened. JACK reports a round trip. Same 48 kHz.
 mask system 68 338 360 36 latency line

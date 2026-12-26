@@ -12,6 +12,7 @@
 // picker uses the shared VoLumListMenuControl.
 
 #include "VoLumColorHelpers.h"
+#include "VoLumScroll.h"
 #include "VoLumTriptychState.h"
 #include "NeuralAmpModeler.h"
 
@@ -56,7 +57,7 @@ public:
     mItems = items;
     mSelectedIdx = selectedIdx;
     mHovered = -1;
-    mScroll = 0.f;
+    ShowSelected();
     SetDirty(false);
   }
 
@@ -211,7 +212,34 @@ public:
     return height;
   }
 
+  // As much of the list as `room` holds, cut between two rows.
+  static float FitHeight(const std::vector<VoLumPreCaptureMenuItem>& items, float room)
+  {
+    float height = 12.f;
+    for (const auto& item : items)
+    {
+      if (height + RowHeight(item) > room)
+        break;
+      height += RowHeight(item);
+    }
+    return height;
+  }
+
 private:
+  // A long list opens at the pedal in use, not at its top.
+  void ShowSelected()
+  {
+    mScroll = 0.f;
+    float top = 0.f;
+    for (const auto& item : mItems)
+    {
+      if (!item.isHeader && item.action == PreMenuAction::None && item.captureIdx == mSelectedIdx)
+        mScroll = volum::scroll::ScrollToReveal(
+          0.f, top, top + RowHeight(item), mRECT.H() - 12.f, MenuHeight(mItems) - mRECT.H());
+      top += RowHeight(item);
+    }
+  }
+
   static float RowHeight(const VoLumPreCaptureMenuItem& item) { return item.isHeader ? HeaderHeight() : ItemHeight(); }
 
   int ItemIndexAtY(float y) const

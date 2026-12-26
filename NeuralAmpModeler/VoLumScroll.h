@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace volum
 {
@@ -51,6 +52,19 @@ inline float ScrollToReveal(float scroll, float itemTop, float itemBottom, float
   else if (itemBottom > scroll + viewH)
     scroll = itemBottom - viewH;
   return ClampScroll(scroll, maxScroll);
+}
+
+// Height of a menu that shows as many of its rows as `room` holds and never half a one.
+inline float WholeRowsHeight(std::size_t count, float rowH, float padding, float room)
+{
+  const float fit = std::floor((room - padding) / rowH + 0.001f);
+  return padding + rowH * std::clamp(fit, 1.f, std::max(1.f, static_cast<float>(count)));
+}
+
+// The scroll offset to draw with, so the list always stops on a row.
+inline float SnapToRow(float scroll, float rowH)
+{
+  return std::round(scroll / rowH) * rowH;
 }
 
 struct Interaction

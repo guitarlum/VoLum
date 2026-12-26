@@ -8,6 +8,7 @@
 #include "VoLumFractalArt.h"
 #include "VoLumAtlasModel.h"
 #include "VoLumLensControls.h"
+#include "VoLumLineDrag.h"
 #include "VoLumSignalLineLayout.h"
 #include "VoLumSignalPictures.h"
 
@@ -74,10 +75,11 @@ inline void DrawBandFill(IGraphics& g, const IRECT& r)
   g.PathFill(IPattern::CreateLinearGradient(0.f, kBandT, 0.f, kBandB, {{top, 0.f}, {bottom, 1.f}}));
 }
 
-// Largest font between `size` and 9 that fits, then an ellipsis.
-inline void DrawFitted(IGraphics& g, float size, const IColor& color, const char* text, const IRECT& r)
+// Largest font between `size` and `least` that fits, then an ellipsis.
+inline void DrawFitted(IGraphics& g, float size, const IColor& color, const char* text, const IRECT& r,
+                       float least = 9.f)
 {
-  while (size > 9.f && MeasureTextWidth(g, VoLumType::Label(size, color), text) > r.W())
+  while (size > least && MeasureTextWidth(g, VoLumType::Label(size, color), text) > r.W())
     size -= 0.5f;
   const IText style = VoLumType::Label(size, color);
   g.DrawText(style, FitTextToWidth(g, style, text, r.W()).c_str(), r);
@@ -92,25 +94,106 @@ inline std::string HeadlineText(IGEditorDelegate& plugin, Section section, const
   return VoLumFormatSetting(plugin.GetParam(table[idx].param), table[idx].suffix);
 }
 
+// What the mouse and the keyboard are doing with the dots of one section.
+struct DotLook
+{
+  SpotHit hover;
+  int keyboard = -1; // table index of the setting the arrow keys change
+  int pulled = -1; // the one pulled last
+  bool pulling = false; // it is on the move right now
+};
+
+// Chevrons on the ways a dot goes, lit for the setting the wheel and a double-click act on.
+// In a pull only that way is left, with the line the dot runs on.
+inline void DrawDotAxes(IGraphics& g, const Handle& h, bool big, int active, bool pulling, const Box& room)
+{
+  const float from = big ? 11.f : 7.5f;
+  const float depth = big ? 3.f : 2.4f;
+  const float arm = big ? 3.8f : 2.8f;
+  const auto way = [&](bool sideways) {
+    const bool lit = (sideways ? h.xi : h.yi) == active;
+    if (pulling && !lit)
+      return;
+    const IColor c = lit ? VoLumColors::GOLD : VoLumColors::CREAM_DIM.WithOpacity(0.8f);
+    if (pulling)
+    {
+      const IColor track = VoLumColors::GOLD.WithOpacity(0.32f);
+      if (sideways)
+        g.DrawLine(track, room.L, h.y, room.R, h.y);
+      else
+        g.DrawLine(track, h.x, room.T, h.x, room.B);
+    }
+    for (const float dir : {-1.f, 1.f})
+    {
+      const float base = dir * from;
+      const float tip = dir * (from + depth);
+      if (sideways ? (h.x + tip < room.L || h.x + tip > room.R) : (h.y + tip < room.T || h.y + tip > room.B))
+        continue;
+      if (sideways)
+      {
+        g.DrawLine(c, h.x + base, h.y - arm, h.x + tip, h.y, nullptr, 1.5f);
+        g.DrawLine(c, h.x + tip, h.y, h.x + base, h.y + arm, nullptr, 1.5f);
+      }
+      else
+      {
+        g.DrawLine(c, h.x - arm, h.y + base, h.x, h.y + tip, nullptr, 1.5f);
+        g.DrawLine(c, h.x, h.y + tip, h.x + arm, h.y + base, nullptr, 1.5f);
+      }
+    }
+  };
+  if (h.xi >= 0)
+    way(true);
+  if (h.yi >= 0)
+    way(false);
+}
+
+inline void DrawDots(IGraphics& g, const HandleList& dots, bool big, const DotLook& look, bool lit, const Box& room)
+{
+  for (int i = 0; i < dots.count; ++i)
+  {
+    const Handle& h = dots[i];
+    const bool hot = look.hover.spot == Spot::Dot && look.hover.index == i;
+    const bool selected = look.keyboard >= 0 && (h.xi == look.keyboard || h.yi == look.keyboard);
+    if (hot || selected)
+      DrawDotAxes(g, h, big, ActiveSetting(h, look.keyboard, look.pulled), hot && look.pulling, room);
+    DrawSignalDot(g, h.x, h.y, big, hot, selected, lit);
+  }
+}
+
 struct ClosedLook
 {
   const EffectState& state;
   const std::string& capture; // NAM slots
   const std::string& headline;
-  SpotHit hover;
+  DotLook dots;
 };
+
+// The mode or the pedal of a closed section. It opens a list, so it looks like a button
+// at all times: an edge and a caret.
+inline void DrawClosedMode(IGraphics& g, const Box& box, const char* text, const IColor& ink, bool hot)
+{
+  const IRECT r = ToRect(ClosedMode(box));
+  g.FillRoundRect(IColor(255, 18, 18, 25), r, 3.f);
+  g.DrawRoundRect(ink.WithOpacity(hot ? 0.95f : 0.45f), r.GetPadded(-0.5f), 3.f);
+  DrawFitted(g, 10.5f, ink, text, IRECT(r.L + 1.f, r.T + 2.f, r.R - 1.f, r.T + 17.f), 8.5f);
+  const float cx = r.MW();
+  const float y = r.B - 9.f;
+  g.DrawLine(ink, cx - 4.f, y, cx, y + 4.f, nullptr, 1.5f);
+  g.DrawLine(ink, cx, y + 4.f, cx + 4.f, y, nullptr, 1.5f);
+}
 
 inline void DrawClosedEffect(IGraphics& g, Section section, const Box& box, const ClosedLook& look)
 {
   const EffectState& e = look.state;
   const bool bright = e.on && !e.empty;
   const float cx = box.MW();
-  if (look.hover.spot != Spot::None)
+  const SpotHit hover = look.dots.hover;
+  if (hover.spot != Spot::None)
     g.FillRoundRect(IColor(12, 255, 240, 210), IRECT(box.L + 1.f, box.T + 2.f, box.R - 1.f, box.B - 2.f), 3.f);
 
   const IColor name = bright ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM;
   DrawFitted(g, 11.f, name, ShortTitle(section), IRECT(box.L, 351.f, box.R, 367.f));
-  DrawPowerPill(g, ToRect(ClosedPower(box)).GetCentredInside(20.f, 10.f), bright, look.hover.spot == Spot::Power);
+  DrawPowerPill(g, ToRect(ClosedPower(box)).GetCentredInside(20.f, 10.f), bright, hover.spot == Spot::Power);
 
   const PicBox pic = ClosedPicture(box);
   const IColor wire = bright ? ink::kTeal : ink::kDim.WithOpacity(0.7f);
@@ -124,7 +207,7 @@ inline void DrawClosedEffect(IGraphics& g, Section section, const Box& box, cons
 
   if (e.empty)
   {
-    const bool hot = look.hover.spot == Spot::Body || look.hover.spot == Spot::Label;
+    const bool hot = hover.spot == Spot::Body || hover.spot == Spot::Label;
     const IColor c = hot ? VoLumColors::TEXT_BRIGHT : ink::kTeal;
     g.FillCircle(IColor(255, 18, 18, 26), cx, kCenterY, 12.f);
     for (int i = 0; i < 10; ++i)
@@ -133,27 +216,21 @@ inline void DrawClosedEffect(IGraphics& g, Section section, const Box& box, cons
     g.DrawLine(c, cx - 4.5f, kCenterY, cx + 4.5f, kCenterY, nullptr, 1.5f);
     g.DrawLine(c, cx, kCenterY - 4.5f, cx, kCenterY + 4.5f, nullptr, 1.5f);
   }
-  const HandleList dots = HandlesFor(section, e, pic, false);
-  for (int i = 0; i < dots.count; ++i)
-    DrawSignalDot(g, dots[i].x, dots[i].y, false, look.hover.spot == Spot::Dot && look.hover.index == i, false, bright);
+  DrawDots(g, HandlesFor(section, e, pic, false), false, look.dots, bright,
+           {box.L + 1.f, kClosedClipT, box.R - 1.f, kClosedClipB});
 
-  const bool labelHot = look.hover.spot == Spot::Label;
-  const IRECT mode = ToRect(ClosedMode(box));
+  const bool labelHot = hover.spot == Spot::Label;
   const IColor modeInk =
     e.missing ? VoLumColors::DANGER
               : (labelHot ? VoLumColors::TEXT_BRIGHT : (bright ? VoLumColors::AMBER : VoLumColors::CREAM_DIM));
-  const char* modeText = "";
   if (IsNam(section))
-    modeText = e.missing ? "missing" : (e.empty ? "empty" : look.capture.c_str());
-  else if (section == Comp)
-    modeText = "INPUT";
-  else
-    modeText = ClosedModeName(section, e.mode);
-  DrawFitted(g, 10.5f, modeInk, modeText, mode);
-  if (labelHot && section != Comp)
-    g.DrawLine(VoLumColors::GOLD, box.L + 4.f, mode.B - 1.f, box.R - 4.f, mode.B - 1.f);
+    DrawClosedMode(g, box, e.missing ? "missing" : (e.empty ? "empty" : look.capture.c_str()), modeInk, labelHot);
+  else if (section != Comp)
+    DrawClosedMode(g, box, ClosedModeName(section, e.mode), modeInk, labelHot);
+  else // one mode only: nothing to choose, so no button
+    DrawFitted(g, 10.5f, modeInk, "INPUT", IRECT(box.L, 526.f, box.R, 541.f));
   DrawFitted(g, 11.f, bright ? VoLumColors::CREAM : VoLumColors::CREAM_DIM, e.empty ? "choose" : look.headline.c_str(),
-             IRECT(box.L, 534.f, box.R, 550.f));
+             IRECT(box.L, 541.f, box.R, 557.f));
 }
 
 inline void DrawAmpArt(IGraphics& g, const IRECT& r, const AmpState& a)
@@ -225,8 +302,7 @@ struct OpenLook
 {
   const EffectState& state;
   const std::string& capture; // NAM slots: full name
-  SpotHit hover;
-  int selectedDot = -1;
+  DotLook dots;
 };
 
 inline void DrawOpenEffect(IGraphics& g, Section section, const Box& box, const OpenLook& look)
@@ -242,7 +318,7 @@ inline void DrawOpenEffect(IGraphics& g, Section section, const Box& box, const 
   if (IsNam(section))
   {
     const IRECT r = ToRect(l.capture);
-    const bool hot = look.hover.spot == Spot::Capture;
+    const bool hot = look.dots.hover.spot == Spot::Capture;
     const IColor c = e.missing ? VoLumColors::DANGER : (hot ? VoLumColors::TEXT_BRIGHT : VoLumColors::AMBER);
     g.FillRoundRect(IColor(255, 18, 18, 25), r, 3.f);
     g.DrawRoundRect(c.WithOpacity(hot ? 0.95f : 0.55f), r, 3.f);
@@ -258,7 +334,7 @@ inline void DrawOpenEffect(IGraphics& g, Section section, const Box& box, const 
 
   if (e.empty)
   {
-    const bool hot = look.hover.spot == Spot::Capture;
+    const bool hot = look.dots.hover.spot == Spot::Capture;
     const IColor c = hot ? VoLumColors::TEXT_BRIGHT : ink::kTeal;
     const float cx = l.panel.MW();
     const float cy = l.picture.MH() - 12.f;
@@ -280,10 +356,7 @@ inline void DrawOpenEffect(IGraphics& g, Section section, const Box& box, const 
   g.PathClipRegion(ToRect(l.picture.Padded(2.f)));
   DrawEffectPicture(g, section, e, l.pic, true);
   g.PathClipRegion();
-  const HandleList dots = HandlesFor(section, e, l.pic, true);
-  for (int i = 0; i < dots.count; ++i)
-    DrawSignalDot(g, dots[i].x, dots[i].y, true, look.hover.spot == Spot::Dot && look.hover.index == i,
-                  look.selectedDot == i, bright);
+  DrawDots(g, HandlesFor(section, e, l.pic, true), true, look.dots, bright, l.picture);
 }
 
 inline void DrawLaneTab(IGraphics& g, const Box& box, const char* label, bool active, bool hot, const IColor& lane)
@@ -316,9 +389,10 @@ inline void DrawDashedRect(IGraphics& g, const IRECT& r, const IColor& c)
   }
 }
 
-inline void DrawOpenAmp(IGraphics& g, const Box& box, const AmpState& a, SpotHit hover, int selectedDot)
+inline void DrawOpenAmp(IGraphics& g, const Box& box, const AmpState& a, const DotLook& look)
 {
   const AmpLens l = LayoutAmpLens(LensPanel(box), a.dual, a.supportEmpty);
+  const SpotHit hover = look.hover;
   const IColor lane = a.supportFocused ? VoLumColors::TEAL : VoLumColors::GOLD;
   DrawLensPanel(g, l.panel, lane.WithOpacity(0.72f), true);
 
@@ -354,9 +428,7 @@ inline void DrawOpenAmp(IGraphics& g, const Box& box, const AmpState& a, SpotHit
   const PicBox tone = TonePicture(l);
   PicturePen pen(g, tone, true, a.eq, a.eq ? 1.f : 0.45f);
   DrawToneCurve(pen, [&](float knob) { return ToneY(l, knob); }, a.bass * 10.f, a.mid * 10.f, a.treble * 10.f, 0.5f);
-  const HandleList dots = AmpHandles(l, a.bass, a.mid, a.treble);
-  for (int i = 0; i < dots.count; ++i)
-    DrawSignalDot(g, dots[i].x, dots[i].y, true, hover.spot == Spot::Dot && hover.index == i, selectedDot == i, a.eq);
+  DrawDots(g, AmpHandles(l, a.bass, a.mid, a.treble), true, look, a.eq, l.tone);
 
   if (!a.dual)
     return;

@@ -2,7 +2,8 @@
 
 // BUILD's signal line: the band under the star map. Nine sections, one of them open.
 // VoLumLineView.h has the shared state and the brackets, VoLumLineSection.h a section;
-// here are the two controls that work on all nine: the opening move and the hover card.
+// here are the controls that work on all nine: the opening move, the hover card and the
+// readout of a closed section's dot.
 
 #include "VoLumLineSection.h"
 
@@ -10,6 +11,7 @@
 #include <array>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The short move when another section opens. It lies above the settings, which are
 // already in their final place, and takes itself away when it is done.
@@ -113,13 +115,13 @@ public:
       {
         // New numbers repaint in place; another set of rows needs another size.
         if (RowsFor(next) != RowsFor(mState))
-        {
-          Hide(true);
-          mShown = kSectionCount;
-        }
+          Withdraw();
         mState = next;
         SetDirty(false);
       }
+      // The amp was changed from the keyboard or by MIDI, and its star is elsewhere now.
+      if (mShown != kSectionCount && Place() != mCard)
+        Withdraw();
     }
     return IControl::IsDirty();
   }
@@ -130,9 +132,18 @@ public:
     if (mShown == kSectionCount)
       return;
     const bool on = mState.on && !mState.empty;
-    const IRECT r = mRECT.GetPadded(-2.f);
+    const IRECT r = mCard.GetPadded(-2.f);
+    const IColor edge = (on ? VoLumColors::GOLD : VoLumColors::CORNER).WithOpacity(0.7f);
     g.FillRoundRect(IColor(250, 20, 20, 27), r, 4.f);
-    g.DrawRoundRect((on ? VoLumColors::GOLD : VoLumColors::CORNER).WithOpacity(0.7f), r, 4.f);
+    g.DrawRoundRect(edge, r, 4.f);
+    // A card that stepped aside still points at its section.
+    const float cx = mView->Resting(mShown).MW();
+    if (cx < r.L || cx > r.R)
+    {
+      const float y = r.B - 1.f;
+      g.DrawLine(edge, cx < r.L ? r.L : r.R, y, cx, y, nullptr, 1.5f);
+      g.FillTriangle(edge.WithOpacity(1.f), cx - 5.f, y, cx + 5.f, y, cx, y + 6.f);
+    }
     const float l = r.L + 10.f;
     const float right = r.R - 10.f;
     const IColor head = on ? VoLumColors::GOLD : VoLumColors::CREAM_DIM;
@@ -197,19 +208,134 @@ private:
            + (mShown == Section::Delay && e.mode != volum::kVoLumDelayModeReverse ? 1 : 0);
   }
 
-  void Show()
+  IRECT Place() const
   {
     using namespace volum::line;
-    mState = mView->hooks.effect(mShown);
     const float h = 48.f + kRow * static_cast<float>(RowsFor(mState));
+    const std::vector<Box> keep = mView->hooks.keepClear ? mView->hooks.keepClear() : std::vector<Box>{};
+    return ToRect(PlaceCard(mView->Resting(mShown).MW(), kWidth, h, keep));
+  }
+
+  void Show()
+  {
+    mState = mView->hooks.effect(mShown);
+    mCard = Place();
     const float cx = mView->Resting(mShown).MW();
-    const float w = mState.empty ? 210.f : kWidth;
-    const float l = std::clamp(cx - w * 0.5f, 6.f, 894.f - w);
-    SetTargetAndDrawRECTs(IRECT(l, kBandT + 2.f - h, l + w, kBandT + 2.f));
+    SetTargetAndDrawRECTs(IRECT(std::min(mCard.L, cx - 7.f), mCard.T, std::max(mCard.R, cx + 7.f), mCard.B + 6.f));
     Hide(false);
+  }
+
+  // Comes back at the next tick, in its new place.
+  void Withdraw()
+  {
+    Hide(true);
+    mShown = volum::line::kSectionCount;
   }
 
   volum::line::LineViewPtr mView;
   volum::line::Section mShown = volum::line::kSectionCount;
   volum::line::EffectState mState;
+  IRECT mCard;
+};
+
+// What the dot of a closed section does, the moment the pointer is on it: a two-way arrow,
+// name and value for each of its settings. In a pull only the one that moves is left.
+class VoLumLineReadoutControl : public IControl
+{
+public:
+  VoLumLineReadoutControl(volum::line::LineViewPtr view)
+  : IControl(IRECT(volum::line::kReadoutL, volum::line::kReadoutT, volum::line::kReadoutR, volum::line::kReadoutB))
+  , mView(std::move(view))
+  {
+    mIgnoreMouse = true;
+  }
+
+  bool IsDirty() override
+  {
+    using namespace volum::line;
+    const DotFocus dot = mView->moving || mView->Covered() ? DotFocus{} : mView->dot;
+    std::array<std::string, 2> values;
+    if (dot.section != kSectionCount)
+      for (const bool sideways : {true, false})
+        if (const int idx = sideways ? dot.xi : dot.yi; idx >= 0)
+        {
+          const LensParam& p = TableFor(dot.section)[idx];
+          values[sideways ? 0 : 1] = VoLumFormatSetting(GetDelegate()->GetParam(p.param), p.suffix);
+        }
+    if (dot != mDot || values != mValues)
+    {
+      mDot = dot;
+      mValues = values;
+      SetDirty(false);
+    }
+    return IControl::IsDirty();
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    using namespace volum::line;
+    if (mDot.section == kSectionCount)
+      return;
+    const ParamTable table = TableFor(mDot.section);
+    const IText value = VoLumType::Label(12.f, VoLumColors::TEXT_BRIGHT, EAlign::Near);
+    const auto name = [](bool lit) {
+      return VoLumType::Label(11.f, lit ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, EAlign::Near);
+    };
+    std::array<float, 2> nameW{};
+    std::array<float, 2> partW{};
+    float total = 0.f;
+    for (int i = 0; i < 2; ++i)
+    {
+      const int idx = i == 0 ? mDot.xi : mDot.yi;
+      if (idx < 0 || (mDot.pulling && idx != mDot.active))
+        continue;
+      const auto at = static_cast<std::size_t>(i);
+      nameW[at] = MeasureTextWidth(g, name(true), table[idx].label);
+      partW[at] = kArrow + nameW[at] + kGap + MeasureTextWidth(g, value, mValues[at].c_str());
+      total += partW[at] + (total > 0.f ? kBetween : 0.f);
+    }
+    const float width = total + 2.f * kEdge;
+    const float left = ReadoutLeft(SectionBoxes(mView->open), mDot.section, mView->open, width);
+    const IRECT r(left, mRECT.T, left + width, mRECT.B);
+    g.FillRoundRect(IColor(250, 20, 20, 27), r, 3.f);
+    g.DrawRoundRect(VoLumColors::GOLD.WithOpacity(mDot.pulling ? 0.95f : 0.6f), r.GetPadded(-0.5f), 3.f);
+    float x = left + kEdge;
+    for (int i = 0; i < 2; ++i)
+    {
+      const auto at = static_cast<std::size_t>(i);
+      if (partW[at] <= 0.f)
+        continue;
+      const int idx = i == 0 ? mDot.xi : mDot.yi;
+      const bool lit = idx == mDot.active;
+      DrawArrow(g, x + 5.f, r.MH(), i == 0, lit ? VoLumColors::GOLD : VoLumColors::CREAM_DIM);
+      const IRECT ink = IRECT(x + kArrow, r.T, r.R, r.B).GetVShifted(1.f);
+      g.DrawText(name(lit), table[idx].label, ink);
+      g.DrawText(value, mValues[at].c_str(), ink.GetReducedFromLeft(nameW[at] + kGap));
+      x += partW[at] + kBetween;
+    }
+  }
+
+private:
+  static constexpr float kEdge = 7.f;
+  static constexpr float kArrow = 15.f;
+  static constexpr float kGap = 5.f;
+  static constexpr float kBetween = 11.f;
+
+  static void DrawArrow(IGraphics& g, float x, float y, bool sideways, const IColor& c)
+  {
+    const auto line = [&](float x0, float y0, float x1, float y1) {
+      if (sideways)
+        g.DrawLine(c, x + x0, y + y0, x + x1, y + y1, nullptr, 1.4f);
+      else
+        g.DrawLine(c, x + y0, y + x0, x + y1, y + x1, nullptr, 1.4f);
+    };
+    line(-5.f, 0.f, 5.f, 0.f);
+    for (const float dir : {-1.f, 1.f})
+      for (const float side : {-1.f, 1.f})
+        line(dir * 5.f, 0.f, dir * 2.f, side * 3.f);
+  }
+
+  volum::line::LineViewPtr mView;
+  volum::line::DotFocus mDot;
+  std::array<std::string, 2> mValues; // sideways, up and down
 };

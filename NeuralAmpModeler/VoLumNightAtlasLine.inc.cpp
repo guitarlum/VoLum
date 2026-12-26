@@ -228,6 +228,11 @@ void NeuralAmpModeler::_AttachSignalLine(IGraphics* pGraphics)
       _VolumStorePreToCurrentAmp();
   };
   hooks.dismissMenus = [this]() { _VolumHideDropdowns(); };
+  hooks.keepClear = [this]() {
+    auto* pGfx = GetUI();
+    auto* map = pGfx ? pGfx->GetControlWithTag(kCtrlTagVoLumAtlasMap) : nullptr;
+    return map ? map->As<VoLumAtlasMapControl>()->BigStars() : std::vector<Box>{};
+  };
   hooks.covered = [this]() { return mVolumUiMode == volum::UiMode::Play; };
 
   pGraphics->AttachControl(new VoLumLineBandControl(IRECT(0.f, kBandT, 900.f, kBandB)));
@@ -244,4 +249,5 @@ void NeuralAmpModeler::_AttachSignalLine(IGraphics* pGraphics)
   pGraphics->AttachControl(
     new VoLumLineMoveControl(IRECT(kLineL, kSectionT, kLineR, kSectionB), view, sections), kCtrlTagVoLumLineMove);
   pGraphics->AttachControl(new VoLumLineCardControl(IRECT(kLineL, kBandT - 100.f, kLineL + 170.f, kBandT), view));
+  pGraphics->AttachControl(new VoLumLineReadoutControl(view));
 }

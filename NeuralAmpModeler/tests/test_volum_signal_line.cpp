@@ -2,6 +2,8 @@
 
 #include "third_party/doctest.h"
 
+#include "../VoLumAtlasNames.h"
+#include "../VoLumLineDrag.h"
 #include "../VoLumSignalLineLayout.h"
 
 #include <cmath>
@@ -382,6 +384,26 @@ TEST_CASE("signal line: the amp section fits both lanes, and equal pans stay gra
   CHECK(ChannelButtonStep(l.channels.W() - 20.f, 16) * 16.f <= l.channels.W());
 }
 
+TEST_CASE("signal line: a pan value stands beside its marker, inside the panel and clear of the frame")
+{
+  const AmpLens l = LayoutAmpLens(OpenPanel(Amp), true, false);
+  for (int step = 0; step <= 40; ++step)
+    for (bool support : {false, true})
+    {
+      const float pan = static_cast<float>(step) / 40.f;
+      CAPTURE(pan);
+      const Box chip = PanBox(l, pan, support);
+      const Box reach = PanReach(l, chip);
+      const Box value = PanValueBox(chip, reach);
+      CHECK(value.L >= reach.L - 0.01f); // never cut off
+      CHECK(value.R <= reach.R + 0.01f);
+      CHECK(value.W() >= 31.f); // "R100"
+      CHECK_FALSE(value.Overlaps(chip.Padded(2.f)));
+      if (pan <= 0.85f) // it changes sides only where the panel ends
+        CHECK(value.L > chip.R);
+    }
+}
+
 TEST_CASE("signal line: brackets span their half and keep lock and store apart")
 {
   for (int open = 0; open < kSectionCount; ++open)
@@ -452,35 +474,302 @@ TEST_CASE("signal line: second choices appear only in the modes that have them")
   CHECK(string(DelayAgeLabel(volum::kVoLumDelayModeReverse)) == "BLOOM");
 }
 
-TEST_CASE("signal line: a pull along one setting does not smear into the other")
+namespace
 {
-  // Straight up with a shaky hand: only the up/down setting moves.
-  AxisGate up;
+
+// One pull on a dot, the way the section carries it out: small steps, one lock.
+EffectState PullDot(Section s, const EffectState& from, int dot, float toX, float toY, int steps = 20)
+{
+  const EffectLens l = LayoutEffectLens(s, from.mode, OpenPanel(s));
+  const Handle h = HandlesFor(s, from, l.pic, true)[dot];
+  EffectState e = from;
+  AxisLock lock;
+  for (int i = 0; i < steps; ++i)
+  {
+    const float dx = toX / static_cast<float>(steps);
+    const float dy = toY / static_cast<float>(steps);
+    const bool decided = lock.Move(dx, dy, h.xi >= 0, h.yi >= 0);
+    if (lock.x)
+      e.n[h.xi] = DragValue(e.n[h.xi], decided ? lock.dx : dx, h.perX, false);
+    if (lock.y)
+      e.n[h.yi] = DragValue(e.n[h.yi], -(decided ? lock.dy : dy), h.perY, false);
+  }
+  return e;
+}
+
+} // namespace
+
+TEST_CASE("signal line: a long pull on TIME leaves MIX alone, however far it drifts")
+{
+  // Regression: the second setting joined after 14 px, so 110 px of TIME with 20 px of
+  // drift took MIX from 32% to 9.8%.
+  EffectState e = State(0, 0.3f);
+  e.n[kDlyMix] = 0.32f;
+  for (float drift : {20.f, -20.f, 80.f})
+  {
+    const EffectState after = PullDot(Delay, e, 0, 110.f, drift);
+    CHECK(after.n[kDlyTime] > 0.8f);
+    CHECK(after.n[kDlyMix] == 0.32f);
+  }
+  // And the other way round.
+  const EffectState up = PullDot(Delay, e, 0, 20.f, -45.f);
+  CHECK(up.n[kDlyMix] > 0.6f);
+  CHECK(up.n[kDlyTime] == 0.3f);
+
+  // Every dot with two settings, in every direction: exactly one of them moves.
+  int pulls = 0;
+  for (Section s : kEffects)
+    for (int mode = 0; mode < ModeCount(s); ++mode)
+    {
+      const EffectState from = State(mode, 0.5f);
+      const HandleList dots = HandlesFor(s, from, LayoutEffectLens(s, mode, OpenPanel(s)).pic, true);
+      for (int i = 0; i < dots.count; ++i)
+        for (int turn = 0; turn < 16; ++turn)
+        {
+          if (dots[i].xi < 0 || dots[i].yi < 0)
+            continue;
+          const float a = 6.2831853f * (static_cast<float>(turn) + 0.4f) / 16.f;
+          const EffectState to = PullDot(s, from, i, 40.f * std::cos(a), 40.f * std::sin(a), 40);
+          const bool x = to.n[dots[i].xi] != 0.5f;
+          const bool y = to.n[dots[i].yi] != 0.5f;
+          CHECK(x != y);
+          CHECK(x == (std::fabs(std::cos(a)) > std::fabs(std::sin(a))));
+          ++pulls;
+        }
+    }
+  CHECK(pulls > 100);
+}
+
+TEST_CASE("signal line: the direction of a pull is settled once and for the whole gesture")
+{
+  AxisLock lock;
+  CHECK_FALSE(lock.Move(2.f, 0.f, true, true));
+  CHECK_FALSE(lock.Locked());
+  CHECK(lock.Move(3.f, 1.f, true, true)); // true exactly once, that is where the host hears of it
+  CHECK(lock.x);
+  for (int i = 0; i < 100; ++i)
+    CHECK_FALSE(lock.Move(0.f, -5.f, true, true));
+  CHECK(lock.x);
+  CHECK_FALSE(lock.y);
+
+  // Straight up with a shaky hand.
+  AxisLock up;
   for (int i = 0; i < 20; ++i)
     up.Move(i % 2 ? 2.f : -2.f, -5.f, true, true);
   CHECK(up.y);
   CHECK_FALSE(up.x);
 
   // A resting hand moves nothing, so a click on a dot stays a click.
-  AxisGate still;
+  AxisLock still;
   still.Move(2.f, -2.f, true, true);
   CHECK_FALSE(still.Moved());
 
-  AxisGate wrongWay; // DELAY's closed dot only moves sideways: pulling it up must not open the section
+  AxisLock wrongWay; // DELAY's closed dot only moves sideways: pulling it up must not open the section
   wrongWay.Move(1.f, -20.f, true, false);
-  CHECK_FALSE(wrongWay.x);
-  CHECK_FALSE(wrongWay.y);
+  CHECK_FALSE(wrongWay.Locked());
   CHECK(wrongWay.Moved());
 
-  // A clear diagonal moves both.
-  AxisGate both;
-  for (int i = 0; i < 10; ++i)
-    both.Move(4.f, -4.f, true, true);
-  CHECK(both.x);
-  CHECK(both.y);
-
-  // A dot with one setting ignores the other direction completely.
-  AxisGate one;
+  AxisLock one;
   one.Move(80.f, 4.f, false, true);
   CHECK_FALSE(one.x);
+  CHECK(one.y);
+}
+
+TEST_CASE("signal line: wheel and double-click act on one setting of a dot, the lit one")
+{
+  Handle both;
+  both.xi = kDlyTime;
+  both.yi = kDlyMix;
+  CHECK(ActiveSetting(both, -1, -1) == kDlyTime);
+  CHECK(ActiveSetting(both, -1, kDlyMix) == kDlyMix); // pulled up or down last
+  CHECK(ActiveSetting(both, kDlyTime, kDlyMix) == kDlyTime); // the keyboard's choice is what is lit
+  CHECK(ActiveSetting(both, kDlyMix, kDlyTime) == kDlyMix);
+  CHECK(ActiveSetting(both, kDlyTone, kDlyFeedback) == kDlyTime); // neither belongs to this dot
+  Handle level;
+  level.yi = kDlyFeedback;
+  CHECK(ActiveSetting(level, -1, kDlyTime) == kDlyFeedback);
+}
+
+TEST_CASE("signal line: a value label holds its name and the longest value side by side")
+{
+  // Measured in the app's fonts: the name at 11 px, the longest value the parameter shows at
+  // 12 px. The label pads 5 px at each end; two words closer than 6 px read as one.
+  struct Widest
+  {
+    Section section;
+    int idx;
+    float name;
+    float value;
+  };
+  const Widest rows[] = {
+    {Delay, kDlyTime, 27.9f, 49.2f}, // TIME 2000 ms
+    {Delay, kDlyMix, 22.1f, 31.4f}, // MIX 99.9%
+    {Delay, kDlyFeedback, 59.9f, 31.4f}, {Reverb, kRevPreDelay, 48.7f, 42.4f}, // PRE-DLY 200 ms
+    {Reverb, kRevDecay, 39.1f, 33.4f}, // DECAY 20.0 s
+    {Comp, kCompRelease, 50.6f, 49.2f},  {Comp, kCompAttack, 43.6f, 49.2f},
+    {Nam1, kNamMidHz, 40.8f, 48.7f}, // MID Hz 5000 Hz
+    {Pitch, kPitchSemi, 27.6f, 28.8f}, // SEMI -12 st
+    {Pitch, kPitchDown, 44.9f, 31.4f},   {Chorus, kChoDepth, 38.1f, 31.4f},
+    {Chorus, kChoWidth, 38.8f, 31.4f},   {Trem, kTrmRate, 29.f, 42.f}, // RATE 20.0 Hz
+    {Amp, kAmpTreble, 42.8f, 21.3f}, // TREBLE 10.0
+  };
+  for (const Widest& row : rows)
+  {
+    const LensParam& p = TableFor(row.section)[row.idx];
+    const std::string name = p.label;
+    CAPTURE(name);
+    CHECK(RowWidth(p) >= row.name + row.value + 10.f + 6.f);
+  }
+}
+
+TEST_CASE("signal line: the amp's tone labels keep clear of each other at any setting")
+{
+  std::mt19937 rng(5);
+  std::uniform_real_distribution<float> pick(0.f, 1.f);
+  for (bool dual : {false, true})
+  {
+    const AmpLens l = LayoutAmpLens(OpenPanel(Amp), dual, false);
+    for (int run = 0; run < 400; ++run)
+    {
+      const float level = pick(rng);
+      const bool same = run % 2 == 0; // all three in one row is the tight case
+      const HandleList h = AmpHandles(l, level, same ? level : pick(rng), same ? level : pick(rng));
+      const auto labels = LabelBoxes(h, TableFor(Amp), ToneLabelBounds(l));
+      CAPTURE(level);
+      for (int i = 0; i < h.count; ++i)
+        for (int j = 0; j < h.count; ++j)
+        {
+          if (j < i)
+            CHECK_FALSE(labels[i].Overlaps(labels[j]));
+          CHECK_FALSE(labels[i].Contains(h[j].x, h[j].y));
+        }
+    }
+    // Knobs at the same setting read as one line: every label right above its dot.
+    for (float level : {0.3f, 0.5f, 0.7f})
+    {
+      const HandleList h = AmpHandles(l, level, level, level);
+      const auto labels = LabelBoxes(h, TableFor(Amp), ToneLabelBounds(l));
+      for (int i = 0; i < h.count; ++i)
+      {
+        CHECK(labels[i].T == doctest::Approx(labels[0].T));
+        CHECK(labels[i].B <= h[i].y);
+      }
+    }
+  }
+}
+
+TEST_CASE("signal line: INPUT and GATE carry their values below, right at their names")
+{
+  for (bool dual : {false, true})
+  {
+    const AmpLens l = LayoutAmpLens(OpenPanel(Amp), dual, false);
+    // "-20.0 dB" and "-80.0 dB" are 47 px wide and stand side by side.
+    CHECK(l.gateX - l.inputX >= 47.f + 10.f);
+    CHECK(l.inputX - 23.5f >= l.panel.L + 4.f);
+    CHECK(l.tone.L >= l.gateX + 23.5f + 8.f);
+    const Box rail = RailBox(l.gateX, l.railT, l.railH);
+    CHECK(rail.B - (l.railT + l.railH) == doctest::Approx(kRailBelow)); // value line, then name line
+    CHECK(kRailBelow >= 2.f * 13.f);
+    CHECK(rail.B <= l.panel.B);
+    if (dual)
+      for (float pan : {0.f, 0.1f, 0.2f, 1.f})
+        for (float x : {l.inputX, l.gateX, l.outputX})
+          CHECK_FALSE(PanBox(l, pan, false).Overlaps(RailBox(x, l.railT, l.railH).Padded(-0.01f)));
+  }
+}
+
+TEST_CASE("signal line: the button of a closed section stands between its picture and its value")
+{
+  for (int i = 0; i < kSectionCount; ++i)
+  {
+    const Box s = SectionBoxes(Amp)[static_cast<std::size_t>(i)];
+    const Box tile = ClosedMode(s);
+    CHECK(tile.L > s.L);
+    CHECK(tile.R < s.R);
+    CHECK(tile.T >= kClosedClipB);
+    CHECK(tile.H() >= 26.f); // a line of text and a caret
+    CHECK(tile.B <= 541.f);
+    CHECK_FALSE(ClosedPower(s).Overlaps(tile));
+  }
+  // The words that once ended in three dots.
+  CHECK(std::string(ClosedModeName(Pitch, 1)) == "OCTAV.");
+  CHECK(std::string(ClosedModeName(Trem, volum::kVoLumTremoloModeHarmonic)) == "HARM.");
+}
+
+TEST_CASE("signal line: a closed dot's readout stands at its section and off the open one")
+{
+  for (int open = 0; open < kSectionCount; ++open)
+    for (int s = 0; s < kSectionCount; ++s)
+      for (float width : {90.f, 150.f, 190.f})
+      {
+        if (s == open || s == Amp)
+          continue;
+        const auto boxes = SectionBoxes(static_cast<Section>(open));
+        const float l = ReadoutLeft(boxes, static_cast<Section>(s), static_cast<Section>(open), width);
+        const Box readout{l, kReadoutT, l + width, kReadoutB};
+        CAPTURE(open);
+        CAPTURE(s);
+        CHECK(readout.L >= kReadoutL);
+        CHECK(readout.R <= kReadoutR + 0.01f);
+        CHECK(readout.L < boxes[s].R);
+        CHECK(readout.R > boxes[s].L); // it touches its own section, not only a neighbour
+        const float room = s < open ? boxes[open].L - kReadoutL : kReadoutR - boxes[open].R;
+        if (room >= width + 2.f)
+          CHECK_FALSE(readout.Overlaps(boxes[open]));
+      }
+  CHECK(kReadoutT >= 557.f); // below the value of the section
+  CHECK(kReadoutB <= kStatusT);
+}
+
+TEST_CASE("signal line: the hover card never covers a chosen amp or its name")
+{
+  using namespace volum::atlas;
+  const auto big = [](const std::vector<Pt>& stars, bool custom, int chosen, int partner, float scroll) {
+    std::vector<Box> out;
+    for (const int i : {chosen, partner})
+    {
+      if (i < 0)
+        continue;
+      const Pt at{stars[static_cast<std::size_t>(i)].x, stars[static_cast<std::size_t>(i)].y - scroll};
+      const float ring = i == chosen ? kRingRadius : kPartnerRing;
+      out.push_back({at.x - ring, at.y - ring, at.x + ring, at.y + ring});
+      if (i == chosen)
+        out.push_back(ChosenPlate(at, 101.f, custom));
+      else
+        out.push_back(custom ? PartnerPlate(at, 60.f) : PlacePartnerPlate(stars, chosen, partner, 52.f, {}));
+    }
+    return out;
+  };
+  int shifted = 0;
+  const auto check = [&](const std::vector<Box>& keep) {
+    for (int s = 0; s < kSectionCount; ++s)
+      for (float height : {48.f, 108.f, 153.f}) // no pedal, four settings, DELAY
+      {
+        constexpr float width = 172.f;
+        if (s == Amp)
+          continue;
+        const float cx = SectionBoxes(Amp)[static_cast<std::size_t>(s)].MW();
+        const Box card = PlaceCard(cx, width, height, keep);
+        CHECK(card.L >= 6.f);
+        CHECK(card.R <= 894.f);
+        CHECK(card.B == doctest::Approx(kBandT + 2.f));
+        for (const Box& b : keep)
+          CHECK_FALSE(card.Overlaps(b));
+        if (cx < card.L || cx > card.R)
+          ++shifted;
+      }
+  };
+  for (int chosen = 0; chosen < kFactoryCount; ++chosen)
+    for (int partner = -1; partner < kFactoryCount; ++partner)
+      if (partner != chosen)
+      {
+        CAPTURE(chosen);
+        CAPTURE(partner);
+        check(big(LayoutStars(false, kFactoryCount, chosen, partner), false, chosen, partner, 0.f));
+      }
+  const std::vector<Pt> rows = LayoutStars(true, 12, 4, 9);
+  check(big(rows, true, 4, 9, 40.f));
+  CHECK(shifted > 0); // the test did meet cards that had to step aside
+  // With nothing in the way the card stands right above its section.
+  CHECK(PlaceCard(400.f, 172.f, 108.f, {}).MW() == doctest::Approx(400.f));
 }

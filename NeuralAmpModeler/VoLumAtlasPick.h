@@ -5,6 +5,9 @@
 
 #include "VoLumAtlasModel.h"
 
+#include <utility>
+#include <vector>
+
 namespace volum::atlas
 {
 
@@ -47,6 +50,61 @@ inline StarClick ClickMeans(const MapView& view, int shown, int id)
   if (view.dual && id == view.Partner() && id != shown)
     return StarClick::SwapLane;
   return id == shown ? StarClick::Nothing : StarClick::Pick;
+}
+
+// The amp A/B goes back to, in the lane being edited.
+inline int PreviousStar(const MapMemory& memory, const MapView& view)
+{
+  if (view.pickingSupport)
+    return kNoStar;
+  const int id = view.supportFocused ? memory.previousSupport : memory.previous;
+  return id == view.Focus() ? kNoStar : id;
+}
+
+// The rig went from `before` to `now`: keeps the amp it left. A sweep that rested on the
+// way still leads back to where it started (`sweptFrom`, else kNoStar).
+inline void RememberPrevious(MapMemory& memory, const MapView& before, const MapView& now, int sweptFrom)
+{
+  const auto left = [sweptFrom](
+                      int from, int to) { return sweptFrom != kNoStar && sweptFrom != to ? sweptFrom : from; };
+  if (before.main != now.main)
+  {
+    memory.previous = left(before.main, now.main);
+    memory.previousSupport = kNoStar; // the new amp may have brought its own partner
+  }
+  else if (before.support != now.support && before.support != kNoStar && now.support != kNoStar)
+    memory.previousSupport = left(before.support, now.support);
+}
+
+// An amp in use that is not in sight: on the other page, or scrolled away. It stands in the
+// button row with its picture and name.
+struct Chip
+{
+  int id = kNoStar;
+  bool focused = false; // of the lane being edited: a click shows it. Else a click edits it
+  bool support = false;
+  bool both = false; // one amp in both lanes
+};
+
+// MAIN first. `shown` as in ClickMeans; `inSight(id)` tells whether a star can be seen.
+template <typename InSight>
+std::vector<Chip> ChipsFor(const MapView& view, int shown, const InSight& inSight)
+{
+  std::vector<Chip> chips;
+  const int partner = view.Partner();
+  const bool both = view.dual && partner == shown && shown != kNoStar;
+  if (shown != kNoStar && !inSight(shown))
+    chips.push_back({shown, true, view.supportFocused, both});
+  if (view.dual && !both && partner != kNoStar && !inSight(partner))
+    chips.push_back({partner, false, !view.supportFocused, false});
+  if (chips.size() == 2 && chips[0].support)
+    std::swap(chips[0], chips[1]);
+  return chips;
+}
+
+inline const Box& ChipBox(std::size_t index, std::size_t count)
+{
+  return kChips[count > 1 ? index : 1];
 }
 
 // A sweep moves the selection from star to star but loads only the amp it rests on, so

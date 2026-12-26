@@ -7,6 +7,7 @@
 // when something changed, so a preset recall, host automation or a MIDI switch shows up
 // without anyone pushing it, and a resting line costs nothing.
 
+#include "VoLumLineDrag.h"
 #include "VoLumSignalLineDraw.h"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace volum::line
 {
@@ -49,6 +51,7 @@ struct LineHooks
   std::function<void(bool post)> toggleLock;
   std::function<void(bool post)> store;
   std::function<void()> dismissMenus;
+  std::function<std::vector<Box>()> keepClear; // what the hover card may not stand on
   std::function<bool()> covered; // PLAY is on top
 };
 
@@ -65,6 +68,7 @@ struct LineView
   Clock::time_point movedAt{};
   Section hovered = kSectionCount; // a closed section under the pointer
   Clock::time_point hoveredAt{};
+  DotFocus dot; // of a closed section, under the pointer or pulled
 
   static float MsSince(Clock::time_point t)
   {
