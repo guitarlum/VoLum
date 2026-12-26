@@ -276,13 +276,18 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
   // other instance's loader (VoLumSharedDspCache.h).
   auto& dspCache = volum::nam_cache::GlobalDspCache();
 
-  auto makeModel = [&](const std::string& path) {
+  auto makeModel = [&](const std::string& path, volum::nam_cache::LegacyLstmPrewarmPlan& lstmPlan) {
     // Parse without the double build in get_dsp(path, conf), or reuse another
     // load's parse. Core may consume/move fields during construction, so build
     // from a copy; the shared entry stays immutable and no lock is held here.
     const auto shared = volum::nam_cache::AcquireDspData(dspCache, path);
-    nam::dspData cachedConfig = *shared;
-    return nam::get_dsp(cachedConfig);
+    auto makeRawModel = [&]() {
+      nam::dspData cachedConfig = *shared;
+      return nam::get_dsp(cachedConfig);
+    };
+    auto model = makeRawModel();
+    lstmPlan = volum::nam_cache::FinishLegacyLstmPrewarm(model.get(), *shared);
+    return model;
   };
 
   for (;;)
@@ -310,8 +315,9 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
     {
       if (request.kind == VoLumLoadKind::Main)
       {
-        auto model = makeModel(request.fileToLoad);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
+        volum::nam_cache::LegacyLstmPrewarmPlan lstmPlan;
+        auto model = makeModel(request.fileToLoad, lstmPlan);
+        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, std::move(lstmPlan));
         // VoLum: select the A2 Lite/Full slice (no-op on non-slimmable models)
         // before Reset so only the chosen slice is prewarmed.
         result.model->SetSlimmableSize(mVolumLiteMode.load() ? 0.0 : 1.0);
@@ -375,8 +381,9 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
       }
       else
       {
-        auto model = makeModel(request.fileToLoad);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
+        volum::nam_cache::LegacyLstmPrewarmPlan lstmPlan;
+        auto model = makeModel(request.fileToLoad, lstmPlan);
+        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, std::move(lstmPlan));
         // VoLum: select the A2 Lite/Full slice (no-op on non-slimmable models)
         // before Reset so only the chosen slice is prewarmed. Covers the SUPPORT
         // amp and both PRE NAM pedal slots.

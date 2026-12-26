@@ -18,6 +18,7 @@ using iplug::DEFAULT_BLOCK_SIZE;
 #include "../NeuralAmpModelerCore/NAM/slimmable.h"
 
 #include "VoLumDspStagingWdl.h"
+#include "VoLumNamDspData.h"
 
 #include <algorithm>
 #include <cmath>
@@ -46,9 +47,11 @@ class ResamplingNAM : public nam::DSP
 {
 public:
   // Resampling wrapper around the NAM models
-  ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate)
+  ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate,
+                volum::nam_cache::LegacyLstmPrewarmPlan legacyLstmPlan = {})
   : nam::DSP(1, 1, expected_sample_rate)
   , mEncapsulated(std::move(encapsulated))
+  , mLegacyLstmPlan(std::move(legacyLstmPlan))
   {
     // Assign the encapsulated object's processing function to this object's member so that the resampler can use it:
     auto ProcessBlockFunc = [&](NAM_SAMPLE** input, NAM_SAMPLE** output, int numFrames) {
@@ -148,7 +151,9 @@ public:
     // Stolen some code from the resampler; it'd be nice to have these exposed as methods? :)
     const double mUpRatio = sampleRate / GetEncapsulatedSampleRate();
     const auto maxEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
+    mLegacyLstmPlan.BeforeReset(*mEncapsulated);
     mEncapsulated->ResetAndPrewarm(sampleRate, maxEncapsulatedBlockSize);
+    mLegacyLstmPlan.AfterReset(*mEncapsulated, maxEncapsulatedBlockSize);
     mMaxEncapsulatedBlockSize = maxEncapsulatedBlockSize;
     ResetConstantRun();
   };
@@ -167,7 +172,10 @@ public:
   void SetSlimmableSize(const double val)
   {
     if (auto* slim = dynamic_cast<nam::SlimmableModel*>(mEncapsulated.get()))
+    {
       slim->SetSlimmableSize(val);
+      mLegacyLstmPlan.OnSetSlimmableSize(*mEncapsulated, val, mMaxEncapsulatedBlockSize);
+    }
     ResetConstantRun();
   };
 
@@ -242,6 +250,7 @@ private:
   bool NeedToResample() const { return GetExpectedSampleRate() != GetEncapsulatedSampleRate(); };
   // The encapsulated NAM
   std::unique_ptr<nam::DSP> mEncapsulated;
+  volum::nam_cache::LegacyLstmPrewarmPlan mLegacyLstmPlan;
 
   // The resampling wrapper; engaged only after a Reset at a resampling rate.
   std::optional<dsp::ResamplingContainer<NAM_SAMPLE, 1, 12>> mResampler;
