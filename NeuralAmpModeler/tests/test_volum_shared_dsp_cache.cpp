@@ -1420,6 +1420,86 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       combined.SetSlimmableSize(0.0);
       CHECK(SameBits(renderResampling(combined), legacyOut));
     }
+
+    // Genuine slice-changing SlimmableWavenet (channels=2, allowed_channels=[1, 2])
+    // with condition_dsp(LSTM): switching to Lite (0.0) rebuilds the inner WaveNet
+    // and condition_dsp, so the newly built LSTM must receive legacy 4096-block warmup.
+    const std::vector<float> kSlim2Weights = {
+      0.5f,  0.2f, // _rechannel (1 -> 2)
+      0.25f, 0.25f, 0.1f, 0.1f, 0.15f, 0.05f, 0.15f, 0.05f, 0.0f, 0.0f, // _conv (2 -> 2, k=2 + bias)
+      1.0f,  0.5f, // _input_mixin (1 -> 2)
+      0.5f,  0.1f,  0.1f, 0.4f, 0.0f,  0.0f, // _1x1 (2 -> 2 + bias)
+      1.0f,  0.3f, // _head_rechannel (2 -> 1)
+      1.0f, // _head_scale
+    };
+    nlohmann::json realSlimWn = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"condition_dsp", makeLstmJson(9.5f, -1.0)},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 2},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false},
+                                           {"slimmable",
+                                            {{"method", "slice_channels_uniform"},
+                                             {"kwargs", {{"allowed_channels", nlohmann::json::array({1, 2})}}}}}}})}}},
+      {"weights", kSlim2Weights},
+    };
+    const nam::dspData slim2Conf = fillDspData(realSlimWn);
+
+    // Legacy 4096-block references for the 1-channel Lite slice of realSlimWn:
+    // extract_slimmed_weights takes first row/col of each layer -> weights match
+    // {0.5, 0.25, 0.25, 0.0, 1.0, 0.5, 0.0, 1.0, 1.0} = kWaveNetWeights.
+    auto makeLegacySlimLite = [&](bool singleResetOnly) {
+      auto wcLite = nam::wavenet::parse_config_json(noOpSlimWn["config"], -1.0);
+      std::vector<float> lstmWLite = makeLstmWeights(9.5f);
+      auto legacyCondLite = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, lstmWLite, -1.0);
+      volum::nam_cache::FeedPrewarmZeros(*legacyCondLite, kLegacyNamDefaultMaxBufferSize, NAM_DEFAULT_MAX_BUFFER_SIZE);
+      wcLite.condition_dsp = std::move(legacyCondLite);
+      auto legacyLiteWn = wcLite.create(kWaveNetWeights, -1.0);
+      if (singleResetOnly)
+      {
+        // Post-Reset live SetSlimmableSize(0.0) calls pack->model->Reset(48000, 128) once (no second prewarm).
+        ResamplingNAM wrapped(std::move(legacyLiteWn), 48000.0, /*singlePrewarm=*/true);
+        wrapped.Reset(48000.0, kBlockSize);
+        return renderResampling(wrapped);
+      }
+      // Pre-Reset SetSlimmableSize(0.0) stages 1-ch WaveNet, then ResamplingNAM::Reset runs ResetAndPrewarm.
+      ResamplingNAM wrapped(std::move(legacyLiteWn), 48000.0);
+      wrapped.Reset(48000.0, kBlockSize);
+      return renderResampling(wrapped);
+    };
+    const auto legacySlimLitePreResetOut = makeLegacySlimLite(false);
+    const auto legacySlimLiteLiveOut = makeLegacySlimLite(true);
+
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(slim2Conf, 0.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(combined), legacySlimLitePreResetOut));
+    }
+    // Live post-Reset SetSlimmableSize(0.0) rebuilds the 1-ch WaveNet + LSTM and must match legacySlimLiteLiveOut.
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(slim2Conf, 1.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      combined.SetSlimmableSize(0.0);
+      CHECK(SameBits(renderResampling(combined), legacySlimLiteLiveOut));
+    }
   }
 
   // 5) WaveNet -> condition_dsp(SlimmableContainer -> WaveNet): ContainerModel
@@ -1507,6 +1587,64 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
         CHECK(SameBits(out, refOut));
       }
     }
+
+    // Also verify WaveNet -> condition_dsp(SlimmableContainer -> LSTM) with
+    // unknown SR (-1) and host block 256: buffer cap must preserve the exact
+    // uncapped 256-frame ResetAndPrewarm zero count (2 * 256 = 512, total 12800).
+    nlohmann::json lstmCondContainer = {
+      {"version", "0.5.4"},
+      {"architecture", "SlimmableContainer"},
+      {"config", {{"submodels", nlohmann::json::array({{{"max_value", 1.0}, {"model", makeLstmJson(9.5f, -1.0)}}})}}},
+      {"weights", nlohmann::json::array()},
+    };
+    nlohmann::json wnCondContainerLstm = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"condition_dsp", lstmCondContainer},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    const nam::dspData condLstmConf = fillDspData(wnCondContainerLstm);
+
+    // Legacy 4096-construction + uncapped 256-frame ResetAndPrewarm reference:
+    // Container create(1) + Container create_dsp(1) + outer WaveNet prewarm(1) = 3 * 4096 = 12288,
+    // plus ResetAndPrewarm(48000, 256) = 2 * 256 = 512 => 12800 total zeros before audio.
+    auto wcRef = nam::wavenet::parse_config_json(wnCondContainerLstm["config"], -1.0);
+    std::vector<float> lstmWRef = makeLstmWeights(9.5f);
+    auto refCondLstm = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, lstmWRef, -1.0);
+    volum::nam_cache::FeedPrewarmZeros(
+      *refCondLstm, 2 * kLegacyNamDefaultMaxBufferSize, kLegacyNamDefaultMaxBufferSize);
+    wcRef.condition_dsp = std::move(refCondLstm);
+    auto refOuterWn = wcRef.create(kWaveNetWeights, -1.0);
+    refOuterWn->Reset(48000.0, kLegacyNamDefaultMaxBufferSize); // 1 * 4096 = 4096 -> total 12288
+    ResamplingNAM refWrapped(std::move(refOuterWn), 48000.0);
+    refWrapped.Reset(48000.0, 256); // 2 * 256 = 512 -> total 12800
+
+    bool spLstm = true;
+    volum::nam_cache::LegacyLstmPrewarmPlan lstmCapPlan;
+    auto combRaw = volum::nam_cache::BuildDspFromData(condLstmConf, 1.0, &spLstm, &lstmCapPlan);
+    CHECK_FALSE(spLstm);
+    CHECK(lstmCapPlan.maxEncapsulatedBlockSizeCap == NAM_DEFAULT_MAX_BUFFER_SIZE);
+    ResamplingNAM combWrapped(std::move(combRaw), 48000.0, spLstm, std::move(lstmCapPlan));
+    combWrapped.Reset(48000.0, 256);
+
+    std::vector<NAM_SAMPLE> in256(256), outComb(256), outRef(256);
+    for (int i = 0; i < 256; ++i)
+      in256[static_cast<size_t>(i)] = static_cast<NAM_SAMPLE>(0.15 * std::sin(0.05 * i));
+    combWrapped.process(in256.data(), outComb.data(), 256);
+    refWrapped.process(in256.data(), outRef.data(), 256);
+    CHECK(SameBits(outComb, outRef));
   }
 
   // 6) Outer SlimmableContainer without sample_rate metadata (-1) wrapping a

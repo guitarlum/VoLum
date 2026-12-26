@@ -376,6 +376,7 @@ struct LegacyLstmPrewarmPlan
     int prewarmExtraZeros = 0;
     int pendingExtraZeros = 0;
     int childContainerDepth = 0;
+    int cappedResetPrewarmSamples = 0;
     bool primed = false;
   };
 
@@ -383,6 +384,7 @@ struct LegacyLstmPrewarmPlan
   bool isContainer = false;
   bool isSlimmableWavenet = false;
   int maxEncapsulatedBlockSizeCap = 0;
+  int cappedResetPrewarmSamples = 0;
   int slimmableWavenetCondExtraZeros = 0;
   bool slimmableWavenetPendingCondExtra = false;
   std::vector<int> slimmableWavenetOriginalChannels;
@@ -475,14 +477,30 @@ struct LegacyLstmPrewarmPlan
     }
   }
 
-  void AfterReset(nam::DSP& dsp, int encapsulatedBlockSize)
+  void AfterReset(nam::DSP& dsp, int rawEncapsulatedBlockSize, int effectiveEncapsulatedBlockSize,
+                  bool singlePrewarmReset = false)
   {
-    if (!active || !isSlimmableWavenet || !slimmableWavenetPendingCondExtra)
-      return;
-    slimmableWavenetPendingCondExtra = false;
-    slimmableWavenetCurrentChannels = std::move(slimmableWavenetPendingChannels);
-    slimmableWavenetPendingChannels.clear();
-    FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, encapsulatedBlockSize);
+    if (active && isSlimmableWavenet && slimmableWavenetPendingCondExtra)
+    {
+      slimmableWavenetPendingCondExtra = false;
+      slimmableWavenetCurrentChannels = std::move(slimmableWavenetPendingChannels);
+      slimmableWavenetPendingChannels.clear();
+      FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, effectiveEncapsulatedBlockSize);
+    }
+    if (effectiveEncapsulatedBlockSize > 0 && effectiveEncapsulatedBlockSize < rawEncapsulatedBlockSize)
+    {
+      const int prewarmSamples = (isContainer && activeIndex < submodels.size())
+                                   ? submodels[activeIndex].cappedResetPrewarmSamples
+                                   : cappedResetPrewarmSamples;
+      if (prewarmSamples > 0)
+      {
+        const int passes = singlePrewarmReset ? 1 : 2;
+        const int uncapped = RoundedPrewarmCount(prewarmSamples, rawEncapsulatedBlockSize);
+        const int capped = RoundedPrewarmCount(prewarmSamples, effectiveEncapsulatedBlockSize);
+        if (uncapped > capped)
+          FeedPrewarmZeros(dsp, passes * (uncapped - capped), effectiveEncapsulatedBlockSize);
+      }
+    }
   }
 };
 
@@ -520,6 +538,8 @@ inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::d
           st.prewarmExtraZeros = info.prewarmExtraZeros;
           st.pendingExtraZeros = info.creationExtraZeros;
           st.childContainerDepth = info.containerDepth;
+          if (plan.maxEncapsulatedBlockSizeCap > 0 && info.prewarmSamples > 0)
+            st.cappedResetPrewarmSamples = info.prewarmSamples;
         }
       }
       plan.submodels.push_back(st);
@@ -544,6 +564,9 @@ inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::d
     detail::InspectModelPrewarm(conf.architecture, conf.config, conf.expected_sample_rate, NAM_DEFAULT_MAX_BUFFER_SIZE);
   if (!info.containsLstm)
     return plan;
+
+  if (plan.maxEncapsulatedBlockSizeCap > 0 && info.prewarmSamples > 0)
+    plan.cappedResetPrewarmSamples = info.prewarmSamples;
 
   FeedPrewarmZeros(*dsp, info.creationExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
 

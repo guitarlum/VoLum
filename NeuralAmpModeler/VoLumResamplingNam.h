@@ -171,15 +171,19 @@ public:
     // reporting a finite FeedForwardReceptiveField) are completely flushed by
     // DSP::Reset()'s single prewarm. Recurrent/unknown models (such as LSTM)
     // retain ResetAndPrewarm() so their hidden/cell warmup state is bit-exact.
+    bool singlePrewarmReset = false;
     if (mSinglePrewarm || mEncapsulated->FeedForwardReceptiveField() > 0)
+    {
+      singlePrewarmReset = true;
       mEncapsulated->Reset(sampleRate, maxEncapsulatedBlockSize);
+    }
     else
       mEncapsulated->ResetAndPrewarm(sampleRate, maxEncapsulatedBlockSize);
     // Off audio thread: if the encapsulated model is a SlimmableWavenet with a
     // staged slice swap from SetSlimmableSize(), promote it now via a 0-frame
     // process() so the old WaveNet is destroyed here rather than in ProcessBlock.
     FlushPendingSlimmableSwap();
-    mLegacyLstmPlan.AfterReset(*mEncapsulated, maxEncapsulatedBlockSize);
+    mLegacyLstmPlan.AfterReset(*mEncapsulated, rawEncapsulatedBlockSize, maxEncapsulatedBlockSize, singlePrewarmReset);
     mMaxEncapsulatedBlockSize = maxEncapsulatedBlockSize;
     ResetConstantRun();
   };
