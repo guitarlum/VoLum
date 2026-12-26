@@ -338,8 +338,8 @@ public:
   }
 
   // Called on every idle tick in PLAY. Repaints only when an input, the rail
-  // scroll or the press state actually changed; Tick() still repaints for the
-  // art and light every tick.
+  // scroll or the press state actually changed; Tick() gates its own repaints
+  // on visible light, meter, and art changes via PlaySurfaceVisualKey.
   void SetData(std::vector<volum::PlaySlot> slots, std::vector<volum::SoundChoice> choices,
                const std::string& activeAmpId, const std::string& activePresetId, int lastSlot,
                const std::string& liveAmpName, int liveArt, bool customArt, bool dual, const std::string& supportName,
@@ -408,9 +408,10 @@ public:
       layer = nullptr;
     for (auto& layer : mCustomArtLayers)
       layer = nullptr;
-    for (auto& layer : mStompLayers)
-      layer = nullptr;
+    // Defer stomp FBO release until the next context-bound Draw() so Windows
+    // never invokes glDeleteFramebuffers outside an active GL context.
     mStompKeys = {};
+    mReleaseStompLayers = true;
     mLastTickVisualKey = {};
     mStageMainLayer = nullptr;
     mStageSupportLayer = nullptr;
@@ -463,7 +464,7 @@ public:
       volum::PlayGlowAmount(mLight),
       mInPeak,
       mArtMotion.m.IsRest(),
-      mMainArtSlot.moreWork || (mDual && mSupportArtSlot.moreWork),
+      !mSlots.empty() && (mMainArtSlot.moreWork || (mDual && mSupportArtSlot.moreWork)),
       mArtDebug.on,
       mArtPerf,
       mFakeStrum,
@@ -477,6 +478,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
+    ReleaseStompLayersInDraw();
     mArtPreparedThisFrame = false;
     // The same top-lit gradient + vignette + brass frame BUILD's canvas draws
     // (VoLumBackgroundControl). PLAY used to open on a blue-green (20, 26, 36)
@@ -658,8 +660,11 @@ public:
 
   void OnMouseUp(float x, float y, const IMouseMod&) override
   {
+    const bool wasBarDrag = mRailBar.dragging || mPickerBar.dragging;
     mRailBar.OnUp();
     mPickerBar.OnUp();
+    if (wasBarDrag)
+      SetDirty(false);
     const int pressRow = mPressRow;
     const int pressSlot = mPressSlot;
     const int pressGlyph = mPressGlyph;
@@ -979,10 +984,10 @@ private:
     // dirt on the panel rather than an unlit stage.
     // Stacked soft fills, not a stroked ring: a 1 px circle behind the headline
     // read as a stray artifact instead of an unlit stage waiting for a rig.
-    const float breathe = 0.5f + 0.5f * std::sin(mPhase);
-    DrawSoftGlowCircle(g, cx, cy - 6.f, 176.f, VoLumColors::GOLD.WithOpacity(0.040f + 0.030f * breathe));
-    DrawSoftGlowCircle(g, cx, cy - 6.f, 108.f, VoLumColors::GOLD.WithOpacity(0.045f + 0.035f * breathe));
-    DrawSoftGlowCircle(g, cx, cy - 6.f, 58.f, VoLumColors::GOLD.WithOpacity(0.055f + 0.040f * breathe));
+    const auto halo = volum::PlayEmptyHaloOpacities(mPhase);
+    DrawSoftGlowCircle(g, cx, cy - 6.f, 176.f, VoLumColors::GOLD.WithOpacity(halo[0]));
+    DrawSoftGlowCircle(g, cx, cy - 6.f, 108.f, VoLumColors::GOLD.WithOpacity(halo[1]));
+    DrawSoftGlowCircle(g, cx, cy - 6.f, 58.f, VoLumColors::GOLD.WithOpacity(halo[2]));
 
     g.DrawText(VoLumType::Display(38.f, VoLumColors::CREAM), "No Sounds assigned",
                IRECT(empty.L, cy - 26.f, empty.R, cy + 14.f));
@@ -1154,7 +1159,7 @@ private:
     const float corona = volum::PlayCoronaOpacity(glow, volum::PlayIdlePulse(mPhase));
     const IColor frame = accent.WithOpacity(corona);
     g.DrawRect(frame, rect, nullptr, 2.2f);
-    g.DrawRect(frame.WithOpacity(corona * 0.45f), rect.GetPadded(2.f), nullptr, 3.f);
+    g.DrawRect(frame.WithOpacity(corona * volum::kPlayCoronaOuterScale), rect.GetPadded(2.f), nullptr, 3.f);
     const float acc = 14.f;
     const IColor corner = (support ? VoLumColors::TEAL : VoLumColors::CORNER).WithOpacity(0.8f);
     DrawCornerAccent(g, rect.L + 6.f, rect.T + 6.f, acc, false, false, corner);
@@ -1502,28 +1507,31 @@ private:
     // pedal cards. Eight identical footswitch rings gave the board no identity
     // beyond the caption, and the Opus D board is motif-first.
     const IRECT motif(r.L + 6.f, r.T + 5.f, r.R - 6.f, r.B - 26.f);
-    // Cache each pedal's static well+motif artwork in an ILayerPtr keyed by
-    // engaged/hover-wash state, pixel-enclosing rect, and backing DPI scale.
+    // Cache each pedal's static well+motif artwork in a (0,0)-origin ILayerPtr
+    // sized via AlignLayerLogicalExtent so StartLayer's rounded FBO dimensions
+    // match NanoVG's scaled GL viewport at fractional DPI scales (1.25x, 1.5x).
     // Drawing the opaque well inside the layer guarantees alpha == 1 on every
     // texel, avoiding NanoVG FBO double-premultiplication darkening.
     const float backingScale = g.GetScreenScale() * g.GetDrawScale();
+    const float invScale = static_cast<float>(1.0 / std::max(static_cast<double>(backingScale), 1e-3));
     const bool hoverWash = hovered && !on;
     const volum::StompLayerKey want =
       volum::MakeStompLayerKey(i, !on, hoverWash, motif.L, motif.T, motif.R, motif.B, backingScale);
+    const float originX = static_cast<float>(want.pixelL) * invScale;
+    const float originY = static_cast<float>(want.pixelT) * invScale;
     auto& layer = mStompLayers[(size_t)i];
     auto& cachedKey = mStompKeys[(size_t)i];
     if (!g.CheckLayer(layer) || !volum::StompLayerMatches(cachedKey, want))
     {
-      const float invScale = 1.f / std::max(backingScale, 1e-3f);
-      const IRECT layerRect(want.pixelL * invScale, want.pixelT * invScale, want.pixelR * invScale,
-                            want.pixelB * invScale);
+      const IRECT layerRect(0.f, 0.f, static_cast<float>(want.logicalW), static_cast<float>(want.logicalH));
+      const IRECT localR(r.L - originX, r.T - originY, r.R - originX, r.B - originY);
+      const IRECT localMotif(motif.L - originX, motif.T - originY, motif.R - originX, motif.B - originY);
       g.StartLayer(this, layerRect);
-      DrawInsetWell(g, r, 2.f);
+      g.FillRect(VoLumColors::WELL_DARK, layerRect);
+      DrawInsetWell(g, localR, 2.f);
       if (hoverWash)
-        g.FillRect(VoLumColors::SEL_BG_SOFT, r);
-      // Variant stays 0: the PLAY caption is the fixed "PITCH" from the spec, so a
-      // motif that switched to the Octaver chevrons would contradict its own label.
-      DrawEffectMotif(g, motif, kStompFocus[i], !on);
+        g.FillRect(VoLumColors::SEL_BG_SOFT, localR);
+      DrawEffectMotif(g, localMotif, kStompFocus[i], !on);
       layer = g.EndLayer();
       cachedKey = want;
     }
@@ -1531,7 +1539,20 @@ private:
     // nodes into the NAM 2 well), and wells here sit 4 px apart.
     g.PathClipRegion(motif);
     if (layer && g.CheckLayer(layer))
-      g.DrawLayer(layer);
+    {
+      const IRECT lb = layer->Bounds();
+      const auto* apiBmp = layer->GetBitmap().GetAPIBitmap();
+      const int fboW = apiBmp ? apiBmp->GetWidth() : 0;
+      const int fboH = apiBmp ? apiBmp->GetHeight() : 0;
+      const auto dest = volum::ComputeLayerBlitRect(originX, originY, lb.W(), lb.H(), fboW, fboH, backingScale);
+      g.DrawBitmap(layer->GetBitmap(), IRECT(dest.L, dest.T, dest.R, dest.B), 0, 0, nullptr);
+    }
+    else
+    {
+      // Variant stays 0: the PLAY caption is the fixed "PITCH" from the spec, so a
+      // motif that switched to the Octaver chevrons would contradict its own label.
+      DrawEffectMotif(g, motif, kStompFocus[i], !on);
+    }
     g.PathClipRegion();
     // An effect the current rig cannot reach (NAM 2 in mono) reads as furniture,
     // not as a stomp you failed to hit: veil the motif rather than hide it.
@@ -1556,7 +1577,8 @@ private:
     DrawInsetWell(g, r, 1.f);
     const float level = std::clamp(out ? mOutPeak : mInPeak, 0.f, 1.f);
     // Segmented ladder: a solid bar in a 10 px well reads as a stray rectangle.
-    const int segments = 18;
+    const int segments = volum::kPlayMeterSegments;
+    const int litSegments = volum::PlayMeterLitSegments(level, segments);
     const float segH = (r.H() - 4.f) / segments;
     // Both ladders are brass. Teal on the OUT meter made "output" a lane identity,
     // which in VoLum is the SUPPORT amp's colour and nothing else; IN vs OUT is
@@ -1564,10 +1586,10 @@ private:
     const IColor lit = out ? VoLumColors::GOLD : VoLumColors::GOLD_DIM;
     for (int i = 0; i < segments; ++i)
     {
-      const float frac = static_cast<float>(segments - i) / segments;
+      const int rank = segments - i;
       const float top = r.T + 2.f + i * segH;
       const IRECT seg(r.L + 2.f, top, r.R - 2.f, top + segH - 1.f);
-      g.FillRect(frac <= level ? lit : lit.WithOpacity(0.10f), seg);
+      g.FillRect(rank <= litSegments ? lit : lit.WithOpacity(0.10f), seg);
     }
     g.DrawText(VoLumType::Label(8.f, VoLumColors::CREAM_DIM), out ? "OUT" : "IN",
                IRECT(r.L - 6.f, r.B + 4.f, r.R + 6.f, r.B + 20.f));
@@ -2029,8 +2051,19 @@ private:
   volum::PlaySurfaceVisualKey mLastTickVisualKey;
   volum::StageArtKey mStageMainKey;
   volum::StageArtKey mStageSupportKey;
+  void ReleaseStompLayersInDraw()
+  {
+    if (!mReleaseStompLayers)
+      return;
+    for (auto& layer : mStompLayers)
+      layer = nullptr;
+    mStompKeys = {};
+    mReleaseStompLayers = false;
+  }
+
   std::array<ILayerPtr, FxCount> mStompLayers{};
   std::array<volum::StompLayerKey, FxCount> mStompKeys{};
+  bool mReleaseStompLayers = false;
 
   static constexpr int kArtPerfWindow = 120;
   StageArtSlot mMainArtSlot;

@@ -832,6 +832,25 @@ TEST_CASE("PLAY Tick repaint key skips unchanged silent frames and wakes immedia
   CHECK(emptyRepaints >= 15);
   CHECK(emptyRepaints <= 70);
 
+  // Empty stage ignores unfinished progressive preparation so removing the last Sound
+  // cannot pin PLAY at 60 Hz forever.
+  {
+    volum::PlaySurfaceTickInputs emptyPrep = emptyIn;
+    emptyPrep.phase = 0.f;
+    emptyPrep.artPreparing = true;
+    const auto kEmptyClean = volum::MakePlaySurfaceVisualKey(emptyPrep);
+    CHECK(kEmptyClean.resting);
+    CHECK_FALSE(volum::PlaySurfaceTickNeedsRepaint(kEmptyClean, volum::MakePlaySurfaceVisualKey(emptyPrep)));
+  }
+
+  // Shared empty-halo opacities match the key quantization across phase range.
+  {
+    const auto halo0 = volum::PlayEmptyHaloOpacities(0.f);
+    CHECK(halo0[0] == doctest::Approx(0.040f + 0.030f * 0.5f));
+    CHECK(halo0[1] == doctest::Approx(0.045f + 0.035f * 0.5f));
+    CHECK(halo0[2] == doctest::Approx(0.055f + 0.040f * 0.5f));
+  }
+
   // Exact IN-meter segment boundaries: matches DrawMeter's `(k / 18) <= clamped`.
   CHECK(volum::PlayMeterLitSegments(0.f) == 0);
   CHECK(volum::PlayMeterLitSegments(1.f / 18.f - 1e-4f) == 0);
@@ -869,7 +888,8 @@ TEST_CASE("PLAY Tick repaint key skips unchanged silent frames and wakes immedia
   CHECK(volum::PlaySurfaceTickNeedsRepaint(soundingKey, restBase));
   CHECK_FALSE(volum::PlaySurfaceTickNeedsRepaint(restBase, restBase));
 
-  // Non-rest flags (art animating, progressive prepare, debug, perf, fake strum, empty switch) all wake.
+  // Non-rest flags (art animating, progressive prepare on populated stage, debug, perf, fake strum, empty switch) all
+  // wake.
   auto mut = in;
   mut.artAtRest = false;
   CHECK(volum::PlaySurfaceTickNeedsRepaint(restBase, volum::MakePlaySurfaceVisualKey(mut)));
@@ -899,47 +919,116 @@ TEST_CASE("PLAY stomp and Custom Builder art tile layer keys invalidate on state
   CHECK(volum::StompLayerMatches(stompBase, stompBase));
 
   // State changes (slot, dimmed/engaged, hover wash).
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(3, false, false, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(2, true, false, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(2, true, true, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(3, false, false, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(2, true, false, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(2, true, true, 142.3f, 496.f, 222.7f, 540.f, 1.0f)));
 
   // Rect resize / move and DPI scale changes.
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 232.7f, 540.f, 1.0f)));
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 222.7f, 540.f, 1.5f)));
-  CHECK_FALSE(volum::StompLayerMatches(
-    stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 222.7f, 540.f, 2.0f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 232.7f, 540.f, 1.0f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 222.7f, 540.f, 1.5f)));
+  CHECK_FALSE(
+    volum::StompLayerMatches(stompBase, volum::MakeStompLayerKey(2, false, false, 142.3f, 496.f, 222.7f, 540.f, 2.0f)));
 
   // Empty builder tile key never matches.
   const volum::CustomArtTileKey emptyTile;
-  const auto tileBase = volum::MakeCustomArtTileKey(4, 621.33f, 88.33f, 57.f, 1.0f);
+  const auto tileBase = volum::MakeCustomArtTileKey(4, 621.33f, 149.f, 88.33f, 57.f, 1.0f);
   CHECK_FALSE(volum::CustomArtTileMatches(emptyTile, tileBase));
   CHECK(volum::CustomArtTileMatches(tileBase, tileBase));
+  // Integer-pixel vertical scroll at 1.0x keeps the same subYMilli (no cache rebuild).
+  CHECK(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 70.f, 88.33f, 57.f, 1.0f)));
 
-  // Style change, width/height resize, column subpixel shift, and DPI scale change all invalidate.
-  CHECK_FALSE(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(5, 621.33f, 88.33f, 57.f, 1.0f)));
-  CHECK_FALSE(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 94.00f, 57.f, 1.0f)));
-  CHECK_FALSE(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 88.33f, 62.f, 1.0f)));
-  CHECK_FALSE(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 717.67f, 88.33f, 57.f, 1.0f)));
-  CHECK_FALSE(volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 88.33f, 57.f, 1.5f)));
+  // Style change, width/height resize, column/row subpixel shift, and DPI scale change all invalidate.
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(5, 621.33f, 149.f, 88.33f, 57.f, 1.0f)));
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 149.f, 94.00f, 57.f, 1.0f)));
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 149.f, 88.33f, 62.f, 1.0f)));
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 717.67f, 149.f, 88.33f, 57.f, 1.0f)));
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 149.5f, 88.33f, 57.f, 1.0f)));
+  CHECK_FALSE(
+    volum::CustomArtTileMatches(tileBase, volum::MakeCustomArtTileKey(4, 621.33f, 149.f, 88.33f, 57.f, 1.5f)));
 
-  // Source guards: PLAY Tick uses PlaySurfaceTickNeedsRepaint, stomps cache into mStompLayers
-  // with opaque well background and motif clip, and Custom Builder pre-builds mArtTileLayers
-  // before PathClipRegion(artClip) and releases them on Hide/OnRescale/ShowManage.
+  // Fractional-scale alignment: for every standard DPI/draw scale, AlignLayerLogicalExtent
+  // guarantees StartLayer's rounded FBO pixel size equals UpdateLayer's glViewport truncation.
+  for (float scale : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 2.5f, 3.0f, 1.875f})
+  {
+    for (float minLogical : {57.0f, 57.33f, 68.5f, 88.33f})
+    {
+      const int ext = volum::AlignLayerLogicalExtent(minLogical, scale);
+      CHECK(ext >= static_cast<int>(std::ceil(minLogical)));
+      const double s = static_cast<double>(scale);
+      const float aligned = static_cast<float>(std::ceil(static_cast<double>(ext) * s) * (1.0 / s));
+      const int fbo = static_cast<int>(std::ceil(s * std::ceil(static_cast<double>(aligned))));
+      const int vp = static_cast<int>(static_cast<double>(aligned) * s);
+      CHECK(fbo == vp);
+      const auto blit = volum::ComputeLayerBlitRect(10.f, 20.f, aligned, aligned, fbo, fbo, scale);
+      CHECK(blit.L == doctest::Approx(10.f));
+      CHECK(blit.T == doctest::Approx(20.f));
+    }
+  }
+  // Specific regression pin: 57-unit Builder swatch at 1.5x (both .0 and .5 row phase)
+  // expands to even logical height (58 -> 87==87 px) with zero viewport mismatch.
+  const auto tile15Even = volum::MakeCustomArtTileKey(0, 522.f, 194.f, 88.f, 57.f, 1.5f);
+  CHECK(tile15Even.subYMilli == 0);
+  CHECK(tile15Even.logicalH == 58);
+  CHECK(tile15Even.logicalW == 88);
+  const auto tile15Odd = volum::MakeCustomArtTileKey(0, 522.f, 115.f, 88.f, 57.f, 1.5f);
+  CHECK(tile15Odd.subYMilli == 500);
+  CHECK(tile15Odd.logicalH == 58);
+  CHECK(tile15Odd.logicalW == 88);
+
+  // Non-dyadic scale fallback: when FBO height exceeds GL viewport height by 1 px,
+  // ComputeLayerBlitRect shifts dest.T up by 1/scale so no transparent top row appears.
+  {
+    const auto blit = volum::ComputeLayerBlitRect(12.f, 100.f, 57.5f, 57.5f, 70, 70, 1.2f);
+    // vpH = int(57.5 * 1.2) = 69 -> topPad = 1 px -> shift up by 1/1.2.
+    CHECK(blit.T == doctest::Approx(100.f - 1.f / 1.2f));
+    CHECK(blit.B == doctest::Approx(blit.T + 70.f / 1.2f));
+  }
+
+  // Source guards:
+  // 1) PLAY Tick uses PlaySurfaceTickNeedsRepaint, DrawMeter/DrawEmpty share VoLumPlayLight
+  //    helpers, OnMouseUp dirties on scrollbar release, and DrawStomp caches into mStompLayers
+  //    with a direct DrawEffectMotif fallback and context-bound release in Draw() (not OnRescale).
   const std::string play = ReadPlaySource("VoLumPlaySurface.h");
   CHECK(play.find("volum::PlaySurfaceTickNeedsRepaint(mLastTickVisualKey, visualKey)") != std::string::npos);
   CHECK(play.find("volum::StompLayerMatches(cachedKey, want)") != std::string::npos);
-  CHECK(play.find("for (auto& layer : mStompLayers)") != std::string::npos);
+  CHECK(play.find("volum::PlayEmptyHaloOpacities(mPhase)") != std::string::npos);
+  CHECK(play.find("volum::PlayMeterLitSegments(level, segments)") != std::string::npos);
+  CHECK(play.find("const bool wasBarDrag = mRailBar.dragging || mPickerBar.dragging;") != std::string::npos);
+  CHECK(play.find("ReleaseStompLayersInDraw();") != std::string::npos);
+  const auto playRescale = play.find("void OnRescale() override");
+  const auto playHide = play.find("void Hide(bool hide) override", playRescale);
+  REQUIRE(playRescale != std::string::npos);
+  REQUIRE(playHide != std::string::npos);
+  const std::string playRescaleBody = play.substr(playRescale, playHide - playRescale);
+  CHECK(playRescaleBody.find("mReleaseStompLayers = true;") != std::string::npos);
+  CHECK(playRescaleBody.find("mStompLayers") == std::string::npos);
 
+  // 2) Custom Builder pre-builds mArtTileLayers before PathClipRegion(artClip), invalidates
+  //    without destroying FBOs in OnRescale/Hide/ShowManage, and releases them inside Draw().
   const std::string overlay = ReadPlaySource("VoLumCustomOverlay.h");
   const auto tileBuild = overlay.find("volum::CustomArtTileMatches(cachedKey, want)");
   const auto artClip = overlay.find("g.PathClipRegion(artClip);");
   REQUIRE(tileBuild != std::string::npos);
   REQUIRE(artClip != std::string::npos);
   CHECK(tileBuild < artClip);
-  CHECK(overlay.find("void OnRescale() override { ClearArtTileLayers(); }") != std::string::npos);
+  CHECK(overlay.find("ReleaseArtTileLayersInDraw();") != std::string::npos);
+  CHECK(overlay.find("void OnRescale() override { InvalidateArtTileLayers(); }") != std::string::npos);
+  CHECK(overlay.find("ClearArtTileLayers") == std::string::npos);
+  const auto ovHide = overlay.find("void Hide(bool hide) override");
+  const auto ovPriv = overlay.find("private:", ovHide);
+  REQUIRE(ovHide != std::string::npos);
+  REQUIRE(ovPriv != std::string::npos);
+  const std::string ovHideBody = overlay.substr(ovHide, ovPriv - ovHide);
+  CHECK(ovHideBody.find("InvalidateArtTileLayers();") != std::string::npos);
+  CHECK(ovHideBody.find("mArtTileLayers") == std::string::npos);
 }

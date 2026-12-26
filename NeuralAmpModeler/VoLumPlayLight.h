@@ -9,6 +9,7 @@
 // PLAY art animation as well, so glow and motion always agree.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -130,6 +131,20 @@ inline float PlayCoronaOpacity(float glow, float idlePulse)
   return 0.05f + 0.03f * std::clamp(idlePulse, 0.f, 1.f) * (1.f - g) + 0.40f * g;
 }
 
+inline constexpr float kPlayCoronaOuterScale = 0.45f;
+inline constexpr std::array<float, 3> kPlayEmptyHaloBaseAlpha = {0.040f, 0.045f, 0.055f};
+inline constexpr std::array<float, 3> kPlayEmptyHaloPulseAlpha = {0.030f, 0.035f, 0.040f};
+
+inline std::array<float, 3> PlayEmptyHaloOpacities(float phase)
+{
+  const float breathe = PlayIdlePulse(phase);
+  return {
+    kPlayEmptyHaloBaseAlpha[0] + kPlayEmptyHaloPulseAlpha[0] * breathe,
+    kPlayEmptyHaloBaseAlpha[1] + kPlayEmptyHaloPulseAlpha[1] * breathe,
+    kPlayEmptyHaloBaseAlpha[2] + kPlayEmptyHaloPulseAlpha[2] * breathe,
+  };
+}
+
 inline constexpr int kPlayMeterSegments = 18;
 
 // Matches IColor::SetOpacity(float): static_cast<int>(Clip(alpha, 0, 1) * 255).
@@ -196,20 +211,23 @@ inline PlaySurfaceVisualKey MakePlaySurfaceVisualKey(const PlaySurfaceTickInputs
   PlaySurfaceVisualKey key;
   key.valid = true;
   key.empty = in.slotsEmpty;
-  key.resting = in.artAtRest && in.glow <= 0.f && !in.artPreparing && !in.artDebug && !in.artPerf && !in.fakeStrum;
+  // Empty stage renders DrawEmpty() rather than stage art, so unfinished
+  // progressive art preparation on a removed Sound must not keep 60 Hz awake.
+  const bool artPreparing = !in.slotsEmpty && in.artPreparing;
+  key.resting = in.artAtRest && in.glow <= 0.f && !artPreparing && !in.artDebug && !in.artPerf && !in.fakeStrum;
   key.inMeterLit = PlayMeterLitSegments(in.inPeak);
   if (in.slotsEmpty)
   {
-    const float breathe = PlayIdlePulse(in.phase);
-    key.emptyHaloAlpha0 = PlayAlphaByte(0.040f + 0.030f * breathe);
-    key.emptyHaloAlpha1 = PlayAlphaByte(0.045f + 0.035f * breathe);
-    key.emptyHaloAlpha2 = PlayAlphaByte(0.055f + 0.040f * breathe);
+    const auto halo = PlayEmptyHaloOpacities(in.phase);
+    key.emptyHaloAlpha0 = PlayAlphaByte(halo[0]);
+    key.emptyHaloAlpha1 = PlayAlphaByte(halo[1]);
+    key.emptyHaloAlpha2 = PlayAlphaByte(halo[2]);
   }
   else
   {
     const float corona = PlayCoronaOpacity(in.glow, PlayIdlePulse(in.phase));
     key.coronaAlpha = PlayAlphaByte(corona);
-    key.coronaOuterAlpha = PlayAlphaByte(corona * 0.45f);
+    key.coronaOuterAlpha = PlayAlphaByte(corona * kPlayCoronaOuterScale);
   }
   return key;
 }
