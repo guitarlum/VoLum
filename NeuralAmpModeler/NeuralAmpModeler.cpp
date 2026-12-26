@@ -2532,7 +2532,8 @@ std::string NeuralAmpModeler::_StageModel(const WDL_String& modelPath)
     const auto shared = volum::nam_cache::AcquireDspData(volum::nam_cache::GlobalDspCache(), modelPath.Get());
     bool singlePrewarm = false;
     std::unique_ptr<nam::DSP> model = volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm);
-    std::unique_ptr<ResamplingNAM> temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate(), singlePrewarm);
+    std::unique_ptr<ResamplingNAM> temp =
+      std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate(), singlePrewarm);
     // VoLum: BuildDspFromData already selected the outer A2 Lite/Full slice
     // before Reset so only the chosen slice is built and prewarmed.
     temp->Reset(GetSampleRate(), volum::dsp_staging::NamResetBlockSize(GetBlockSize()));

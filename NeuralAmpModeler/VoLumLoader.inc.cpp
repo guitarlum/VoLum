@@ -411,8 +411,8 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
             siblings.push_back(prefetchPath);
           }
 
-          const auto toPrefetch = volum::nam_cache::SelectPrefetchPaths(
-            request.fileToLoad, siblings, volum::nam_cache::kPrefetchMaxEntries);
+          const auto toPrefetch =
+            volum::nam_cache::SelectPrefetchPaths(request.fileToLoad, siblings, volum::nam_cache::kPrefetchMaxEntries);
           // Already-cached picks are moved to the front (lowest priority
           // first). Skipping them left the previous channel at the back, so
           // one step on the same cab evicted it.
