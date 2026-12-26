@@ -178,7 +178,6 @@ struct PresetRef
 {
   const std::string* ownerKey = nullptr;
   const content::Preset* preset = nullptr;
-  size_t indexInBank = 0;
 };
 
 // Temporary O(1) lookup index over an immutable Registry. String views borrow
@@ -216,8 +215,8 @@ struct RegistryIndex
       totalPresets += bank.second.size();
     presetById.reserve(totalPresets);
     for (const auto& bank : r.presetBanks)
-      for (size_t i = 0; i < bank.second.size(); ++i)
-        presetById.try_emplace(bank.second[i].id, PresetRef{&bank.first, &bank.second[i], i});
+      for (const auto& pr : bank.second)
+        presetById.try_emplace(pr.id, PresetRef{&bank.first, &pr});
   }
 
   const custom::CustomAmp* FindAmp(const content::Registry& r, std::string_view id) const
@@ -416,19 +415,31 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
       }
   }
 
-  // A selected amp brings its own bank.
-  for (const auto& ampId : plan.ampIds)
+  // A selected amp brings its own bank. Track concrete preset pointers so duplicate
+  // preset ids across banks still pull every expanded bank's own settings.
+  std::vector<const content::Preset*> queuedPresets;
+  queuedPresets.reserve(plan.presetIds.size());
+  for (const auto& id : plan.presetIds)
+    if (const auto* ref = idx.FindPreset(id))
+      queuedPresets.push_back(ref->preset);
+
+  const size_t initialAmpCount = plan.ampIds.size();
+  for (size_t a = 0; a < initialAmpCount; ++a)
   {
+    const auto& ampId = plan.ampIds[a];
     const auto bank = r.presetBanks.find(ampId);
     if (bank == r.presetBanks.end())
       continue;
     const std::string ownerLabel = OwnerDisplayNameIndexed(r, idx, ampId);
     for (const auto& pr : bank->second)
+    {
       if (seenPresets.insert(pr.id).second)
       {
         plan.presetIds.push_back(pr.id);
         plan.alsoIncluding.push_back(PresetWithAmpLabelFromOwner(pr.name, ownerLabel));
       }
+      queuedPresets.push_back(&pr);
+    }
   }
 
   // Closure over the settings every selected preset carries, plus the support
@@ -456,27 +467,27 @@ inline ExportPlan BuildExportPlan(const content::Registry& r, const ExportSelect
       }
   };
 
+  for (const content::Preset* pr : queuedPresets)
+    pullSettings(pr->settings);
+
   // Indexed, not range-for: pullSettings can append to plan.ampIds, whose bank may
   // in turn add presets, and a partner amp's own requirements have to be pulled in
   // too. Growing while iterating is the point.
-  for (size_t i = 0; i < plan.presetIds.size(); ++i)
-  {
-    if (const auto* ref = idx.FindPreset(plan.presetIds[i]))
-      pullSettings(ref->preset->settings);
-  }
-  for (size_t i = 0; i < plan.ampIds.size(); ++i)
+  for (size_t i = initialAmpCount; i < plan.ampIds.size(); ++i)
   {
     const auto bank = r.presetBanks.find(plan.ampIds[i]);
     if (bank == r.presetBanks.end())
       continue;
     const std::string ownerLabel = OwnerDisplayNameIndexed(r, idx, plan.ampIds[i]);
     for (const auto& pr : bank->second)
+    {
       if (seenPresets.insert(pr.id).second)
       {
         plan.presetIds.push_back(pr.id);
         plan.alsoIncluding.push_back(PresetWithAmpLabelFromOwner(pr.name, ownerLabel));
-        pullSettings(pr.settings);
       }
+      pullSettings(pr.settings);
+    }
   }
   return plan;
 }
@@ -793,8 +804,8 @@ namespace detail
 template <typename ArchiveRef>
 inline PackContents ReadPackFromArchiveImpl(ArchiveRef&& archive, bool looksLikeZip)
 {
-  constexpr bool kMovePayload = !std::is_lvalue_reference_v<ArchiveRef>
-                                && !std::is_const_v<std::remove_reference_t<ArchiveRef>>;
+  constexpr bool kMovePayload =
+    !std::is_lvalue_reference_v<ArchiveRef> && !std::is_const_v<std::remove_reference_t<ArchiveRef>>;
   PackContents out;
   if (!archive)
   {
@@ -1149,31 +1160,24 @@ inline ImportTicks ApplyCompanionLock(const content::Registry& incoming, ImportT
   // Single O(A + I + D + P) BFS over the preset/amp dependency graph. An amp is
   // only expanded when a ticked or reachable preset visits it (either as its
   // owner or via supportCustomId), so an amp ticked without any of its presets
-  // does not pull its unticked bank back in.
+  // does not pull its unticked bank back in. Expanding an amp pulls every
+  // preset's concrete settings directly (so duplicate preset ids across banks
+  // still pull each expanded bank's own dependencies) and also queues its id.
   std::vector<uint8_t> ampExpanded(incoming.amps.size(), 0);
-  auto expandAmp = [&](size_t ampIdx) {
+  std::vector<size_t> ampQueue;
+  ampQueue.reserve(incoming.amps.size());
+  auto enqueueAmp = [&](size_t ampIdx) {
     const auto& amp = incoming.amps[ampIdx];
     if (!amp.id.empty() && seenAmps.insert(amp.id).second)
       ticks.ampIds.push_back(amp.id);
-    if (ampExpanded[ampIdx])
-      return;
-    ampExpanded[ampIdx] = 1;
-    const auto bank = incoming.presetBanks.find(amp.id);
-    if (bank == incoming.presetBanks.end())
-      return;
-    for (const auto& pr : bank->second)
-      if (!pr.id.empty() && seenPresets.insert(pr.id).second)
-        ticks.presetIds.push_back(pr.id);
+    if (!ampExpanded[ampIdx])
+    {
+      ampExpanded[ampIdx] = 1;
+      ampQueue.push_back(ampIdx);
+    }
   };
 
-  for (size_t i = 0; i < ticks.presetIds.size(); ++i)
-  {
-    const auto* ref = idx.FindPreset(ticks.presetIds[i]);
-    if (!ref)
-      continue;
-    if (const auto ownerIt = idx.ampIndex.find(*ref->ownerKey); ownerIt != idx.ampIndex.end())
-      expandAmp(ownerIt->second);
-    const auto& s = ref->preset->settings;
+  auto pullSettings = [&](const VoLumAmpSettings& s) {
     for (const std::string* irId : {&s.activeIrId, &s.supportActiveIrId})
       if (const auto* ir = idx.FindIr(*irId))
         if (!ir->id.empty() && seenIrs.insert(ir->id).second)
@@ -1183,7 +1187,35 @@ inline ImportTicks ApplyCompanionLock(const content::Registry& incoming, ImportT
         if (!p->id.empty() && seenPedals.insert(p->id).second)
           ticks.pedalIds.push_back(p->id);
     if (const auto supIt = idx.ampIndex.find(s.supportCustomId); supIt != idx.ampIndex.end())
-      expandAmp(supIt->second);
+      enqueueAmp(supIt->second);
+  };
+
+  size_t presetCursor = 0;
+  size_t ampCursor = 0;
+  while (presetCursor < ticks.presetIds.size() || ampCursor < ampQueue.size())
+  {
+    while (presetCursor < ticks.presetIds.size())
+    {
+      const auto* ref = idx.FindPreset(ticks.presetIds[presetCursor++]);
+      if (!ref)
+        continue;
+      if (const auto ownerIt = idx.ampIndex.find(*ref->ownerKey); ownerIt != idx.ampIndex.end())
+        enqueueAmp(ownerIt->second);
+      pullSettings(ref->preset->settings);
+    }
+    while (ampCursor < ampQueue.size())
+    {
+      const auto& amp = incoming.amps[ampQueue[ampCursor++]];
+      const auto bank = incoming.presetBanks.find(amp.id);
+      if (bank == incoming.presetBanks.end())
+        continue;
+      for (const auto& pr : bank->second)
+      {
+        if (!pr.id.empty() && seenPresets.insert(pr.id).second)
+          ticks.presetIds.push_back(pr.id);
+        pullSettings(pr.settings);
+      }
+    }
   }
   return ticks;
 }
@@ -1283,11 +1315,6 @@ inline ImportTicks CompanionLocks(const content::Registry& incoming, const Impor
           lockSettingsIrsAndPedals(pr.settings);
           if (const auto supIt = idx.ampIndex.find(pr.settings.supportCustomId); supIt != idx.ampIndex.end())
             edges.push_back(supIt->second);
-        }
-        if (edges.size() > 1)
-        {
-          std::sort(edges.begin(), edges.end());
-          edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
         }
       }
     }
@@ -1482,16 +1509,12 @@ inline std::vector<ImportItem> ImportItems(const content::Registry& current, con
     for (const auto& pr : bank.second)
     {
       const auto* curRef = curIdx.FindPreset(pr.id);
-      ImportItem item{ItemKind::Preset,
-                      pr.id,
-                      PresetWithAmpLabelFromOwner(pr.name, incOwnerLabel),
-                      "",
-                      curRef != nullptr,
-                      false,
-                      sounding(pr.id)};
+      ImportItem item{
+        ItemKind::Preset, pr.id, PresetWithAmpLabelFromOwner(pr.name, incOwnerLabel), "", curRef != nullptr, false,
+        sounding(pr.id)};
       if (curRef)
-        item.localLabel =
-          PresetWithAmpLabelFromOwner(curRef->preset->name, OwnerDisplayNameIndexed(current, curIdx, *curRef->ownerKey));
+        item.localLabel = PresetWithAmpLabelFromOwner(
+          curRef->preset->name, OwnerDisplayNameIndexed(current, curIdx, *curRef->ownerKey));
       else if (mineBank != current.presetBanks.end())
         item.nameCollision = bankNames.find(pr.name) != bankNames.end();
       out.push_back(std::move(item));
@@ -2281,22 +2304,26 @@ inline ImportResult ApplyPack(content::ContentStore& store, const PackContents& 
   out.replacedItemCount = BuildImportPreview(priorReg, effectivePack, verb, alsoSettings, standalone).replaces.size();
 
   auto mergeVector = [&](auto& mine, const auto& theirs, auto idOf) {
+    std::unordered_map<std::string, size_t> indexById;
+    indexById.reserve(mine.size() + theirs.size());
+    for (size_t i = 0; i < mine.size(); ++i)
+      indexById.try_emplace(idOf(mine[i]), i);
     for (const auto& item : theirs)
     {
-      bool found = false;
-      for (auto& existing : mine)
-        if (idOf(existing) == idOf(item))
+      const auto id = idOf(item);
+      if (const auto it = indexById.find(id); it != indexById.end())
+      {
+        if (packWins)
         {
-          found = true;
-          if (packWins)
-          {
-            existing = item;
-            out.replacedIds.push_back(idOf(item));
-          }
-          break;
+          mine[it->second] = item;
+          out.replacedIds.push_back(id);
         }
-      if (!found)
+      }
+      else
+      {
+        indexById.emplace(id, mine.size());
         mine.push_back(item);
+      }
     }
   };
 
@@ -2323,21 +2350,24 @@ inline ImportResult ApplyPack(content::ContentStore& store, const PackContents& 
   for (const auto& bank : incoming.presetBanks)
   {
     auto& mine = reg.presetBanks[bank.first];
+    std::unordered_map<std::string, size_t> indexById;
+    indexById.reserve(mine.size() + bank.second.size());
+    for (size_t i = 0; i < mine.size(); ++i)
+      indexById.try_emplace(mine[i].id, i);
     for (const auto& incomingPreset : bank.second)
     {
       content::Preset pr = incomingPreset;
       remapPedals(pr.settings);
-      bool found = false;
-      for (auto& existing : mine)
-        if (existing.id == pr.id)
-        {
-          found = true;
-          if (packWins)
-            existing = pr;
-          break;
-        }
-      if (!found)
-        mine.push_back(pr);
+      if (const auto it = indexById.find(pr.id); it != indexById.end())
+      {
+        if (packWins)
+          mine[it->second] = std::move(pr);
+      }
+      else
+      {
+        indexById.emplace(pr.id, mine.size());
+        mine.push_back(std::move(pr));
+      }
     }
   }
 
@@ -2359,8 +2389,8 @@ inline ImportResult ApplyPack(content::ContentStore& store, const PackContents& 
     for (auto& bank : reg.presetBanks)
     {
       auto& mine = bank.second;
-      mine.erase(std::remove_if(mine.begin(), mine.end(),
-                                [&incIdx](const content::Preset& p) { return !incIdx.FindPreset(p.id); }),
+      mine.erase(std::remove_if(
+                   mine.begin(), mine.end(), [&incIdx](const content::Preset& p) { return !incIdx.FindPreset(p.id); }),
                  mine.end());
     }
     for (const auto& id : dropAmps)

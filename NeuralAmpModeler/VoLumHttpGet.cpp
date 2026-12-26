@@ -5,6 +5,10 @@
     #define WIN32_LEAN_AND_MEAN
   #endif
   #include <chrono>
+  #include <condition_variable>
+  #include <cstdint>
+  #include <memory>
+  #include <mutex>
   #include <windows.h>
   #include <winhttp.h>
 
@@ -22,6 +26,109 @@ struct InternetHandle
       WinHttpCloseHandle(value);
   }
 };
+
+struct AsyncState
+{
+  std::mutex mu;
+  std::condition_variable cv;
+  DWORD event = 0;
+  DWORD bytesRead = 0;
+  bool failed = false;
+  bool closed = false;
+  char chunkBuf[16384]{};
+};
+
+void CALLBACK WinHttpStatusCallback(HINTERNET, DWORD_PTR dwContext, DWORD dwInternetStatus, LPVOID,
+                                    DWORD dwStatusInformationLength)
+{
+  if (!dwContext)
+    return;
+  auto* holder = reinterpret_cast<std::shared_ptr<AsyncState>*>(dwContext);
+  if (dwInternetStatus == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING)
+  {
+    std::unique_ptr<std::shared_ptr<AsyncState>> owned(holder);
+    {
+      std::lock_guard<std::mutex> lock((*owned)->mu);
+      (*owned)->closed = true;
+    }
+    (*owned)->cv.notify_all();
+    return;
+  }
+
+  auto& state = **holder;
+  if (dwInternetStatus == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR)
+  {
+    {
+      std::lock_guard<std::mutex> lock(state.mu);
+      state.failed = true;
+      state.event = dwInternetStatus;
+    }
+    state.cv.notify_one();
+    return;
+  }
+
+  if (dwInternetStatus == WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE
+      || dwInternetStatus == WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE
+      || dwInternetStatus == WINHTTP_CALLBACK_STATUS_READ_COMPLETE)
+  {
+    {
+      std::lock_guard<std::mutex> lock(state.mu);
+      state.event = dwInternetStatus;
+      if (dwInternetStatus == WINHTTP_CALLBACK_STATUS_READ_COMPLETE)
+        state.bytesRead = dwStatusInformationLength;
+    }
+    state.cv.notify_one();
+  }
+}
+
+bool ParseContentLength(HINTERNET request, size_t maxBytes, bool& hasContentLength, size_t& contentLength)
+{
+  hasContentLength = false;
+  contentLength = 0;
+  wchar_t buf[64]{};
+  DWORD bytes = sizeof(buf) - sizeof(wchar_t);
+  DWORD headerIndex = 0;
+  if (!WinHttpQueryHeaders(
+        request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, buf, &bytes, &headerIndex))
+  {
+    // Only treat an actually absent header as chunked/unknown length; any other
+    // error (including buffer overflow on huge lengths) must fail closed.
+    return GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND;
+  }
+
+  // Reject duplicate Content-Length headers rather than trusting only the first.
+  DWORD nextLen = 0;
+  if (WinHttpQueryHeaders(
+        request, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &nextLen, &headerIndex)
+      || GetLastError() != ERROR_WINHTTP_HEADER_NOT_FOUND)
+    return false;
+
+  const size_t chars = bytes / sizeof(wchar_t);
+  size_t start = 0;
+  size_t end = chars;
+  while (start < end && (buf[start] == L' ' || buf[start] == L'\t'))
+    ++start;
+  while (end > start && (buf[end - 1] == L' ' || buf[end - 1] == L'\t' || buf[end - 1] == L'\0'))
+    --end;
+  if (start == end)
+    return false;
+
+  uint64_t parsed = 0;
+  for (size_t i = start; i < end; ++i)
+  {
+    const wchar_t ch = buf[i];
+    if (ch < L'0' || ch > L'9')
+      return false;
+    const uint64_t digit = static_cast<uint64_t>(ch - L'0');
+    if (parsed > (static_cast<uint64_t>(maxBytes) - digit) / 10)
+      return false;
+    parsed = parsed * 10 + digit;
+  }
+
+  hasContentLength = true;
+  contentLength = static_cast<size_t>(parsed);
+  return true;
+}
 
 std::wstring Utf8ToWide(const char* text)
 {
@@ -75,8 +182,11 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
     return rem > 0 && WinHttpSetTimeouts(handle, rem, rem, rem, rem);
   };
 
-  InternetHandle session{WinHttpOpen(
-    L"VoLum update notifier", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
+  // Async WinHTTP lets us wait_until(deadline) on every phase (DNS, connect,
+  // TLS, headers, body reads) and cancel cleanly by closing `request` on the
+  // calling thread; `AsyncState` outlives the call until HANDLE_CLOSING fires.
+  InternetHandle session{WinHttpOpen(L"VoLum update notifier", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC)};
   if (!session.value || !tightenTimeouts(session.value))
     return false;
 
@@ -84,11 +194,43 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
   if (!connection.value)
     return false;
 
+  auto state = std::make_shared<AsyncState>();
   InternetHandle request{WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
-  if (!request.value || !tightenTimeouts(request.value)
-      || !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
-      || !tightenTimeouts(request.value) || !WinHttpReceiveResponse(request.value, nullptr))
+  if (!request.value)
+    return false;
+
+  auto* ctxHolder = new std::shared_ptr<AsyncState>(state);
+  DWORD_PTR contextValue = reinterpret_cast<DWORD_PTR>(ctxHolder);
+  if (!WinHttpSetOption(request.value, WINHTTP_OPTION_CONTEXT_VALUE, &contextValue, sizeof(contextValue))
+      || WinHttpSetStatusCallback(request.value, WinHttpStatusCallback,
+                                  WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0)
+           == WINHTTP_INVALID_STATUS_CALLBACK)
+  {
+    delete ctxHolder;
+    return false;
+  }
+
+  auto waitFor = [&](DWORD expected, DWORD* outBytesRead = nullptr) -> bool {
+    std::unique_lock<std::mutex> lock(state->mu);
+    const bool ready =
+      state->cv.wait_until(lock, deadline, [&]() { return state->event != 0 || state->failed || state->closed; });
+    if (!ready || state->failed || state->closed || state->event != expected)
+      return false;
+    state->event = 0;
+    if (outBytesRead)
+      *outBytesRead = state->bytesRead;
+    return true;
+  };
+
+  if (!tightenTimeouts(request.value)
+      || !WinHttpSendRequest(
+        request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, contextValue)
+      || !waitFor(WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE))
+    return false;
+
+  if (!tightenTimeouts(request.value) || !WinHttpReceiveResponse(request.value, nullptr)
+      || !waitFor(WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE))
     return false;
 
   DWORD status = 0;
@@ -100,44 +242,34 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
 
   constexpr size_t kMaximumBytes = 1024 * 1024;
   bool hasContentLength = false;
-  DWORD contentLength = 0;
-  DWORD contentLengthSize = sizeof(contentLength);
-  if (WinHttpQueryHeaders(request.value, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                          WINHTTP_HEADER_NAME_BY_INDEX, &contentLength, &contentLengthSize, WINHTTP_NO_HEADER_INDEX))
-  {
-    if (contentLength > kMaximumBytes)
-      return false;
-    hasContentLength = true;
-  }
+  size_t contentLength = 0;
+  if (!ParseContentLength(request.value, kMaximumBytes, hasContentLength, contentLength))
+    return false;
 
   std::string body;
   if (hasContentLength)
     body.reserve(contentLength);
   for (;;)
   {
-    if (!tightenTimeouts(request.value))
+    DWORD read = 0;
+    if (!tightenTimeouts(request.value)
+        || !WinHttpReadData(request.value, state->chunkBuf, static_cast<DWORD>(sizeof(state->chunkBuf)), nullptr)
+        || !waitFor(WINHTTP_CALLBACK_STATUS_READ_COMPLETE, &read))
       return false;
-    DWORD available = 0;
-    if (!WinHttpQueryDataAvailable(request.value, &available))
-      return false;
-    if (available == 0)
+
+    if (read == 0)
     {
-      if (hasContentLength && body.size() != static_cast<size_t>(contentLength))
+      if (std::chrono::steady_clock::now() >= deadline)
+        return false;
+      if (hasContentLength && body.size() != contentLength)
         return false;
       out = std::move(body);
       return true;
     }
-    if (available > kMaximumBytes - body.size())
+    if (read > kMaximumBytes - body.size())
       return false;
-    if (!tightenTimeouts(request.value))
-      return false;
-    const size_t start = body.size();
-    body.resize(start + available);
-    DWORD read = 0;
-    if (!WinHttpReadData(request.value, body.data() + start, available, &read))
-      return false;
-    body.resize(start + read);
-    if (std::chrono::steady_clock::now() > deadline)
+    body.append(state->chunkBuf, read);
+    if (std::chrono::steady_clock::now() >= deadline)
       return false;
   }
 }

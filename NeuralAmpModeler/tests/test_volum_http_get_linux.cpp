@@ -572,7 +572,8 @@ TEST_CASE("Linux test binary does not DT_NEEDED libcurl")
   CHECK(text.find("libcurl") == std::string::npos);
 }
 
-TEST_CASE("Linux HTTP get aborts slow-trickle responses within the overall deadline and fails cleanly on mid-body drops")
+TEST_CASE(
+  "Linux HTTP get aborts slow-trickle responses within the overall deadline and fails cleanly on mid-body drops")
 {
   if (!OnPath("python3"))
   {
@@ -617,7 +618,12 @@ TEST_CASE("Linux HTTP get aborts slow-trickle responses within the overall deadl
             "        elif path == '/rst':\n"
             "            c.sendall(head(1000) + b'x' * 100)\n"
             "            time.sleep(0.05)\n"
-            "            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('hh', 1, 0))\n"
+            "            try:\n"
+            "                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))\n"
+            "            except OSError as e:\n"
+            "                sys.stderr.write(f'LINGER_ERROR: {e}\\n')\n"
+            "                sys.stderr.flush()\n"
+            "                raise\n"
             "            c.close()\n"
             "            return\n"
             "        elif path == '/eof':\n"
@@ -675,6 +681,7 @@ TEST_CASE("Linux HTTP get aborts slow-trickle responses within the overall deadl
     const auto elapsed = std::chrono::steady_clock::now() - t0;
     CHECK(body.empty());
     CHECK(elapsed < std::chrono::seconds(2));
+    CHECK(ReadText(log).find("LINGER_ERROR") == std::string::npos);
   }
 
   SUBCASE("mid-body TCP EOF short of Content-Length fails cleanly and promptly")

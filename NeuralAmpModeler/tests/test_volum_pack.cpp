@@ -3364,6 +3364,73 @@ TEST_CASE("Indexed Pack closure, locks and export plans match brute-force oracle
   }
 }
 
+TEST_CASE("Duplicate preset ids across banks preserve bank-specific dependencies in closure and locks")
+{
+  volum::content::Registry reg;
+
+  volum::custom::CustomAmp ampA;
+  ampA.id = "amp-a";
+  ampA.name = "Amp A";
+  reg.amps.push_back(ampA);
+
+  volum::custom::CustomAmp ampB;
+  ampB.id = "amp-b";
+  ampB.name = "Amp B";
+  reg.amps.push_back(ampB);
+
+  volum::content::IRItem irX;
+  irX.id = "ir-x";
+  irX.name = "IR X";
+  reg.irs.push_back(irX);
+
+  // Banks A and B share preset id "p", but only B's copy references IR X.
+  volum::content::Preset pInA;
+  pInA.id = "p";
+  pInA.name = "Shared A";
+  reg.presetBanks["amp-a"].push_back(pInA);
+
+  volum::content::Preset pInB;
+  pInB.id = "p";
+  pInB.name = "Shared B";
+  pInB.settings.activeIrId = "ir-x";
+  reg.presetBanks["amp-b"].push_back(pInB);
+
+  // Factory preset F supports custom amp B.
+  volum::content::Preset factoryF;
+  factoryF.id = "factory-f";
+  factoryF.name = "Factory F";
+  factoryF.settings.supportCustomId = "amp-b";
+  reg.presetBanks[volum::content::FactoryOwnerKey(0)].push_back(factoryF);
+
+  ExportSelection sel;
+  sel.everything = false;
+  sel.presetIds = {"factory-f"};
+  const auto gotPlan = BuildExportPlan(reg, sel);
+  const auto refPlan = BruteForceBuildExportPlan(reg, sel);
+  CHECK(gotPlan.ampIds == refPlan.ampIds);
+  CHECK(gotPlan.irIds == refPlan.irIds);
+  CHECK(gotPlan.presetIds == refPlan.presetIds);
+  CHECK(ToSet(gotPlan.irIds).count("ir-x") == 1u);
+
+  ImportTicks user;
+  user.presetIds = {"factory-f"};
+  const auto gotClosed = ApplyCompanionLock(reg, user);
+  const auto refClosed = BruteForceApplyCompanionLock(reg, user);
+  CHECK(ToSet(gotClosed.ampIds) == ToSet(refClosed.ampIds));
+  CHECK(ToSet(gotClosed.irIds) == ToSet(refClosed.irIds));
+  CHECK(ToSet(gotClosed.pedalIds) == ToSet(refClosed.pedalIds));
+  CHECK(ToSet(gotClosed.presetIds) == ToSet(refClosed.presetIds));
+  CHECK(ToSet(gotClosed.irIds).count("ir-x") == 1u);
+
+  const auto gotLocks = CompanionLocks(reg, gotClosed);
+  const auto refLocks = BruteForceCompanionLocks(reg, gotClosed);
+  CHECK(ToSet(gotLocks.ampIds) == ToSet(refLocks.ampIds));
+  CHECK(ToSet(gotLocks.irIds) == ToSet(refLocks.irIds));
+  CHECK(ToSet(gotLocks.pedalIds) == ToSet(refLocks.pedalIds));
+  CHECK(ToSet(gotLocks.presetIds) == ToSet(refLocks.presetIds));
+  CHECK(ToSet(gotLocks.irIds).count("ir-x") == 1u);
+}
+
 TEST_CASE("Slicing-by-8 CRC32 matches IEEE 802.3 test vectors, unaligned inputs and multi-MB oracle")
 {
   CHECK(Crc32(std::string()) == 0x00000000u);

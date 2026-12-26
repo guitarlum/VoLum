@@ -103,8 +103,8 @@ inline uint32_t Crc32(const void* data, size_t size, uint32_t seed = 0)
       std::memcpy(&lo, p, 4);
       std::memcpy(&hi, p + 4, 4);
       lo ^= crc;
-      crc = t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^ t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24]
-            ^ t[3][hi & 0xFFu] ^ t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^ t[0][hi >> 24];
+      crc = t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^ t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24] ^ t[3][hi & 0xFFu]
+            ^ t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^ t[0][hi >> 24];
       p += 8;
       size -= 8;
     }
@@ -230,54 +230,33 @@ inline ValidatedArchiveSize ValidateArchiveEntries(const std::vector<ArchiveEntr
   }
   return {true, static_cast<size_t>(exactBytes)};
 }
-} // namespace detail
-
-// Serialize entries into a STORE-method zip. Returns "" when an entry name is not
-// safe to write (see SafeEntryName), because a Pack we would refuse to read is not
-// a Pack worth writing.
-inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::string* error = nullptr)
+struct CentralRecord
 {
-  using namespace detail;
-  const auto valid = ValidateArchiveEntries(entries, error);
-  if (!valid.ok)
-    return {};
+  const std::string* name = nullptr;
+  uint32_t crc = 0;
+  uint32_t size = 0;
+  uint32_t offset = 0;
+};
 
-  std::string out;
-  out.reserve(valid.exactBytes);
-  struct Central
-  {
-    const std::string* name;
-    uint32_t crc;
-    uint32_t size;
-    uint32_t offset;
-  };
-  std::vector<Central> central;
-  central.reserve(entries.size());
+inline void AppendLocalFileHeader(std::string& out, const std::string& name, uint32_t crc, uint32_t size)
+{
+  PutU32(out, kLocalSig);
+  PutU16(out, 20); // version needed
+  PutU16(out, 0x800); // bit 11: the entry name is UTF-8
+  PutU16(out, 0); // method 0 = STORE
+  PutU16(out, 0); // mod time - fixed, so the same library exports byte-identical
+  PutU16(out, 0); // mod date
+  PutU32(out, crc);
+  PutU32(out, size); // compressed
+  PutU32(out, size); // uncompressed
+  PutU16(out, static_cast<uint16_t>(name.size()));
+  PutU16(out, 0); // extra len
+  out += name;
+}
 
-  for (const auto& e : entries)
-  {
-    const uint32_t crc = Crc32(e.data);
-    const uint32_t size = static_cast<uint32_t>(e.data.size());
-    const uint32_t offset = static_cast<uint32_t>(out.size());
-
-    PutU32(out, kLocalSig);
-    PutU16(out, 20); // version needed
-    PutU16(out, 0x800); // bit 11: the entry name is UTF-8
-    PutU16(out, 0); // method 0 = STORE
-    PutU16(out, 0); // mod time - fixed, so the same library exports byte-identical
-    PutU16(out, 0); // mod date
-    PutU32(out, crc);
-    PutU32(out, size); // compressed
-    PutU32(out, size); // uncompressed
-    PutU16(out, static_cast<uint16_t>(e.name.size()));
-    PutU16(out, 0); // extra len
-    out += e.name;
-    out += e.data;
-
-    central.push_back({&e.name, crc, size, offset});
-  }
-
-  const uint32_t cdOffset = static_cast<uint32_t>(out.size());
+inline void AppendCentralAndEocd(std::string& out, const std::vector<CentralRecord>& central, uint32_t cdOffset)
+{
+  const size_t startSize = out.size();
   for (const auto& c : central)
   {
     PutU32(out, kCentralSig);
@@ -299,7 +278,7 @@ inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::s
     PutU32(out, c.offset);
     out += *c.name;
   }
-  const uint32_t cdSize = static_cast<uint32_t>(out.size()) - cdOffset;
+  const uint32_t cdSize = static_cast<uint32_t>(out.size() - startSize);
 
   PutU32(out, kEocdSig);
   PutU16(out, 0); // this disk
@@ -309,6 +288,35 @@ inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::s
   PutU32(out, cdSize);
   PutU32(out, cdOffset);
   PutU16(out, 0); // comment len
+}
+} // namespace detail
+
+// Serialize entries into a STORE-method zip. Returns "" when an entry name is not
+// safe to write (see SafeEntryName), because a Pack we would refuse to read is not
+// a Pack worth writing.
+inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::string* error = nullptr)
+{
+  using namespace detail;
+  const auto valid = ValidateArchiveEntries(entries, error);
+  if (!valid.ok)
+    return {};
+
+  std::string out;
+  out.reserve(valid.exactBytes);
+  std::vector<CentralRecord> central;
+  central.reserve(entries.size());
+
+  for (const auto& e : entries)
+  {
+    const uint32_t crc = Crc32(e.data);
+    const uint32_t size = static_cast<uint32_t>(e.data.size());
+    const uint32_t offset = static_cast<uint32_t>(out.size());
+    AppendLocalFileHeader(out, e.name, crc, size);
+    out += e.data;
+    central.push_back({&e.name, crc, size, offset});
+  }
+
+  AppendCentralAndEocd(out, central, static_cast<uint32_t>(out.size()));
   return out;
 }
 
@@ -590,24 +598,26 @@ inline bool WriteArchiveToFile(const std::filesystem::path& path, const std::vec
   }
 
   const auto tmp = volum::MakeAtomicJsonTempPath(path);
-  auto cleanupTmp = [&]() {
-    std::error_code removeEc;
-    std::filesystem::remove(tmp, removeEc);
-  };
+  struct TempFileGuard
+  {
+    const std::filesystem::path& file;
+    bool armed = true;
+    ~TempFileGuard()
+    {
+      if (armed)
+      {
+        std::error_code removeEc;
+        std::filesystem::remove(file, removeEc);
+      }
+    }
+  } tempGuard{tmp};
 
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out.good())
       return false;
 
-    struct Central
-    {
-      const std::string* name;
-      uint32_t crc;
-      uint32_t size;
-      uint32_t offset;
-    };
-    std::vector<Central> central;
+    std::vector<CentralRecord> central;
     central.reserve(entries.size());
 
     std::string localHeader;
@@ -621,88 +631,34 @@ inline bool WriteArchiveToFile(const std::filesystem::path& path, const std::vec
       const uint32_t size = static_cast<uint32_t>(e.data.size());
 
       localHeader.clear();
-      PutU32(localHeader, kLocalSig);
-      PutU16(localHeader, 20); // version needed
-      PutU16(localHeader, 0x800); // bit 11: the entry name is UTF-8
-      PutU16(localHeader, 0); // method 0 = STORE
-      PutU16(localHeader, 0); // mod time - fixed, so the same library exports byte-identical
-      PutU16(localHeader, 0); // mod date
-      PutU32(localHeader, crc);
-      PutU32(localHeader, size); // compressed
-      PutU32(localHeader, size); // uncompressed
-      PutU16(localHeader, static_cast<uint16_t>(e.name.size()));
-      PutU16(localHeader, 0); // extra len
-      localHeader += e.name;
+      AppendLocalFileHeader(localHeader, e.name, crc, size);
 
       out.write(localHeader.data(), static_cast<std::streamsize>(localHeader.size()));
       if (!e.data.empty())
         out.write(e.data.data(), static_cast<std::streamsize>(e.data.size()));
       if (!out.good())
-      {
-        out.close();
-        cleanupTmp();
         return false;
-      }
 
       central.push_back({&e.name, crc, size, offset});
       offset += static_cast<uint32_t>(localHeader.size()) + size;
       cdBytes += 46u + e.name.size();
     }
 
-    const uint32_t cdOffset = offset;
     std::string trailer;
     trailer.reserve(cdBytes);
-    for (const auto& c : central)
-    {
-      PutU32(trailer, kCentralSig);
-      PutU16(trailer, 20); // version made by
-      PutU16(trailer, 20); // version needed
-      PutU16(trailer, 0x800); // bit 11: the entry name is UTF-8
-      PutU16(trailer, 0); // method
-      PutU16(trailer, 0); // time
-      PutU16(trailer, 0); // date
-      PutU32(trailer, c.crc);
-      PutU32(trailer, c.size);
-      PutU32(trailer, c.size);
-      PutU16(trailer, static_cast<uint16_t>(c.name->size()));
-      PutU16(trailer, 0); // extra
-      PutU16(trailer, 0); // comment
-      PutU16(trailer, 0); // disk
-      PutU16(trailer, 0); // internal attrs
-      PutU32(trailer, 0); // external attrs
-      PutU32(trailer, c.offset);
-      trailer += *c.name;
-    }
-    const uint32_t cdSize = static_cast<uint32_t>(trailer.size());
-
-    PutU32(trailer, kEocdSig);
-    PutU16(trailer, 0); // this disk
-    PutU16(trailer, 0); // disk with cd
-    PutU16(trailer, static_cast<uint16_t>(central.size()));
-    PutU16(trailer, static_cast<uint16_t>(central.size()));
-    PutU32(trailer, cdSize);
-    PutU32(trailer, cdOffset);
-    PutU16(trailer, 0); // comment len
+    AppendCentralAndEocd(trailer, central, offset);
 
     out.write(trailer.data(), static_cast<std::streamsize>(trailer.size()));
     out.close();
     if (!out.good())
-    {
-      cleanupTmp();
       return false;
-    }
   }
 
   if (testHooks && testHooks->failAfterDestinationOpen)
-  {
-    cleanupTmp();
     return false;
-  }
   if (!volum::ReplaceFileAtomically(tmp, path, ec))
-  {
-    cleanupTmp();
     return false;
-  }
+  tempGuard.armed = false;
   return true;
 }
 
