@@ -18,13 +18,14 @@
 // Tests: tests/test_volum_pack.cpp.
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "VoLumSettingsFileIO.h"
@@ -54,28 +55,68 @@ struct ArchiveWriteTestHooks
 };
 
 // ---------------------------------------------------------------------------
-// CRC32 (zip's polynomial, reflected)
+// CRC32 (zip's polynomial, reflected, slicing-by-8)
 // ---------------------------------------------------------------------------
 
-inline uint32_t Crc32(const std::string& data, uint32_t seed = 0)
+namespace detail
 {
-  static uint32_t table[256];
-  static bool built = false;
-  if (!built)
+struct Crc32Tables
+{
+  uint32_t t[8][256]{};
+
+  Crc32Tables()
   {
     for (uint32_t i = 0; i < 256; ++i)
     {
       uint32_t c = i;
       for (int k = 0; k < 8; ++k)
-        c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-      table[i] = c;
+        c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+      t[0][i] = c;
     }
-    built = true;
+    for (uint32_t i = 0; i < 256; ++i)
+      for (int k = 1; k < 8; ++k)
+        t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 0xFFu];
   }
+};
+
+inline const Crc32Tables& GetCrc32Tables()
+{
+  static const Crc32Tables tables;
+  return tables;
+}
+} // namespace detail
+
+inline uint32_t Crc32(const void* data, size_t size, uint32_t seed = 0)
+{
+  const auto& t = detail::GetCrc32Tables().t;
   uint32_t crc = seed ^ 0xFFFFFFFFu;
-  for (unsigned char b : data)
-    crc = table[(crc ^ b) & 0xFFu] ^ (crc >> 8);
+  const auto* p = static_cast<const unsigned char*>(data);
+  if (!p || size == 0)
+    return crc ^ 0xFFFFFFFFu;
+
+  if constexpr (std::endian::native == std::endian::little)
+  {
+    while (size >= 8)
+    {
+      uint32_t lo = 0;
+      uint32_t hi = 0;
+      std::memcpy(&lo, p, 4);
+      std::memcpy(&hi, p + 4, 4);
+      lo ^= crc;
+      crc = t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^ t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24]
+            ^ t[3][hi & 0xFFu] ^ t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^ t[0][hi >> 24];
+      p += 8;
+      size -= 8;
+    }
+  }
+  while (size--)
+    crc = t[0][(crc ^ *p++) & 0xFFu] ^ (crc >> 8);
   return crc ^ 0xFFFFFFFFu;
+}
+
+inline uint32_t Crc32(const std::string& data, uint32_t seed = 0)
+{
+  return Crc32(static_cast<const void*>(data.data()), data.size(), seed);
 }
 
 namespace detail
@@ -152,32 +193,26 @@ inline bool SafeEntryName(const std::string& name)
 // Write
 // ---------------------------------------------------------------------------
 
-// Serialize entries into a STORE-method zip. Returns "" when an entry name is not
-// safe to write (see SafeEntryName), because a Pack we would refuse to read is not
-// a Pack worth writing.
-inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::string* error = nullptr)
+namespace detail
 {
-  using namespace detail;
+struct ValidatedArchiveSize
+{
+  bool ok = false;
+  size_t exactBytes = 0;
+};
+
+inline ValidatedArchiveSize ValidateArchiveEntries(const std::vector<ArchiveEntry>& entries, std::string* error)
+{
   if (entries.size() > kMaxArchiveEntries)
   {
     if (error)
       *error = "Pack exceeds the 1 GiB / 4,096 files limit";
     return {};
   }
-
-  std::string out;
-  struct Central
-  {
-    std::string name;
-    uint32_t crc;
-    uint32_t size;
-    uint32_t offset;
-  };
-  std::vector<Central> central;
-  central.reserve(entries.size());
-  std::set<std::string> foldedNames;
+  std::unordered_set<std::string> foldedNames;
+  foldedNames.reserve(entries.size());
   uint64_t totalBytes = 0;
-
+  uint64_t exactBytes = 22;
   for (const auto& e : entries)
   {
     if (!SafeEntryName(e.name))
@@ -191,6 +226,36 @@ inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::s
         *error = "Pack exceeds the 1 GiB / 4,096 files limit";
       return {};
     }
+    exactBytes += 30ull + e.name.size() + e.data.size() + 46ull + e.name.size();
+  }
+  return {true, static_cast<size_t>(exactBytes)};
+}
+} // namespace detail
+
+// Serialize entries into a STORE-method zip. Returns "" when an entry name is not
+// safe to write (see SafeEntryName), because a Pack we would refuse to read is not
+// a Pack worth writing.
+inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::string* error = nullptr)
+{
+  using namespace detail;
+  const auto valid = ValidateArchiveEntries(entries, error);
+  if (!valid.ok)
+    return {};
+
+  std::string out;
+  out.reserve(valid.exactBytes);
+  struct Central
+  {
+    const std::string* name;
+    uint32_t crc;
+    uint32_t size;
+    uint32_t offset;
+  };
+  std::vector<Central> central;
+  central.reserve(entries.size());
+
+  for (const auto& e : entries)
+  {
     const uint32_t crc = Crc32(e.data);
     const uint32_t size = static_cast<uint32_t>(e.data.size());
     const uint32_t offset = static_cast<uint32_t>(out.size());
@@ -209,7 +274,7 @@ inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::s
     out += e.name;
     out += e.data;
 
-    central.push_back({e.name, crc, size, offset});
+    central.push_back({&e.name, crc, size, offset});
   }
 
   const uint32_t cdOffset = static_cast<uint32_t>(out.size());
@@ -225,14 +290,14 @@ inline std::string BuildArchive(const std::vector<ArchiveEntry>& entries, std::s
     PutU32(out, c.crc);
     PutU32(out, c.size);
     PutU32(out, c.size);
-    PutU16(out, static_cast<uint16_t>(c.name.size()));
+    PutU16(out, static_cast<uint16_t>(c.name->size()));
     PutU16(out, 0); // extra
     PutU16(out, 0); // comment
     PutU16(out, 0); // disk
     PutU16(out, 0); // internal attrs
     PutU32(out, 0); // external attrs
     PutU32(out, c.offset);
-    out += c.name;
+    out += *c.name;
   }
   const uint32_t cdSize = static_cast<uint32_t>(out.size()) - cdOffset;
 
@@ -309,8 +374,11 @@ inline ReadResult ParseArchive(const std::string& blob)
 
   size_t at = cdOffset;
   uint64_t totalBytes = 0;
-  std::set<std::string> names;
-  std::set<std::string> foldedNames;
+  std::unordered_set<std::string> names;
+  std::unordered_set<std::string> foldedNames;
+  names.reserve(count);
+  foldedNames.reserve(count);
+  res.entries.reserve(count);
   for (uint16_t i = 0; i < count; ++i)
   {
     if (at + 46 > blob.size() || GetU32(blob, at) != kCentralSig)
@@ -356,9 +424,9 @@ inline ReadResult ParseArchive(const std::string& blob)
       return fail("Pack file is truncated");
     if (localNameLen != nameLen || blob.compare(static_cast<size_t>(localOffset) + 30, localNameLen, name) != 0)
       return fail("Pack directory is damaged");
-    std::string data = blob.substr(dataAt, usize);
-    if (Crc32(data) != crc)
+    if (Crc32(static_cast<const void*>(blob.data() + dataAt), static_cast<size_t>(usize)) != crc)
       return fail("Pack file is corrupt (checksum mismatch in \"" + name + "\")");
+    std::string data = blob.substr(dataAt, usize);
     res.entries.push_back({name, std::move(data)});
   }
 
@@ -372,10 +440,84 @@ inline ReadResult ParseArchive(const std::string& blob)
 
 inline bool ReadWholeFile(const std::filesystem::path& path, std::string& out)
 {
-  std::ifstream in(path, std::ios::binary);
-  if (!in.good())
+  out.clear();
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec))
     return false;
-  out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  std::ifstream in(path, std::ios::binary);
+  if (!in.is_open() || !in.good())
+    return false;
+
+  // Fast path for regular seekable files: size once and bulk-read into a single buffer.
+  in.seekg(0, std::ios::end);
+  const std::streampos endPos = in.tellg();
+  if (in.good() && endPos != std::streampos(-1))
+  {
+    const auto rawSize = static_cast<std::streamoff>(endPos);
+    if (rawSize < 0 || static_cast<uint64_t>(rawSize) > kMaxArchiveFileBytes)
+      return false;
+    const size_t expectedSize = static_cast<size_t>(rawSize);
+    in.seekg(0, std::ios::beg);
+    if (!in.good())
+      return false;
+    if (expectedSize > 0)
+    {
+      out.resize(expectedSize);
+      size_t offset = 0;
+      while (offset < expectedSize)
+      {
+        const std::streamsize toRead =
+          static_cast<std::streamsize>(std::min<size_t>(expectedSize - offset, 64u * 1024u * 1024u));
+        in.read(out.data() + offset, toRead);
+        const std::streamsize got = in.gcount();
+        if (got > 0)
+          offset += static_cast<size_t>(got);
+        if (in.bad())
+        {
+          out.clear();
+          return false;
+        }
+        if (got < toRead || in.eof())
+          break;
+      }
+      out.resize(offset);
+      if (in.eof())
+        return true;
+    }
+  }
+  else
+  {
+    // Non-seekable stream (FIFO, pipe, etc.): clear seek failure and fall through to chunked reads.
+    in.clear();
+  }
+
+  // Catch trailing bytes on growing files, zero-tellg virtual files, or non-seekable streams.
+  char chunk[65536];
+  while (!in.eof())
+  {
+    in.read(chunk, static_cast<std::streamsize>(sizeof(chunk)));
+    const std::streamsize got = in.gcount();
+    if (in.bad())
+    {
+      out.clear();
+      return false;
+    }
+    if (got > 0)
+    {
+      const size_t n = static_cast<size_t>(got);
+      if (static_cast<uint64_t>(out.size()) > kMaxArchiveFileBytes
+          || n > static_cast<size_t>(kMaxArchiveFileBytes - static_cast<uint64_t>(out.size())))
+      {
+        out.clear();
+        return false;
+      }
+      out.append(chunk, n);
+    }
+    else if (!in.eof())
+    {
+      break;
+    }
+  }
   return !in.bad();
 }
 
@@ -434,10 +576,134 @@ inline bool WriteWholeFileAtomically(const std::filesystem::path& path, const st
 inline bool WriteArchiveToFile(const std::filesystem::path& path, const std::vector<ArchiveEntry>& entries,
                                const ArchiveWriteTestHooks* testHooks = nullptr, std::string* error = nullptr)
 {
-  const std::string blob = BuildArchive(entries, error);
-  if (blob.empty())
+  using namespace detail;
+  if (!ValidateArchiveEntries(entries, error).ok)
     return false;
-  return WriteWholeFileAtomically(path, blob, testHooks);
+
+  std::error_code ec;
+  const auto parent = path.parent_path();
+  if (!parent.empty())
+  {
+    std::filesystem::create_directories(parent, ec);
+    if (ec)
+      return false;
+  }
+
+  const auto tmp = volum::MakeAtomicJsonTempPath(path);
+  auto cleanupTmp = [&]() {
+    std::error_code removeEc;
+    std::filesystem::remove(tmp, removeEc);
+  };
+
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.good())
+      return false;
+
+    struct Central
+    {
+      const std::string* name;
+      uint32_t crc;
+      uint32_t size;
+      uint32_t offset;
+    };
+    std::vector<Central> central;
+    central.reserve(entries.size());
+
+    std::string localHeader;
+    localHeader.reserve(600);
+    uint32_t offset = 0;
+    size_t cdBytes = 22;
+
+    for (const auto& e : entries)
+    {
+      const uint32_t crc = Crc32(e.data);
+      const uint32_t size = static_cast<uint32_t>(e.data.size());
+
+      localHeader.clear();
+      PutU32(localHeader, kLocalSig);
+      PutU16(localHeader, 20); // version needed
+      PutU16(localHeader, 0x800); // bit 11: the entry name is UTF-8
+      PutU16(localHeader, 0); // method 0 = STORE
+      PutU16(localHeader, 0); // mod time - fixed, so the same library exports byte-identical
+      PutU16(localHeader, 0); // mod date
+      PutU32(localHeader, crc);
+      PutU32(localHeader, size); // compressed
+      PutU32(localHeader, size); // uncompressed
+      PutU16(localHeader, static_cast<uint16_t>(e.name.size()));
+      PutU16(localHeader, 0); // extra len
+      localHeader += e.name;
+
+      out.write(localHeader.data(), static_cast<std::streamsize>(localHeader.size()));
+      if (!e.data.empty())
+        out.write(e.data.data(), static_cast<std::streamsize>(e.data.size()));
+      if (!out.good())
+      {
+        out.close();
+        cleanupTmp();
+        return false;
+      }
+
+      central.push_back({&e.name, crc, size, offset});
+      offset += static_cast<uint32_t>(localHeader.size()) + size;
+      cdBytes += 46u + e.name.size();
+    }
+
+    const uint32_t cdOffset = offset;
+    std::string trailer;
+    trailer.reserve(cdBytes);
+    for (const auto& c : central)
+    {
+      PutU32(trailer, kCentralSig);
+      PutU16(trailer, 20); // version made by
+      PutU16(trailer, 20); // version needed
+      PutU16(trailer, 0x800); // bit 11: the entry name is UTF-8
+      PutU16(trailer, 0); // method
+      PutU16(trailer, 0); // time
+      PutU16(trailer, 0); // date
+      PutU32(trailer, c.crc);
+      PutU32(trailer, c.size);
+      PutU32(trailer, c.size);
+      PutU16(trailer, static_cast<uint16_t>(c.name->size()));
+      PutU16(trailer, 0); // extra
+      PutU16(trailer, 0); // comment
+      PutU16(trailer, 0); // disk
+      PutU16(trailer, 0); // internal attrs
+      PutU32(trailer, 0); // external attrs
+      PutU32(trailer, c.offset);
+      trailer += *c.name;
+    }
+    const uint32_t cdSize = static_cast<uint32_t>(trailer.size());
+
+    PutU32(trailer, kEocdSig);
+    PutU16(trailer, 0); // this disk
+    PutU16(trailer, 0); // disk with cd
+    PutU16(trailer, static_cast<uint16_t>(central.size()));
+    PutU16(trailer, static_cast<uint16_t>(central.size()));
+    PutU32(trailer, cdSize);
+    PutU32(trailer, cdOffset);
+    PutU16(trailer, 0); // comment len
+
+    out.write(trailer.data(), static_cast<std::streamsize>(trailer.size()));
+    out.close();
+    if (!out.good())
+    {
+      cleanupTmp();
+      return false;
+    }
+  }
+
+  if (testHooks && testHooks->failAfterDestinationOpen)
+  {
+    cleanupTmp();
+    return false;
+  }
+  if (!volum::ReplaceFileAtomically(tmp, path, ec))
+  {
+    cleanupTmp();
+    return false;
+  }
+  return true;
 }
 
 inline ReadResult ReadArchiveFromFile(const std::filesystem::path& path)

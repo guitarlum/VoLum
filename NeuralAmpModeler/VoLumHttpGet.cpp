@@ -4,6 +4,7 @@
   #ifndef WIN32_LEAN_AND_MEAN
     #define WIN32_LEAN_AND_MEAN
   #endif
+  #include <chrono>
   #include <windows.h>
   #include <winhttp.h>
 
@@ -61,9 +62,22 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
   if (path.empty())
     path = L"/";
 
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+  auto remainingMs = [&]() -> int {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline)
+      return 0;
+    const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+    return rem > 0 ? static_cast<int>(rem) : 1;
+  };
+  auto tightenTimeouts = [&](HINTERNET handle) -> bool {
+    const int rem = remainingMs();
+    return rem > 0 && WinHttpSetTimeouts(handle, rem, rem, rem, rem);
+  };
+
   InternetHandle session{WinHttpOpen(
     L"VoLum update notifier", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
-  if (!session.value || !WinHttpSetTimeouts(session.value, timeoutMs, timeoutMs, timeoutMs, timeoutMs))
+  if (!session.value || !tightenTimeouts(session.value))
     return false;
 
   InternetHandle connection{WinHttpConnect(session.value, host.c_str(), parts.nPort, 0)};
@@ -72,9 +86,9 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
 
   InternetHandle request{WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)};
-  if (!request.value
+  if (!request.value || !tightenTimeouts(request.value)
       || !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
-      || !WinHttpReceiveResponse(request.value, nullptr))
+      || !tightenTimeouts(request.value) || !WinHttpReceiveResponse(request.value, nullptr))
     return false;
 
   DWORD status = 0;
@@ -85,21 +99,46 @@ bool VolumHttpGetString(const char* url, std::string& out, int timeoutMs)
     return false;
 
   constexpr size_t kMaximumBytes = 1024 * 1024;
+  bool hasContentLength = false;
+  DWORD contentLength = 0;
+  DWORD contentLengthSize = sizeof(contentLength);
+  if (WinHttpQueryHeaders(request.value, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &contentLength, &contentLengthSize, WINHTTP_NO_HEADER_INDEX))
+  {
+    if (contentLength > kMaximumBytes)
+      return false;
+    hasContentLength = true;
+  }
+
+  std::string body;
+  if (hasContentLength)
+    body.reserve(contentLength);
   for (;;)
   {
+    if (!tightenTimeouts(request.value))
+      return false;
     DWORD available = 0;
     if (!WinHttpQueryDataAvailable(request.value, &available))
       return false;
     if (available == 0)
+    {
+      if (hasContentLength && body.size() != static_cast<size_t>(contentLength))
+        return false;
+      out = std::move(body);
       return true;
-    if (out.size() + available > kMaximumBytes)
+    }
+    if (available > kMaximumBytes - body.size())
       return false;
-    const size_t start = out.size();
-    out.resize(start + available);
+    if (!tightenTimeouts(request.value))
+      return false;
+    const size_t start = body.size();
+    body.resize(start + available);
     DWORD read = 0;
-    if (!WinHttpReadData(request.value, out.data() + start, available, &read))
+    if (!WinHttpReadData(request.value, body.data() + start, available, &read))
       return false;
-    out.resize(start + read);
+    body.resize(start + read);
+    if (std::chrono::steady_clock::now() > deadline)
+      return false;
   }
 }
 
