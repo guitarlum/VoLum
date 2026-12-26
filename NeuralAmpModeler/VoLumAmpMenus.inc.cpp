@@ -234,6 +234,10 @@ void NeuralAmpModeler::_VolumSetSupportAmp(int ampIdx)
   GetParam(kSupportAmpIdx)->Set(clamped);
   SendParameterValueFromDelegate(kSupportAmpIdx, GetParam(kSupportAmpIdx)->GetNormalized(), true);
   _VolumActiveScene().supportCustomId.clear(); // factory partner: drop any custom ref
+  if (clamped >= 0)
+    mVolumCompareHistory.OnSupportSelected(volum::build_b::AmpRef::Factory(clamped));
+  else
+    mVolumCompareHistory.OnSupportCleared();
   mVolumSupportNeedsLoad.store(true);
   mVolumSettingsDirty = true;
   _VolumMarkPresetDirty();
@@ -258,7 +262,10 @@ void NeuralAmpModeler::_VolumSetSupportCustom(int customIdx)
   }
   // Persist the custom partner by stable id and resolve a default (slot, channel)
   // so the SUPPORT lane produces sound immediately (F6 dual amp DSP).
-  _VolumActiveScene().supportCustomId = volum::custom::CustomAmpIdAt(customIdx);
+  const std::string supportCustomId = volum::custom::CustomAmpIdAt(customIdx);
+  _VolumActiveScene().supportCustomId = supportCustomId;
+  if (!supportCustomId.empty())
+    mVolumCompareHistory.OnSupportSelected(volum::build_b::AmpRef::Custom(supportCustomId));
   {
     const auto amp = volum::custom::CustomAmpAt(customIdx);
     int s = 0, c = 0;

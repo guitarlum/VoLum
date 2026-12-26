@@ -366,16 +366,17 @@ public:
   }
 
   void SetState(bool canCompare, const std::string& targetName, const std::string& tooltip, bool pinned,
-                int activePinSlot)
+                int activePinSlot, bool supportLane = false)
   {
     if (mCanCompare == canCompare && mTargetName == targetName && mTooltipText == tooltip && mPinned == pinned
-        && mActivePinSlot == activePinSlot)
+        && mActivePinSlot == activePinSlot && mSupportLane == supportLane)
       return;
     mCanCompare = canCompare;
     mTargetName = targetName;
     mTooltipText = tooltip;
     mPinned = pinned;
     mActivePinSlot = activePinSlot;
+    mSupportLane = supportLane;
     if (mHovered)
       SetTooltip(mTooltipText.c_str());
     SetDirty(false);
@@ -384,40 +385,40 @@ public:
   void Draw(IGraphics& g) override
   {
     const bool hot = mHovered && mCanCompare;
+    const IColor laneAccent = mSupportLane ? VoLumColors::TEAL : VoLumColors::GOLD;
     const IColor bg = hot ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK;
-    const IColor border =
-      !mCanCompare
-        ? IColor(48, 200, 162, 78)
-        : (hot ? VoLumColors::GOLD
-               : (mPinned ? (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD) : VoLumColors::FRAME));
+    const IColor border = !mCanCompare
+                            ? IColor(48, 200, 162, 78)
+                            : (hot ? laneAccent
+                                   : (mPinned ? (mActivePinSlot == 1 ? VoLumColors::TEAL : laneAccent)
+                                              : (mSupportLane ? VoLumColors::TEAL_DIM : VoLumColors::FRAME)));
     g.FillRoundRect(bg, mRECT, 4.f);
     g.DrawRoundRect(border, mRECT, 4.f, nullptr, hot ? 1.25f : 1.f);
 
     const float pad = 3.f;
     const IRECT badgeR(mRECT.L + pad, mRECT.T + pad, mRECT.L + pad + 34.f, mRECT.B - pad);
-    const IColor badgeFill =
-      !mCanCompare
-        ? IColor(255, 16, 16, 22)
-        : (mActivePinSlot == 1 ? IColor(72, 48, 125, 118) : (mPinned ? VoLumColors::SEL_BG : IColor(36, 200, 162, 78)));
+    const bool tealBadge = mSupportLane || (mActivePinSlot == 1);
+    const IColor badgeFill = !mCanCompare ? IColor(255, 16, 16, 22)
+                                          : (tealBadge ? IColor(72, 48, 125, 118)
+                                                       : (mPinned ? VoLumColors::SEL_BG : IColor(36, 200, 162, 78)));
     const IColor badgeBorder =
-      !mCanCompare ? IColor(42, 200, 162, 78) : (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD);
+      !mCanCompare ? IColor(42, 200, 162, 78) : (tealBadge ? VoLumColors::TEAL : VoLumColors::GOLD);
     const IColor badgeInk =
-      !mCanCompare ? IColor(115, 166, 149, 124) : (mActivePinSlot == 1 ? VoLumColors::TEAL : VoLumColors::GOLD);
+      !mCanCompare ? IColor(115, 166, 149, 124) : (tealBadge ? VoLumColors::TEAL : VoLumColors::GOLD);
     g.FillRoundRect(badgeFill, badgeR, 3.f);
-    g.DrawRoundRect(badgeBorder, badgeR, 3.f, nullptr, mPinned ? 1.15f : 0.85f);
+    g.DrawRoundRect(badgeBorder, badgeR, 3.f, nullptr, mPinned || mSupportLane ? 1.15f : 0.85f);
     g.DrawText(IText(10.f, badgeInk, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "A/B",
                IRECT(badgeR.L, badgeR.T + 1.f, badgeR.R, badgeR.B));
 
     const float textRight = mPinned ? (mRECT.R - 13.f) : (mRECT.R - 6.f);
     if (mPinned)
     {
-      const IColor pinCol = (mActivePinSlot == 1) ? VoLumColors::TEAL : VoLumColors::GOLD;
+      const IColor pinCol = (mActivePinSlot == 1 || mSupportLane) ? VoLumColors::TEAL : VoLumColors::GOLD;
       g.FillCircle(pinCol, mRECT.R - 7.f, mRECT.MH(), 2.4f);
     }
 
     const IRECT nameR(badgeR.R + 5.f, mRECT.T + 1.f, textRight, mRECT.B);
-    const IColor nameCol =
-      !mCanCompare ? IColor(110, 166, 149, 124) : (hot ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD);
+    const IColor nameCol = !mCanCompare ? IColor(110, 166, 149, 124) : (hot ? VoLumColors::TEXT_BRIGHT : laneAccent);
     const IText nameTxt(10.5f, nameCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
     const std::string raw = mCanCompare && !mTargetName.empty() ? mTargetName : "\xE2\x80\x94";
     const std::string fit = FitTextToWidth(mTargetMemo, g, nameTxt, raw.c_str(), nameR.W());
@@ -465,6 +466,7 @@ private:
   std::string mTooltipText;
   bool mPinned = false;
   int mActivePinSlot = -1;
+  bool mSupportLane = false;
   bool mHovered = false;
   volum::textfit::Memo mTargetMemo;
   CompareCallback mCallback;
@@ -785,13 +787,13 @@ public:
     }
     if (mPinARect.Contains(x, y))
     {
-      if (mCbs.onPinAB)
+      if (!(mSnap.dualActive && mSnap.supportFocused && mSnap.supportEmpty) && mCbs.onPinAB)
         mCbs.onPinAB(true, CurrentAmpRef());
       return;
     }
     if (mPinBRect.Contains(x, y))
     {
-      if (mCbs.onPinAB)
+      if (!(mSnap.dualActive && mSnap.supportFocused && mSnap.supportEmpty) && mCbs.onPinAB)
         mCbs.onPinAB(false, CurrentAmpRef());
       return;
     }

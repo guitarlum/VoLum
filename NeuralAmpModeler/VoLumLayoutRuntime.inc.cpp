@@ -75,10 +75,17 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
     mVolumAtlasPickingSupport = false;
 
   // Upper Stage & Stationary Signal Board + Sculpt Console are ALWAYS visible in BUILD.
+  const auto stageGeom =
+    volum::build_b::ComputeBuildBGeometry(volum::build_b::FromRect(pGfx->GetBounds()), mVolumExpandedRackFx);
   if (auto* atlas = pGfx->GetControlWithTag(kCtrlTagVoLumSonicAtlas))
+  {
+    atlas->As<VoLumSonicAtlasControl>()->SetActiveBounds(stageGeom.atlas.stageBounds.As<IRECT>(), rigSheetOpen);
     atlas->Hide(false);
+  }
   if (auto* rack = pGfx->GetControlWithTag(kCtrlTagVoLumLiveRack))
     rack->Hide(false);
+  if (auto* console = pGfx->GetControlWithTag(kCtrlTagVoLumSculptConsole))
+    console->Hide(false);
   if (auto* dossier = pGfx->GetControlWithTag(kCtrlTagVoLumAmpDossier))
     dossier->Hide(rigSheetOpen);
 

@@ -366,11 +366,12 @@ bool NeuralAmpModeler::VolumRecallSound(const std::string& ampId, const std::str
     if (mVolumBootPlayRecallPending)
     {
       mVolumBootPlayRecallPending = false;
-      mVolumCompareHistory.OnAmpInitialized(volum::build_b::AmpRef::Factory(factoryAmp));
+      mVolumCompareHistory.OnMainInitialized(volum::build_b::AmpRef::Factory(factoryAmp));
     }
     else
-      mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Factory(factoryAmp));
+      mVolumCompareHistory.OnMainSelected(volum::build_b::AmpRef::Factory(factoryAmp));
     _VolumRestoreFromSettings(factoryAmp);
+    _VolumInitSupportCompareFromLiveState();
     _VolumRefreshChannels();
     mVolumNeedsLoad.store(true);
     _VolumSyncPresetOwner();
@@ -384,7 +385,7 @@ bool NeuralAmpModeler::VolumRecallSound(const std::string& ampId, const std::str
     if (mVolumBootPlayRecallPending)
     {
       mVolumBootPlayRecallPending = false;
-      mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());
+      mVolumCompareHistory.OnMainInitialized(_VolumCurrentAmpRef());
     }
   }
 

@@ -588,7 +588,8 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
     _VolumSyncPresetOwner();
     _VolumLoadSettingsFromFile();
     _VolumRestoreFromSettings(mVolumAmpIdx);
-    mVolumCompareHistory.OnAmpInitialized(volum::build_b::AmpRef::Factory(mVolumAmpIdx));
+    mVolumCompareHistory.OnMainInitialized(volum::build_b::AmpRef::Factory(mVolumAmpIdx));
+    _VolumInitSupportCompareFromLiveState();
     _VolumApplyLiveLockSnapshots();
     _VolumRefreshPrePedalCaptures();
     _VolumRefreshChannels();
@@ -1552,7 +1553,8 @@ void NeuralAmpModeler::_VolumRestoreSessionSelection()
   if (!sel.customMainId.empty() && cmi >= 0)
   {
     _VolumSelectCustomAmp(cmi); // applies the custom scene + cabs; clears the recalled preset
-    mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());
+    mVolumCompareHistory.OnMainInitialized(_VolumCurrentAmpRef());
+    _VolumInitSupportCompareFromLiveState();
   }
   mVolumRestoreCustomMainId.clear();
 

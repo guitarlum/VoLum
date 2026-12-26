@@ -157,6 +157,7 @@ enum ECtrlTags
   kCtrlTagVoLumAmpDossier,
   kCtrlTagVoLumSignalRail,
   kCtrlTagVoLumLiveRack,
+  kCtrlTagVoLumSculptConsole,
   kCtrlTagVoLumSonicAtlas,
   kNumCtrlTags
 };
@@ -376,6 +377,15 @@ public:
   void _VolumSelectFocusedLaneChannel(int channelIdx);
   void _VolumSetAtlasDualFocus(bool supportFocused);
   void _VolumAdjustRackHeadlineParam(volum::build_b::RackUnit unit, float deltaNorm, int phase);
+  void _VolumResetRackHeadlineParam(volum::build_b::RackUnit unit);
+  void _VolumWheelRackHeadlineParam(volum::build_b::RackUnit unit, int steps, bool fine);
+  void _VolumAdjustSheetParam(int paramIdx, float deltaNorm, int phase);
+  void _VolumWheelSheetParam(int paramIdx, bool isDelayRouting, int steps, bool fine);
+  void _VolumResetSheetParam(int paramIdx, bool isDelayRouting);
+  void _VolumCycleSheetDiscreteCell(int paramIdx, bool isDelayRouting, int dir);
+  void _VolumInitSupportCompareFromLiveState();
+  bool _VolumIsSupportCompareActive() const;
+  volum::build_b::AmpRef _VolumCurrentSupportAmpRef() const;
   void _VolumOpenCustomAmpBuilder();
   void _VolumEditCustomAmp(int customIdx);
   void _VolumDeleteCustomAmp(int customIdx);
@@ -643,10 +653,12 @@ private:
   volum::build_b::StageMode mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
   bool mVolumAtlasPickingSupport = false;
   volum::build_b::RackUnit mVolumExpandedRackFx = volum::build_b::RackUnit::None;
-  volum::build_b::CompareHistory mVolumCompareHistory;
+  volum::build_b::DualCompareHistory mVolumCompareHistory;
   bool mVolumBootPlayRecallPending = false;
   int mVolumRackDragParam = -1;
   double mVolumRackDragNorm = 0.0;
+  int mVolumSheetDragParam = -1;
+  double mVolumSheetDragNorm = 0.0;
 
   struct VoLumBuildBKnobTriplet
   {

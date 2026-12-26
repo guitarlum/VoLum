@@ -1,20 +1,29 @@
 #pragma once
 
-// VoLumLiveRackControl.h -- Stationary 9-Module Horizontal Signal Board and
-// Stationary Studio Sculpt Console chrome for Entry B Round 4
-// (The Sonic Atlas & Studio Board).
+// VoLumLiveRackControl.h -- Stationary 9-Module Horizontal Signal Board
+// (VoLumLiveRackControl) and Stationary Studio Sculpt Console
+// (VoLumSculptConsoleControl) for Entry B Round 4 (The Sonic Atlas & Studio Board).
 //
 // Zero vertical jumping: all 8 PRE/POST pedal tiles and the center AMP bridge
 // tile stay locked at 100% invariant coordinates regardless of which unit is
 // selected in the Sculpt Console below.
 //
-// Performance: all 16 effect motif icons (8 small + 8 large, lit & dimmed) are
-// cached in NanoVG layers (StartLayer/EndLayer) with OnResize/OnRescale rebuild,
-// and SyncState() is strictly equality-gated for 0 idle repaints.
+// Performance architecture:
+//   - VoLumLiveRackControl spans ONLY boardBounds (786x84) and ignores
+//     sheetParams in SyncState(), so dragging non-headline Sculpt Console knobs
+//     never dirties the Signal Board. Unchanged rails, AMP tile, and pedal tiles
+//     are cached in NanoVG layers while an actively dragging tile draws directly
+//     (zero FBO churn during drags).
+//   - VoLumSculptConsoleControl spans ONLY consoleBounds (786x144), caches its
+//     entire backdrop + motif + identity bay in mConsoleLayer, and never dirties
+//     during knob or fader drags, so knob repaints blit mConsoleLayer in a
+//     single clipped quad.
+//   - Both controls are strictly equality-gated for 0 idle repaints.
 
 #include "VoLumBuildBChrome.h"
 #include "VoLumBuildBLayout.h"
 #include "VoLumColorHelpers.h"
+#include "VoLumKeyboardModel.h"
 #include "VoLumSecondPress.h"
 #include "VoLumTriptychMotifs.h"
 
@@ -33,10 +42,13 @@ struct SheetParamCell
   std::string value;
   float norm = 0.f; // [0..1] for visual brass level bar
   bool hasBar = true;
+  int paramIdx = -1; // real EParams index (-1 if none)
+  bool isDelayRouting = false; // Delay cell 5 combines kDelayPingPong + kDelaySync
 
   bool operator==(const SheetParamCell& o) const
   {
-    return label == o.label && value == o.value && std::fabs(norm - o.norm) < 1e-4f && hasBar == o.hasBar;
+    return label == o.label && value == o.value && std::fabs(norm - o.norm) < 1e-4f && hasBar == o.hasBar
+           && paramIdx == o.paramIdx && isDelayRouting == o.isDelayRouting;
   }
   bool operator!=(const SheetParamCell& o) const { return !(*this == o); }
 };
@@ -52,11 +64,15 @@ struct RackUnitState
   int sheetParamCount = 0;
   std::array<SheetParamCell, 6> sheetParams{};
 
-  bool operator==(const RackUnitState& o) const
+  bool BoardEquals(const RackUnitState& o) const
   {
     return active == o.active && modeIdx == o.modeIdx && captureLoaded == o.captureLoaded
-           && captureName == o.captureName && faderValue == o.faderValue && std::fabs(faderNorm - o.faderNorm) < 1e-4f
-           && sheetParamCount == o.sheetParamCount && sheetParams == o.sheetParams;
+           && captureName == o.captureName && faderValue == o.faderValue && std::fabs(faderNorm - o.faderNorm) < 1e-4f;
+  }
+
+  bool operator==(const RackUnitState& o) const
+  {
+    return BoardEquals(o) && sheetParamCount == o.sheetParamCount && sheetParams == o.sheetParams;
   }
   bool operator!=(const RackUnitState& o) const { return !(*this == o); }
 };
@@ -75,6 +91,18 @@ struct RackSnapshot
   std::string dualHeaderSummary;
   std::array<RackUnitState, kRackUnitCount> units{};
 
+  bool BoardEquals(const RackSnapshot& o) const
+  {
+    if (expanded != o.expanded || preLocked != o.preLocked || preDirty != o.preDirty || postLocked != o.postLocked
+        || postDirty != o.postDirty || dualActive != o.dualActive || supportFocused != o.supportFocused
+        || ampShortName != o.ampShortName || ampChCabSummary != o.ampChCabSummary)
+      return false;
+    for (size_t i = 0; i < kRackUnitCount; ++i)
+      if (!units[i].BoardEquals(o.units[i]))
+        return false;
+    return true;
+  }
+
   bool operator==(const RackSnapshot& o) const
   {
     return expanded == o.expanded && preLocked == o.preLocked && preDirty == o.preDirty && postLocked == o.postLocked
@@ -84,6 +112,42 @@ struct RackSnapshot
   }
   bool operator!=(const RackSnapshot& o) const { return !(*this == o); }
 };
+
+struct ConsoleSnapshot
+{
+  RackUnit expanded = RackUnit::None;
+  bool dualActive = false;
+  bool supportFocused = false;
+  bool focusedActive = false;
+  int focusedModeIdx = 0;
+  bool focusedCaptureLoaded = false;
+  std::string focusedCaptureName;
+
+  bool operator==(const ConsoleSnapshot& o) const
+  {
+    return expanded == o.expanded && dualActive == o.dualActive && supportFocused == o.supportFocused
+           && focusedActive == o.focusedActive && focusedModeIdx == o.focusedModeIdx
+           && focusedCaptureLoaded == o.focusedCaptureLoaded && focusedCaptureName == o.focusedCaptureName;
+  }
+  bool operator!=(const ConsoleSnapshot& o) const { return !(*this == o); }
+};
+
+inline ConsoleSnapshot MakeConsoleSnapshot(const RackSnapshot& rs)
+{
+  ConsoleSnapshot cs;
+  cs.expanded = rs.expanded;
+  cs.dualActive = rs.dualActive;
+  cs.supportFocused = rs.supportFocused;
+  if (IsValidRackUnit(rs.expanded))
+  {
+    const auto& st = rs.units[static_cast<size_t>(rs.expanded)];
+    cs.focusedActive = st.active;
+    cs.focusedModeIdx = st.modeIdx;
+    cs.focusedCaptureLoaded = st.captureLoaded;
+    cs.focusedCaptureName = st.captureName;
+  }
+  return cs;
+}
 
 inline EVoLumEffectFocus EffectFocusForRackUnit(RackUnit u)
 {
@@ -119,6 +183,9 @@ inline RackUnit RackUnitForEffectFocus(EVoLumEffectFocus f)
 
 } // namespace volum::build_b
 
+// ===========================================================================
+// Stationary 9-Module Horizontal Signal Board (boardBounds ONLY: 786x84)
+// ===========================================================================
 class VoLumLiveRackControl : public IControl
 {
 public:
@@ -131,6 +198,8 @@ public:
     std::function<void(bool isPre)> onToggleLock;
     std::function<void(bool isPre)> onStoreSection;
     std::function<void(volum::build_b::RackUnit unit, float deltaNorm, int phase)> onDragHeadline;
+    std::function<void(volum::build_b::RackUnit unit)> onResetHeadline;
+    std::function<void(volum::build_b::RackUnit unit, int steps, bool fine)> onWheelHeadline;
   };
 
   VoLumLiveRackControl(const IRECT& bounds, const volum::build_b::RackGeometry& geom, Callbacks cbs)
@@ -142,8 +211,33 @@ public:
 
   void SyncState(const volum::build_b::RackSnapshot& snap)
   {
-    if (mSnap == snap)
+    using namespace volum::build_b;
+    if (mSnap.BoardEquals(snap))
       return;
+
+    const bool oldAmpFocused = !IsValidRackUnit(mSnap.expanded);
+    const bool newAmpFocused = !IsValidRackUnit(snap.expanded);
+    if (mSnap.preLocked != snap.preLocked || mSnap.preDirty != snap.preDirty || mSnap.postLocked != snap.postLocked
+        || mSnap.postDirty != snap.postDirty || mSnap.dualActive != snap.dualActive || oldAmpFocused != newAmpFocused)
+      mRailsLayer = nullptr;
+
+    if (oldAmpFocused != newAmpFocused || mSnap.dualActive != snap.dualActive
+        || mSnap.supportFocused != snap.supportFocused || mSnap.ampShortName != snap.ampShortName
+        || mSnap.ampChCabSummary != snap.ampChCabSummary)
+      mAmpTileLayer = nullptr;
+
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      const auto u = static_cast<RackUnit>(i);
+      const bool focusChanged = ((mSnap.expanded == u) != (snap.expanded == u));
+      if (focusChanged || !mSnap.units[static_cast<size_t>(i)].BoardEquals(snap.units[static_cast<size_t>(i)]))
+      {
+        mUnitLayers[static_cast<size_t>(i)] = nullptr;
+        // Draw directly on live-changing fader frames (zero FBO churn during drags).
+        mUnitSkipCache[static_cast<size_t>(i)] = !focusChanged;
+      }
+    }
+
     mSnap = snap;
     mGeom.expandedUnit = snap.expanded;
     SetDirty(false);
@@ -151,32 +245,65 @@ public:
 
   const volum::build_b::RackGeometry& Geometry() const { return mGeom; }
 
-  void OnResize() override { InvalidateMotifLayers(); }
-  void OnRescale() override { InvalidateMotifLayers(); }
+  void OnResize() override { InvalidateBoardLayers(); }
+  void OnRescale() override { InvalidateBoardLayers(); }
 
   void Draw(IGraphics& g) override
   {
     using namespace volum::build_b;
 
-    // Build cached motif layers BEFORE drawing (never inside a clip).
-    EnsureLargeMotifLayer(g);
+    // 1. Section rails & signal arrows (cached; static during knob/fader drags)
+    if (!g.CheckLayer(mRailsLayer))
+    {
+      g.StartLayer(this, mRECT);
+      DrawSectionRail(g, true);
+      DrawAmpRail(g);
+      DrawSectionRail(g, false);
+      DrawSignalArrow(g, mGeom.unitRects[3].R, mGeom.ampTileRect.L, mGeom.ampTileRect.MH());
+      DrawSignalArrow(g, mGeom.ampTileRect.R, mGeom.unitRects[4].L, mGeom.ampTileRect.MH());
+      mRailsLayer = g.EndLayer();
+    }
 
-    // 1. Section headers above the Stationary 9-Module Signal Board
-    DrawSectionRail(g, true);
-    DrawAmpRail(g);
-    DrawSectionRail(g, false);
+    // 2. Center AMP core tile (cached; static during effect drags)
+    const IRECT ampR = mGeom.ampTileRect.As<IRECT>();
+    if (!g.CheckLayer(mAmpTileLayer))
+    {
+      g.StartLayer(this, ampR);
+      DrawAmpCoreTile(g);
+      mAmpTileLayer = g.EndLayer();
+    }
 
-    // 2. 4 PRE stationary tiles -> AMP core tile -> 4 POST stationary tiles
-    for (int i = 0; i < 4; ++i)
-      DrawEffectTile(g, static_cast<RackUnit>(i));
-    DrawSignalArrow(g, mGeom.unitRects[3].R, mGeom.ampTileRect.L, mGeom.ampTileRect.MH());
-    DrawAmpCoreTile(g);
-    DrawSignalArrow(g, mGeom.ampTileRect.R, mGeom.unitRects[4].L, mGeom.ampTileRect.MH());
-    for (int i = 4; i < 8; ++i)
-      DrawEffectTile(g, static_cast<RackUnit>(i));
+    // 3. Ensure cached layers for idle effect tiles (skip actively dragging unit)
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      const auto u = static_cast<RackUnit>(i);
+      if (mUnitSkipCache[static_cast<size_t>(i)] || mFaderDrag.unit == u)
+        continue;
+      if (!g.CheckLayer(mUnitLayers[static_cast<size_t>(i)]))
+      {
+        g.StartLayer(this, mGeom.unitRects[static_cast<size_t>(i)].As<IRECT>());
+        DrawEffectTile(g, u);
+        mUnitLayers[static_cast<size_t>(i)] = g.EndLayer();
+      }
+    }
 
-    // 3. Lower Stationary Studio Sculpt Console backdrop & left bay
-    DrawSculptConsole(g);
+    // 4. Composite all layers + direct-draw any actively moving tile
+    g.DrawLayer(mRailsLayer);
+    g.DrawLayer(mAmpTileLayer);
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      const auto u = static_cast<RackUnit>(i);
+      auto& lyr = mUnitLayers[static_cast<size_t>(i)];
+      if (!mUnitSkipCache[static_cast<size_t>(i)] && mFaderDrag.unit != u && lyr && g.CheckLayer(lyr))
+      {
+        g.DrawLayer(lyr);
+      }
+      else
+      {
+        DrawEffectTile(g, u);
+        mUnitSkipCache[static_cast<size_t>(i)] = false;
+      }
+    }
   }
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
@@ -185,6 +312,16 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
+
+    // Defensive: never allow a stale fader drag to leak into a subsequent click.
+    if (mFaderDrag.Active())
+    {
+      const RackUnit prev = mFaderDrag.unit;
+      DispatchFaderActions(mFaderDrag.CancelIfActive());
+      InvalidateUnitLayer(prev);
+      SetDirty(false);
+    }
+
     if (mod.R)
       return;
 
@@ -258,12 +395,9 @@ public:
       // 3. Direct draggable brass micro-fader for signature param (e.g., Delay Time / Reverb Mix)
       if (mGeom.faderRects[static_cast<size_t>(i)].Contains(x, y))
       {
-        mDragUnit = u;
-        mDragStartX = x;
-        mDragLastX = x;
-        mDragMoved = false;
-        if (mCbs.onDragHeadline)
-          mCbs.onDragHeadline(u, 0.f, 0);
+        DispatchFaderActions(mFaderDrag.OnFaderDown(u, x));
+        InvalidateUnitLayer(u, true);
+        SetDirty(false);
         return;
       }
 
@@ -272,77 +406,71 @@ public:
         mCbs.onFocusUnit(u);
       return;
     }
-
-    // Lower Sculpt Console left identity bay (when an effect is focused)
-    if (IsValidRackUnit(mSnap.expanded))
-    {
-      const RackUnit u = mSnap.expanded;
-      if (mGeom.fxPowerBtn.Contains(x, y))
-      {
-        if (mCbs.onToggleBypass)
-          mCbs.onToggleBypass(u);
-        return;
-      }
-      if (RackUnitHasCapturePicker(u))
-      {
-        if (mGeom.ConsoleCaptureBtnRect().Contains(x, y))
-        {
-          if (mCbs.onOpenCapture)
-            mCbs.onOpenCapture(u, mGeom.ConsoleCaptureBtnRect().As<IRECT>());
-          return;
-        }
-      }
-      else
-      {
-        const int modeCount = RackUnitModeCount(u);
-        for (int m = 0; m < modeCount; ++m)
-        {
-          if (mGeom.ConsoleModePillRect(u, m).Contains(x, y))
-          {
-            if (mCbs.onSelectMode)
-              mCbs.onSelectMode(u, m);
-            return;
-          }
-        }
-      }
-    }
   }
 
   void OnMouseDrag(float x, float, float, float, const IMouseMod& mod) override
   {
-    using namespace volum::build_b;
-    if (!IsValidRackUnit(mDragUnit))
+    if (!mFaderDrag.Active())
       return;
-    const float dx = x - mDragLastX;
-    if (std::fabs(x - mDragStartX) > 2.5f)
-      mDragMoved = true;
-    mDragLastX = x;
-    if (mDragMoved && std::fabs(dx) > 0.f && mCbs.onDragHeadline)
-    {
-      const float scale = (mod.S || mod.C) ? 0.002f : 0.008f;
-      mCbs.onDragHeadline(mDragUnit, dx * scale, 1);
-    }
+    DispatchFaderActions(mFaderDrag.OnFaderDrag(x, mod.S || mod.C));
   }
 
   void OnMouseUp(float, float, const IMouseMod&) override
   {
-    using namespace volum::build_b;
-    if (!IsValidRackUnit(mDragUnit))
+    if (!mFaderDrag.Active())
       return;
-    const RackUnit u = mDragUnit;
-    const bool moved = mDragMoved;
-    mDragUnit = RackUnit::None;
-    mDragMoved = false;
-    if (mCbs.onDragHeadline)
-      mCbs.onDragHeadline(u, 0.f, 2);
-    if (!moved && mCbs.onFocusUnit)
-      mCbs.onFocusUnit(u);
+    const auto u = mFaderDrag.unit;
+    DispatchFaderActions(mFaderDrag.OnMouseUp());
+    InvalidateUnitLayer(u);
+    SetDirty(false);
   }
 
   void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
   {
+    using namespace volum::build_b;
+
+    // Always terminate any pending micro-fader drag before handling double-click:
+    // IGraphics releases mouse capture after OnMouseDblClick without sending
+    // OnMouseUp, so leaving mFaderDrag active would hijack the very next click.
+    if (mFaderDrag.Active())
+    {
+      const RackUnit prev = mFaderDrag.unit;
+      DispatchFaderActions(mFaderDrag.CancelIfActive());
+      InvalidateUnitLayer(prev);
+      SetDirty(false);
+    }
+
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      if (mGeom.faderRects[static_cast<size_t>(i)].Contains(x, y))
+      {
+        (void)mSecondPress.Take();
+        const auto u = static_cast<RackUnit>(i);
+        DispatchFaderActions(mFaderDrag.OnFaderDblClick(u));
+        InvalidateUnitLayer(u);
+        if (auto* pGfx = GetUI())
+          pGfx->ReleaseMouseCapture();
+        SetDirty(false);
+        return;
+      }
+    }
+
     if (mSecondPress.Take())
       OnMouseDown(x, y, mod);
+  }
+
+  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
+  {
+    using namespace volum::build_b;
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      if (!mGeom.faderRects[static_cast<size_t>(i)].Contains(x, y))
+        continue;
+      const int steps = mWheel.OnDelta(static_cast<double>(d));
+      if (steps != 0 && mCbs.onWheelHeadline)
+        mCbs.onWheelHeadline(static_cast<RackUnit>(i), steps, mod.S || mod.C);
+      return;
+    }
   }
 
   void OnMouseOver(float x, float y, const IMouseMod&) override
@@ -350,7 +478,9 @@ public:
     const HoverTarget next = HitTest(x, y);
     if (next == mHover)
       return;
+    InvalidateForHover(mHover);
     mHover = next;
+    InvalidateForHover(mHover);
     UpdateTooltip();
     SetDirty(false);
   }
@@ -359,6 +489,7 @@ public:
   {
     if (mHover.kind != HoverKind::None)
     {
+      InvalidateForHover(mHover);
       mHover = {};
       SetTooltip("");
       SetDirty(false);
@@ -377,91 +508,95 @@ private:
     Bypass,
     ModeChip,
     Fader,
-    TileBody,
-    ConsolePower,
-    ConsoleModePill,
-    ConsoleCapture
+    TileBody
   };
 
   struct HoverTarget
   {
     HoverKind kind = HoverKind::None;
     int unit = -1;
-    int sub = -1;
-    bool operator==(const HoverTarget& o) const { return kind == o.kind && unit == o.unit && sub == o.sub; }
+    bool operator==(const HoverTarget& o) const { return kind == o.kind && unit == o.unit; }
   };
 
-  void InvalidateMotifLayers()
+  void DispatchFaderActions(const volum::build_b::TileFaderDragState::Actions& a)
   {
-    for (auto& pair : mLargeMotifLayers)
+    if (a.endEdit && mCbs.onDragHeadline)
+      mCbs.onDragHeadline(a.endedUnit, 0.f, 2);
+    if (a.beginEdit && mCbs.onDragHeadline)
+      mCbs.onDragHeadline(a.begunUnit, 0.f, 0);
+    if (a.applyDelta && mCbs.onDragHeadline)
+      mCbs.onDragHeadline(a.deltaUnit, a.deltaNorm, 1);
+    if (a.resetUnit && mCbs.onResetHeadline)
+      mCbs.onResetHeadline(a.resetTarget);
+    if (a.focusUnit && mCbs.onFocusUnit)
+      mCbs.onFocusUnit(a.focusTarget);
+  }
+
+  void InvalidateBoardLayers()
+  {
+    mRailsLayer = nullptr;
+    mAmpTileLayer = nullptr;
+    for (size_t i = 0; i < volum::build_b::kRackUnitCount; ++i)
     {
-      pair[0] = nullptr;
-      pair[1] = nullptr;
+      mUnitLayers[i] = nullptr;
+      mUnitSkipCache[i] = false;
     }
   }
 
-  void EnsureLargeMotifLayer(IGraphics& g)
+  void InvalidateUnitLayer(volum::build_b::RackUnit u, bool skipCache = false)
   {
-    using namespace volum::build_b;
-    if (!IsValidRackUnit(mSnap.expanded))
+    if (!volum::build_b::IsValidRackUnit(u))
       return;
-    const int idx = static_cast<int>(mSnap.expanded);
-    const auto& st = mSnap.units[static_cast<size_t>(idx)];
-    const bool dimmed = !st.active || (RackUnitHasCapturePicker(mSnap.expanded) && !st.captureLoaded);
-    const int slot = dimmed ? 1 : 0;
-    auto& lyr = mLargeMotifLayers[static_cast<size_t>(idx)][static_cast<size_t>(slot)];
-    if (g.CheckLayer(lyr))
-      return;
-    const IRECT r(0.f, 0.f, 56.f, 56.f);
-    g.StartLayer(this, r);
-    DrawEffectMotif(g, r, EffectFocusForRackUnit(mSnap.expanded), dimmed);
-    lyr = g.EndLayer();
+    const size_t idx = static_cast<size_t>(u);
+    mUnitLayers[idx] = nullptr;
+    mUnitSkipCache[idx] = skipCache;
+  }
+
+  void InvalidateForHover(const HoverTarget& h)
+  {
+    switch (h.kind)
+    {
+      case HoverKind::PreLock:
+      case HoverKind::PreStore:
+      case HoverKind::PostLock:
+      case HoverKind::PostStore: mRailsLayer = nullptr; break;
+      case HoverKind::AmpTile: mAmpTileLayer = nullptr; break;
+      case HoverKind::Bypass:
+      case HoverKind::ModeChip:
+      case HoverKind::Fader:
+      case HoverKind::TileBody:
+        if (h.unit >= 0 && h.unit < volum::build_b::kRackUnitCount)
+          mUnitLayers[static_cast<size_t>(h.unit)] = nullptr;
+        break;
+      default: break;
+    }
   }
 
   HoverTarget HitTest(float x, float y) const
   {
     using namespace volum::build_b;
     if (mGeom.preLockBtn.Contains(x, y))
-      return {HoverKind::PreLock, -1, -1};
+      return {HoverKind::PreLock, -1};
     if (mSnap.preLocked && mSnap.preDirty && mGeom.preStoreBtn.Contains(x, y))
-      return {HoverKind::PreStore, -1, -1};
+      return {HoverKind::PreStore, -1};
     if (mGeom.postLockBtn.Contains(x, y))
-      return {HoverKind::PostLock, -1, -1};
+      return {HoverKind::PostLock, -1};
     if (mSnap.postLocked && mSnap.postDirty && mGeom.postStoreBtn.Contains(x, y))
-      return {HoverKind::PostStore, -1, -1};
+      return {HoverKind::PostStore, -1};
     if (mGeom.ampTileRect.Contains(x, y))
-      return {HoverKind::AmpTile, -1, -1};
+      return {HoverKind::AmpTile, -1};
 
     for (int i = 0; i < kRackUnitCount; ++i)
     {
       if (!mGeom.unitRects[static_cast<size_t>(i)].Contains(x, y))
         continue;
       if (mGeom.bypassRects[static_cast<size_t>(i)].Contains(x, y))
-        return {HoverKind::Bypass, i, -1};
+        return {HoverKind::Bypass, i};
       if (mGeom.modeChipRects[static_cast<size_t>(i)].Contains(x, y))
-        return {HoverKind::ModeChip, i, -1};
+        return {HoverKind::ModeChip, i};
       if (mGeom.faderRects[static_cast<size_t>(i)].Contains(x, y))
-        return {HoverKind::Fader, i, -1};
-      return {HoverKind::TileBody, i, -1};
-    }
-
-    if (IsValidRackUnit(mSnap.expanded))
-    {
-      const RackUnit u = mSnap.expanded;
-      if (mGeom.fxPowerBtn.Contains(x, y))
-        return {HoverKind::ConsolePower, static_cast<int>(u), -1};
-      if (RackUnitHasCapturePicker(u))
-      {
-        if (mGeom.ConsoleCaptureBtnRect().Contains(x, y))
-          return {HoverKind::ConsoleCapture, static_cast<int>(u), -1};
-      }
-      else
-      {
-        const int n = RackUnitModeCount(u);
-        for (int m = 0; m < n; ++m)
-          if (mGeom.ConsoleModePillRect(u, m).Contains(x, y))
-            return {HoverKind::ConsoleModePill, static_cast<int>(u), m};
-      }
+        return {HoverKind::Fader, i};
+      return {HoverKind::TileBody, i};
     }
     return {};
   }
@@ -485,12 +620,9 @@ private:
         break;
       }
       case HoverKind::Fader:
-        SetTooltip("Drag horizontally to adjust primary control live; click to open full knobs below");
+        SetTooltip("Drag or scroll to adjust live \xC2\xB7 Double-click to reset \xC2\xB7 Click to open full knobs");
         break;
       case HoverKind::TileBody: SetTooltip("Focus effect in Sculpt Console below (stationary, no row shift)"); break;
-      case HoverKind::ConsolePower: SetTooltip("Toggle effect ON / BYPASS"); break;
-      case HoverKind::ConsoleModePill: SetTooltip("Switch effect mode"); break;
-      case HoverKind::ConsoleCapture: SetTooltip("Choose or manage NAM pedal capture"); break;
       default: SetTooltip(""); break;
     }
   }
@@ -564,10 +696,7 @@ private:
     g.DrawRoundRect(
       focused ? accent : (hovered ? VoLumColors::GOLD_DIM : VoLumColors::FRAME), r, 4.f, nullptr, focused ? 1.6f : 1.f);
     if (focused)
-    {
-      // Bottom indicator tab linking into Sculpt Console
       g.FillRect(accent, IRECT(r.L + 16.f, r.B - 3.f, r.R - 16.f, r.B));
-    }
 
     g.DrawText(
       IText(10.5f, focused ? VoLumColors::TEXT_BRIGHT : accent, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
@@ -657,7 +786,7 @@ private:
     }
     else
     {
-      chipText = "OPTICAL";
+      chipText = RackUnitCompBadgeLabel();
       chipInk = sounding ? VoLumColors::GOLD : VoLumColors::CREAM_DIM;
     }
 
@@ -669,7 +798,7 @@ private:
     g.DrawText(chipTxt, fitChip.c_str(), IRECT(chipR.L + 2.f, chipR.T + 1.f, chipR.R - 2.f, chipR.B));
 
     // 4. Directly draggable brass micro-fader + live value readout (>= 10pt)
-    const bool fadHov = (mHover.kind == HoverKind::Fader && mHover.unit == idx) || (mDragUnit == u);
+    const bool fadHov = (mHover.kind == HoverKind::Fader && mHover.unit == idx) || (mFaderDrag.unit == u);
     DrawInsetWell(g, fadR, 2.5f);
     const float fillW = std::clamp(st.faderNorm, 0.f, 1.f) * std::max(0.f, fadR.W() - 2.f);
     if (fillW > 1.f)
@@ -686,7 +815,216 @@ private:
     g.DrawText(valTxt, fitVal.c_str(), IRECT(fadR.L + 2.f, fadR.T + 0.5f, fadR.R - 2.f, fadR.B));
   }
 
-  void DrawSculptConsole(IGraphics& g)
+  volum::build_b::RackGeometry mGeom;
+  volum::build_b::RackSnapshot mSnap;
+  Callbacks mCbs;
+  HoverTarget mHover{};
+  volum::build_b::TileFaderDragState mFaderDrag{};
+  volum::keyboard::WheelAccumulator mWheel{};
+  ILayerPtr mRailsLayer;
+  ILayerPtr mAmpTileLayer;
+  std::array<ILayerPtr, volum::build_b::kRackUnitCount> mUnitLayers{};
+  std::array<bool, volum::build_b::kRackUnitCount> mUnitSkipCache{};
+  std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mChipMemos{};
+  std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mValMemos{};
+  volum::textfit::Memo mAmpNameMemo;
+  volum::textfit::Memo mAmpCabMemo;
+  volum::ui::SecondPressGate mSecondPress;
+};
+
+// ===========================================================================
+// Stationary Studio Sculpt Console Chrome (consoleBounds ONLY: 786x144)
+// Layer-cached in mConsoleLayer so knob drags on top of it pay a single blit.
+// ===========================================================================
+class VoLumSculptConsoleControl : public IControl
+{
+public:
+  struct Callbacks
+  {
+    std::function<void(volum::build_b::RackUnit unit)> onToggleBypass;
+    std::function<void(volum::build_b::RackUnit unit, int modeIdx)> onSelectMode;
+    std::function<void(volum::build_b::RackUnit unit, const IRECT& anchor)> onOpenCapture;
+  };
+
+  VoLumSculptConsoleControl(const IRECT& bounds, const volum::build_b::RackGeometry& geom, Callbacks cbs)
+  : IControl(bounds)
+  , mGeom(geom)
+  , mCbs(std::move(cbs))
+  {
+  }
+
+  void SyncState(const volum::build_b::ConsoleSnapshot& snap)
+  {
+    if (mSnap == snap)
+      return;
+    mSnap = snap;
+    mGeom.expandedUnit = snap.expanded;
+    mConsoleLayer = nullptr;
+    SetDirty(false);
+  }
+
+  void OnResize() override { InvalidateLayers(); }
+  void OnRescale() override { InvalidateLayers(); }
+
+  void Draw(IGraphics& g) override
+  {
+    if (!g.CheckLayer(mConsoleLayer))
+    {
+      EnsureLargeMotifLayer(g);
+      g.StartLayer(this, mRECT);
+      DrawConsoleContents(g);
+      mConsoleLayer = g.EndLayer();
+    }
+    g.DrawLayer(mConsoleLayer);
+  }
+
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    using namespace volum::build_b;
+    const auto pressed = mSecondPress.Press();
+    (void)pressed;
+    ClearVoLumKnobSelection(this);
+    if (mod.R || !IsValidRackUnit(mSnap.expanded))
+      return;
+
+    const RackUnit u = mSnap.expanded;
+    if (mGeom.fxPowerBtn.Contains(x, y))
+    {
+      if (mCbs.onToggleBypass)
+        mCbs.onToggleBypass(u);
+      return;
+    }
+    if (RackUnitHasCapturePicker(u))
+    {
+      if (mGeom.ConsoleCaptureBtnRect().Contains(x, y))
+      {
+        if (mCbs.onOpenCapture)
+          mCbs.onOpenCapture(u, mGeom.ConsoleCaptureBtnRect().As<IRECT>());
+        return;
+      }
+    }
+    else
+    {
+      const int modeCount = RackUnitModeCount(u);
+      for (int m = 0; m < modeCount; ++m)
+      {
+        if (mGeom.ConsoleModePillRect(u, m).Contains(x, y))
+        {
+          if (mCbs.onSelectMode)
+            mCbs.onSelectMode(u, m);
+          return;
+        }
+      }
+    }
+  }
+
+  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
+  {
+    if (mSecondPress.Take())
+      OnMouseDown(x, y, mod);
+  }
+
+  void OnMouseOver(float x, float y, const IMouseMod&) override
+  {
+    const HoverTarget next = HitTest(x, y);
+    if (next == mHover)
+      return;
+    mHover = next;
+    mConsoleLayer = nullptr;
+    UpdateTooltip();
+    SetDirty(false);
+  }
+
+  void OnMouseOut() override
+  {
+    if (mHover.kind != HoverKind::None)
+    {
+      mHover = {};
+      mConsoleLayer = nullptr;
+      SetTooltip("");
+      SetDirty(false);
+    }
+  }
+
+private:
+  enum class HoverKind
+  {
+    None,
+    ConsolePower,
+    ConsoleModePill,
+    ConsoleCapture
+  };
+
+  struct HoverTarget
+  {
+    HoverKind kind = HoverKind::None;
+    int sub = -1;
+    bool operator==(const HoverTarget& o) const { return kind == o.kind && sub == o.sub; }
+  };
+
+  void InvalidateLayers()
+  {
+    mConsoleLayer = nullptr;
+    for (auto& pair : mLargeMotifLayers)
+    {
+      pair[0] = nullptr;
+      pair[1] = nullptr;
+    }
+  }
+
+  void EnsureLargeMotifLayer(IGraphics& g)
+  {
+    using namespace volum::build_b;
+    if (!IsValidRackUnit(mSnap.expanded))
+      return;
+    const int idx = static_cast<int>(mSnap.expanded);
+    const bool dimmed =
+      !mSnap.focusedActive || (RackUnitHasCapturePicker(mSnap.expanded) && !mSnap.focusedCaptureLoaded);
+    const int slot = dimmed ? 1 : 0;
+    auto& lyr = mLargeMotifLayers[static_cast<size_t>(idx)][static_cast<size_t>(slot)];
+    if (g.CheckLayer(lyr))
+      return;
+    const IRECT r(0.f, 0.f, 56.f, 56.f);
+    g.StartLayer(this, r);
+    DrawEffectMotif(g, r, EffectFocusForRackUnit(mSnap.expanded), dimmed);
+    lyr = g.EndLayer();
+  }
+
+  HoverTarget HitTest(float x, float y) const
+  {
+    using namespace volum::build_b;
+    if (!IsValidRackUnit(mSnap.expanded))
+      return {};
+    const RackUnit u = mSnap.expanded;
+    if (mGeom.fxPowerBtn.Contains(x, y))
+      return {HoverKind::ConsolePower, -1};
+    if (RackUnitHasCapturePicker(u))
+    {
+      if (mGeom.ConsoleCaptureBtnRect().Contains(x, y))
+        return {HoverKind::ConsoleCapture, -1};
+    }
+    else
+    {
+      const int n = RackUnitModeCount(u);
+      for (int m = 0; m < n; ++m)
+        if (mGeom.ConsoleModePillRect(u, m).Contains(x, y))
+          return {HoverKind::ConsoleModePill, m};
+    }
+    return {};
+  }
+
+  void UpdateTooltip()
+  {
+    switch (mHover.kind)
+    {
+      case HoverKind::ConsolePower: SetTooltip("Toggle effect ON / BYPASS"); break;
+      case HoverKind::ConsoleModePill: SetTooltip("Switch effect mode"); break;
+      case HoverKind::ConsoleCapture: SetTooltip("Choose or manage NAM pedal capture"); break;
+      default: SetTooltip(""); break;
+    }
+  }
+
+  void DrawConsoleContents(IGraphics& g)
   {
     using namespace volum::build_b;
     const IRECT c = mGeom.consoleBounds.As<IRECT>();
@@ -703,14 +1041,10 @@ private:
 
     if (isAmp)
     {
-      // Vertical divider separating CH/Cab/Switches bay (left) from 6-knob console strip (right)
       const float divX = c.L + 345.f;
       g.DrawLine(VoLumColors::DIVIDER, divX, c.T + 10.f, divX, c.B - 10.f);
-
-      // Subtle section divider above NG / EQ switches
       g.DrawLine(VoLumColors::DIVIDER, c.L + 14.f, c.B - 48.f, divX - 10.f, c.B - 48.f);
 
-      // Console strip header above the 6 AMP knobs
       const IRECT hdr(divX + 10.f, c.T + 7.f, c.R - 12.f, c.T + 23.f);
       const char* stripTitle = supFocus ? "SUPPORT AMP TONE STACK  \xC2\xB7  GAIN & EQ"
                                         : (mSnap.dualActive ? "MAIN AMP TONE STACK  \xC2\xB7  GAIN & EQ"
@@ -722,18 +1056,15 @@ private:
       return;
     }
 
-    // Effect Sculpt Console: left identity + cached large motif + power + direct mode pills / capture picker
     const RackUnit u = mSnap.expanded;
     const int idx = static_cast<int>(u);
-    const auto& st = mSnap.units[static_cast<size_t>(idx)];
     const bool isNam = RackUnitHasCapturePicker(u);
-    const bool armedEmpty = isNam && st.active && !st.captureLoaded;
-    const bool sounding = isNam ? (st.active && st.captureLoaded) : st.active;
+    const bool armedEmpty = isNam && mSnap.focusedActive && !mSnap.focusedCaptureLoaded;
+    const bool sounding = isNam ? (mSnap.focusedActive && mSnap.focusedCaptureLoaded) : mSnap.focusedActive;
 
     const float divX = mGeom.fxIdentityBay.R + 5.f;
     g.DrawLine(VoLumColors::DIVIDER, divX, c.T + 10.f, divX, c.B - 10.f);
 
-    // Cached 56x56 effect motif inside recessed well
     const IRECT motifR = mGeom.fxMotifRect.As<IRECT>();
     DrawInsetWell(g, motifR, 4.f);
     g.DrawRoundRect(sounding ? VoLumColors::GOLD_DIM : VoLumColors::FRAME, motifR, 4.f, nullptr, 1.f);
@@ -742,42 +1073,39 @@ private:
     if (lyr && g.CheckLayer(lyr))
       g.DrawFittedLayer(lyr, motifR.GetPadded(-3.f), nullptr);
 
-    // Effect Title
     const IRECT titleR = mGeom.fxTitleRect.As<IRECT>();
     g.DrawText(
       IText(14.f, sounding ? VoLumColors::GOLD : VoLumColors::CREAM, "Josefin-Bold", EAlign::Near, EVAlign::Middle),
       RackUnitName(u), titleR);
 
-    // Tactile Power Toggle Button
     const IRECT pwrR = mGeom.fxPowerBtn.As<IRECT>();
     const bool pwrHov = (mHover.kind == HoverKind::ConsolePower);
-    g.FillRoundRect(
-      armedEmpty ? IColor(68, 232, 168, 92)
-                 : (st.active ? VoLumColors::SEL_BG : (pwrHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK)),
-      pwrR, 3.f);
-    g.DrawRoundRect(armedEmpty
-                      ? VoLumColors::AMBER
-                      : (st.active ? VoLumColors::GOLD : (pwrHov ? VoLumColors::GOLD_DIM : VoLumColors::FRAME)),
-                    pwrR, 3.f, nullptr, (st.active || pwrHov) ? 1.25f : 1.f);
-    g.FillCircle(armedEmpty ? VoLumColors::AMBER : (st.active ? VoLumColors::GOLD : IColor(72, 200, 162, 78)),
+    g.FillRoundRect(armedEmpty ? IColor(68, 232, 168, 92)
+                               : (mSnap.focusedActive ? VoLumColors::SEL_BG
+                                                      : (pwrHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK)),
+                    pwrR, 3.f);
+    g.DrawRoundRect(
+      armedEmpty ? VoLumColors::AMBER
+                 : (mSnap.focusedActive ? VoLumColors::GOLD : (pwrHov ? VoLumColors::GOLD_DIM : VoLumColors::FRAME)),
+      pwrR, 3.f, nullptr, (mSnap.focusedActive || pwrHov) ? 1.25f : 1.f);
+    g.FillCircle(armedEmpty ? VoLumColors::AMBER : (mSnap.focusedActive ? VoLumColors::GOLD : IColor(72, 200, 162, 78)),
                  pwrR.L + 13.f, pwrR.MH(), 3.6f);
-    g.DrawText(IText(10.5f, st.active ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
+    g.DrawText(IText(10.5f, mSnap.focusedActive ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
                      EAlign::Center, EVAlign::Middle),
-               armedEmpty ? "EMPTY" : (st.active ? "ACTIVE" : "BYPASS"),
+               armedEmpty ? "EMPTY" : (mSnap.focusedActive ? "ACTIVE" : "BYPASS"),
                IRECT(pwrR.L + 16.f, pwrR.T + 1.f, pwrR.R - 4.f, pwrR.B));
 
-    // Bottom of left identity bay: Direct 1-click Mode Pills (SSOT AmberPicker) OR Capture Picker
     const IRECT modeArea = mGeom.fxModeArea.As<IRECT>();
     if (isNam)
     {
       const bool capHov = (mHover.kind == HoverKind::ConsoleCapture);
       g.FillRoundRect(capHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK, modeArea, 3.f);
       g.DrawRoundRect(
-        capHov ? VoLumColors::GOLD : (st.captureLoaded ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::FRAME), modeArea,
-        3.f, nullptr, capHov ? 1.25f : 1.f);
-      const std::string lbl = st.captureLoaded ? st.captureName : "Choose NAM capture...";
-      const IText capTxt(10.5f, st.captureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
-                         EAlign::Near, EVAlign::Middle);
+        capHov ? VoLumColors::GOLD : (mSnap.focusedCaptureLoaded ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::FRAME),
+        modeArea, 3.f, nullptr, capHov ? 1.25f : 1.f);
+      const std::string lbl = mSnap.focusedCaptureLoaded ? mSnap.focusedCaptureName : "Choose NAM capture...";
+      const IText capTxt(10.5f, mSnap.focusedCaptureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM,
+                         "Josefin-Bold", EAlign::Near, EVAlign::Middle);
       const std::string fitCap = FitTextToWidth(mConsoleCapMemo, g, capTxt, lbl.c_str(), modeArea.W() - 24.f);
       g.DrawText(capTxt, fitCap.c_str(), IRECT(modeArea.L + 8.f, modeArea.T + 1.f, modeArea.R - 18.f, modeArea.B));
       volum::build_b::glyphs::DrawChevron(
@@ -791,7 +1119,7 @@ private:
         for (int m = 0; m < modeCount; ++m)
         {
           const IRECT pr = mGeom.ConsoleModePillRect(u, m).As<IRECT>();
-          const bool active = (st.modeIdx == m);
+          const bool active = (mSnap.focusedModeIdx == m);
           const bool hov = (mHover.kind == HoverKind::ConsoleModePill && mHover.sub == m);
           DrawVoLumSelection(g, pr, active, hov, VoLumSelectionStyle::AmberPicker, 3.f, 0.f);
           if (!active)
@@ -810,18 +1138,11 @@ private:
   }
 
   volum::build_b::RackGeometry mGeom;
-  volum::build_b::RackSnapshot mSnap;
+  volum::build_b::ConsoleSnapshot mSnap;
   Callbacks mCbs;
   HoverTarget mHover{};
-  volum::build_b::RackUnit mDragUnit = volum::build_b::RackUnit::None;
-  float mDragStartX = 0.f;
-  float mDragLastX = 0.f;
-  bool mDragMoved = false;
+  ILayerPtr mConsoleLayer;
   std::array<std::array<ILayerPtr, 2>, volum::build_b::kRackUnitCount> mLargeMotifLayers{};
-  std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mChipMemos{};
-  std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mValMemos{};
-  volum::textfit::Memo mAmpNameMemo;
-  volum::textfit::Memo mAmpCabMemo;
   volum::textfit::Memo mConsoleCapMemo;
   volum::ui::SecondPressGate mSecondPress;
 };

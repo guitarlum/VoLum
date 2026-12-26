@@ -297,8 +297,9 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
   mVolumAmpIdx = ampIdx;
   mVolumCustomMainIdx = -1; // back on a factory amp
   mVolumCustomMainId.clear();
-  mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Factory(ampIdx));
+  mVolumCompareHistory.OnMainSelected(volum::build_b::AmpRef::Factory(ampIdx));
   _VolumRestoreFromSettings(ampIdx);
+  _VolumInitSupportCompareFromLiveState();
   _VolumRefreshChannels();
   mVolumNeedsLoad.store(true);
 #ifdef APP_API
@@ -374,13 +375,14 @@ void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
   mVolumCustomMainIdx = customIdx;
   mVolumCustomMainId = volum::custom::CustomAmpIdAt(customIdx);
   if (!mVolumCustomMainId.empty())
-    mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Custom(mVolumCustomMainId));
+    mVolumCompareHistory.OnMainSelected(volum::build_b::AmpRef::Custom(mVolumCustomMainId));
   // Point the preset bank at this custom amp's owner key and drop any recalled
   // preset carried over from the previous amp.
   _VolumSyncPresetOwner();
   const std::string ampId = volum::custom::CustomAmpIdAt(customIdx);
   if (!ampId.empty())
     _VolumApplyAmpSettings(_VolumCustomScene(ampId));
+  _VolumInitSupportCompareFromLiveState();
 
   auto* pGfx = GetUI();
   if (!pGfx)

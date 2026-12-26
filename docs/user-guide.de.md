@@ -30,42 +30,50 @@ VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **
 
 1. **Gitarre anschließen.** Öffne in der Standalone-App die Einstellungen (das Zahnrad oben rechts), bleib auf **SIGNAL** und klicke **Audio & MIDI devices...**. Wähle dein Audio-Interface, einen Mono-Eingang für die Gitarre und deine Ausgänge. In einer DAW legst du VoLum auf eine Spur, die deine Gitarre aufnimmt.
 2. **Spielen.** VoLum öffnet in PLAY, fünf Sounds liegen schon auf den Programmen 0 bis 4. Klicke einen an oder schalte mit den Pfeiltasten oder einem MIDI-Fußcontroller durch.
-3. **Sound anpassen.** Klicke den Schalter oben rechts oder drücke **P**, um BUILD zu öffnen. Beim ersten Mal zeigt ein Hinweis **Tweak your sound** darauf. Wähle einen Amp in der linken Liste, dann Kanal und Cab.
-4. **Pedale und Effekte hinzufügen.** Klicke **PRE** für Pedale vor dem Amp, **POST** für Chorus, Delay, Reverb und Tremolo.
-5. **Sound speichern.** Drücke **Strg+S**, gib einen Namen ein und drücke Enter. Zurück in PLAY legt **+ Add this sound** ihn auf die nächste freie Programmnummer.
+3. **Sound anpassen.** Klicke den Schalter oben rechts oder drücke **P**, um BUILD zu öffnen. Beim ersten Mal zeigt ein Hinweis **Tweak your sound** darauf. Wähle einen Amp auf dem **Sonic Atlas**, dann Kanal und Cab in der **Sculpt Console** darunter.
+4. **Pedale und Effekte hinzufügen.** Alle PRE-Pedale und POST-Effekte liegen ständig griffbereit auf dem **Signal Board** in der Mitte — klicke die LED einer Kachel zum Einschalten, ziehe ihren Mikro-Fader für schnelle Anpassungen oder klicke die Kachel an, um unten alle Regler einzustellen.
+5. **Sound speichern.** Drücke **Strg+S** (oder klicke das Speichern-Symbol in der Preset-Leiste), gib einen Namen ein und drücke Enter. Zurück in PLAY legt **+ Add this sound** ihn auf die nächste freie Programmnummer.
 
 ## Die BUILD-Ansicht
 
 ![VoLum BUILD-Ansicht](user-guide-main.png)
 
-In BUILD baust du einen Sound.
+In BUILD baust du deinen Sound in drei festen Ebenen, die beim Pedalwechsel nie springen:
 
-1. **Amp-Liste:** die 15 mitgelieferten Amps, darunter deine eigenen unter **CUSTOM**.
-2. **Amp-Panel:** der Amp, den du bearbeitest. Mit Dual Amp teilt es sich in **MAIN** und **SUPPORT**.
-3. **Kanal- und Cab-Reihe.**
-4. **Reglerzeile:** die Regler des gewählten Amps, Pedals oder Effekts.
-5. **PRE | AMP | POST-Leiste:** öffnet immer einen Bereich (oder drücke `1`, `2`, `3`).
-6. **Master-Feld (unten rechts):** globaler **MASTER**-Fader (+6 bis −40 dB / OFF) über zwei Live-Stereo-OUT-Metern, mit einer **MUTE**-Taste, die sich die Fader-Position merkt (schaltet das Gitarren-Rig stumm, während das Metronom hörbar bleibt). Ein Doppelklick springt zurück auf `0.0 dB` (Unity); Ziehen mit `Shift` oder `Strg` stellt fein ein. Der Master ist global und wird nie in Presets gespeichert, sodass deine Abhörlautstärke beim Amp- oder Preset-Wechsel gleich bleibt.
-7. **Toolbar (oben rechts):** PLAY/BUILD-Umschalter, Tuner, Metronom und Einstellungen.
+1. **Kopfzeile:**
+   - **Ansichts-Umschalter (`ATLAS | RIG SHEET | VAULT`):** wechselt die obere Bühne zwischen dem 2D-Sonic-Atlas, dem vollständigen 38-Parameter-Studio-Rig-Sheet und deinem Custom-Amp-Vault.
+   - **Benannter `A/B`-Vergleich:** springt direkt zwischen deinen zuletzt besuchten Amps (oder deinen gepinnten **A**- und **B**-Amps). Bei Dual Amp mit fokussiertem **SUPPORT** vergleicht `A/B` die SUPPORT-Amps unabhängig, ohne MAIN zu verändern oder Dual Amp abzuschalten.
+   - **Preset-Leiste:** `<` und `>` schalten Presets durch; das Speichern-Symbol sichert Änderungen; **(unsaved)** bleibt auch bei langen Preset-Namen sichtbar.
+   - **Toolbar (oben rechts):** PLAY/BUILD-Umschalter, Tuner, Metronom und Einstellungen.
+2. **Obere Bühne — 2D-Sonic-Atlas, Live-Hero & interaktives Dossier:**
+   - **Sonic Atlas (links):** ordnet alle 15 mitgelieferten Amps auf zwei musikalischen Achsen an (**CLEAN ← GAIN → HIGH GAIN** waagerecht, **WARM & VINTAGE ↕ TIGHT & MODERN HI-GAIN** senkrecht). Fährst du mit der Maus über einen Stern, zeigt das Dossier sofort Charakter und Beschreibung, ohne deinen laufenden Sound zu unterbrechen; ein Klick lädt den Amp.
+   - **Live-Hero & Dossier (rechts):** zeigt das Fraktal-Motiv des aktiven Amps (bei Dual Amp geteilt in **MAIN** und **SUPPORT**), eine 5-Punkte-Gain-Anzeige sowie Direkt-Tasten für **PIN A**, **PIN B**, **CUSTOM (N)** (öffnet den Vault) und **+ NEW**.
+3. **Mittleres Band — Festes 9-Modul-Signal-Board:** zeigt den gesamten Signalweg von links nach rechts: **`PRE CHAIN [ PITCH | COMP | NAM 1 | NAM 2 ] → AMP CORE → POST CHAIN [ CHORUS | DELAY | REVERB | TREM ]`**. Jede Effektkachel trägt eine Power-LED, einen Modus- bzw. Capture-Chip (`FET` bei COMP, 1-Klick-Capture-Menü bei NAM 1/2) und einen direkt ziehbaren Mikro-Fader für den Hauptparameter (Ziehen, Mausrad, `Shift` für feine Schritte, Doppelklick zum Zurücksetzen).
+4. **Unteres Band — Studio Sculpt Console:** bleibt fest unter dem Signal-Board stehen. Bei fokussiertem **AMP CORE** liegen dort Kanalwahl, Cab-/IR-Reihe, **NOISE GATE** / **EQ** und alle sechs Amp-Regler in einer waagerechten Reihe. Klicke eine Pedalkachel (oder drücke `1` / `3`), um Motiv, Power-Taste, Modi und alle Regler dieses Pedals zu öffnen, ohne das Board darüber zu verschieben.
+5. **Rechte Signal- & Master-Leiste:** Live-**IN**-Meter, **PRE / AMP / POST**-Signalfluss-Anzeigen (zählen nur tatsächlich klingende Pedale), die zentrale **HOLD PEDALS**-Sperre und der globale **MASTER**-Fader (+6 bis −40 dB / OFF) über zwei Live-Stereo-OUT-Metern, mit einer **MUTE**-Taste, die sich die Fader-Position merkt (schaltet das Gitarren-Rig stumm, während das Metronom hörbar bleibt). Ein Doppelklick springt zurück auf `0.0 dB` (Unity); Ziehen mit `Shift` oder `Strg` stellt fein ein. Der Master ist global und wird nie in Presets gespeichert, sodass deine Abhörlautstärke beim Amp- oder Preset-Wechsel gleich bleibt.
 
-Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets.
+**Regler & Fader:** ziehen oder Mausrad (`Shift` für feine Schritte). Ein Doppelklick setzt Regler, Kachel-Mikro-Fader oder Rig-Sheet-Zellen auf den Standardwert zurück. Pedal- und Effektregler bleiben auch bei ausgeschaltetem Pedal bedienbar.
 
-**Regler:** ziehen oder Mausrad. Doppelklick setzt einen Regler zurück. Pedal- und Effektregler bleiben auch bei ausgeschaltetem Pedal bedienbar.
+### Studio Rig Sheet (Alle 8 Effekte gleichzeitig)
+
+![VoLum Studio Rig Sheet](user-guide-rig-sheet.png)
+
+Ein Klick auf **RIG SHEET** in der Kopfzeile zeigt alle acht PRE- und POST-Effekte mit sämtlichen 38+ Haupt- und Nebenparametern gleichzeitig auf der oberen Bühne. Jede Parameter-Zelle ist direkt bedienbar: waagerecht oder senkrecht ziehen (`Shift` für feine Schritte), mit dem Mausrad drehen, Umschalt-Zellen (**TRACK**, **VOICE**, **SYNC**, **ROUTING**) per Klick durchschalten, Bypass-LEDs und Modus-Tasten direkt bedienen und per Doppelklick auf den Standardwert zurücksetzen. **BACK TO ATLAS** (oder **ATLAS**) führt zurück zur Karte.
 
 ### Jeder Amp merkt sich sein Rig
 
 VoLum merkt sich Cab, Kanal, Regler, PRE-Pedale, POST-Effekte und Dual Amp für jeden Amp getrennt. Wechselst du zu einem Amp zurück, ist alles so, wie du es verlassen hast.
 
-Willst du beim Ausprobieren verschiedener Amps dieselben Pedale oder Effekte behalten, klicke das **Schloss** in der PRE- oder POST-Kopfzeile. Weichen die gesperrten Pedale von dem ab, was dieser Amp gespeichert hat, erscheint ein **Store**-Pfeil; ein Klick speichert sie für diesen Amp. Entsperren bringt die eigenen Pedale des Amps zurück. Der Wechsel zu PLAY behält, was du hörst: VoLum speichert den gesperrten Bereich für den aktuellen Amp und entsperrt.
+Willst du beim Ausprobieren verschiedener Amps auf dem Sonic Atlas dieselben Pedale oder Effekte behalten, klicke **HOLD PEDALS** rechts in der Signal-Leiste (sperrt PRE und POST gemeinsam) oder **LOCK** in der **PRE CHAIN**- bzw. **POST CHAIN**-Leiste einzeln. Weichen die gesperrten Pedale von dem ab, was dieser Amp gespeichert hat, erscheint **STORE**; ein Klick speichert sie für diesen Amp. Entsperren bringt die eigenen Pedale des Amps zurück. Der Wechsel zu PLAY behält, was du hörst: VoLum speichert den gesperrten Bereich für den aktuellen Amp und entsperrt.
 
 ## Amps und Cabs
 
-Wähle einen Amp in der linken Liste oder drücke `Up` / `Down`. Zur Orientierung:
+Wähle einen der 15 mitgelieferten Amps direkt auf dem **Sonic Atlas**, wechsle für eigene Amps in den **VAULT** oder drücke `Up` / `Down`. Mit **A/B** in der Kopfzeile wechselst du zwischen deinen letzten beiden Amps, und mit **PIN A** / **PIN B** im Dossier hältst du ein Vergleichspaar beim Stöbern fest (erneuter Klick löst den Pin). Die vier Quadranten des Atlas ordnen die Amps nach Gain und Charakter:
 
-- **Clean, Blues und Boutique:** Sebago Texas Flood (eine Pedal-Plattform im Stil des Dumble Steel String Singer), THC Sunset, Bad Cat Mini Cat.
-- **Vintage und Classic-Rock-Crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
-- **Modern und High Gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
-- **Allrounder:** Der Ampete One vereint eine amerikanische und eine britische Stimme in einem Amp.
+- **Clean & Chime:** Sebago Texas Flood (eine Pedal-Plattform im Stil des Dumble Steel String Singer), THC Sunset, Bad Cat Mini Cat, Ampete One (amerikanische und britische Stimme in einem Amp).
+- **Warm & Vintage:** Orange ORS100, Orange OD120.
+- **Crunch & Vintage Roar:** Marshall JMP 2203, Marshall 2204.
+- **Tight & Modern Hi-Gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
 
 **Kanäle:** jeder Amp hat zwei bis sechs Kanäle, einen pro aufgenommener Gain-Einstellung.
 
@@ -79,7 +87,7 @@ Alle mitgelieferten Amps, Cabs und PRE-Pedale sind NAM-A2-Captures. Kommt dein R
 
 ![VoLum PRE-Bereich](user-guide-pre.png)
 
-PRE-Pedale liegen vor dem Amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Klicke **PRE** (oder drücke `1`), klicke eine Pedalkarte an, schalte sie mit ihrer LED ein (oder `Space`; `B` im Plug-in) und stell sie in der Reglerzeile ein.
+PRE-Pedale liegen vor dem Amp auf der linken Hälfte des Signal-Boards: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Schalte sie über ihre Kachel-LED ein (oder `1` und `Space`; `B` im Plug-in), bediene ihren Mikro-Fader direkt auf der Kachel oder klicke den Kachelnamen an, um unten in der **Sculpt Console** alle Regler einzustellen.
 
 ### Pitch
 
@@ -94,13 +102,13 @@ Wähle **TRANSPOSE** oder **OCTAVER** (Standard).
 
 ### Kompressor
 
-**COMP** gleicht dein Anschlagen aus. **INPUT** stellt ein, wie stark er komprimiert, **ATTACK** und **RELEASE**, wie schnell er zupackt und loslässt, **OUTPUT** den Pegel.
+**COMP** (`FET` — 1176 FET Studio Compressor) gleicht dein Anschlagen aus. **INPUT** stellt ein, wie stark er komprimiert, **ATTACK** und **RELEASE**, wie schnell er zupackt und loslässt, **OUTPUT** den Pegel.
 
 ### NAM-Pedale
 
 ![VoLum Menü für PRE-Pedal-Captures](user-guide-pre-pedal.png)
 
-**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Ein Klick auf eine leere Karte öffnet die Auswahl; bei einer belegten Karte wählt der erste Klick sie aus und der zweite wechselt das Pedal. Deine eigenen Pedale stehen unter **CUSTOM**.
+**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Ein Klick auf den Capture-Chip der Signal-Board-Kachel (oder die Capture-Taste in der Sculpt Console / im Rig Sheet) öffnet direkt die Auswahl. Deine eigenen Pedale stehen unter **CUSTOM**.
 
 Gute Startpunkte: Nuke, Bender, Myth oder Mash für Clean-Amps, Revival Drive an der Grenze zur Verzerrung, Klon, TS, TS+ oder Fatbee für Mid und High Gain.
 
@@ -110,7 +118,7 @@ Die Regler sind **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** und **LEVEL*
 
 ![VoLum POST-Bereich](user-guide-post.png)
 
-POST-Effekte liegen hinter dem Amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Klicke **POST** (oder drücke `3`), klicke eine Effektkarte an, schalte sie mit ihrer LED ein (oder `Space`; `B` im Plug-in), wähle dann einen Modus und stell die Regler ein. Jeder Modus merkt sich seine eigenen Reglerstellungen.
+POST-Effekte liegen hinter dem Amp auf der rechten Hälfte des Signal-Boards: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Schalte jeden Effekt über seine Kachel-LED ein (oder `3` und `Space`; `B` im Plug-in), wechsle den Modus oder ziehe den Mikro-Fader direkt auf dem Board, oder klicke die Kachel für alle Parameter in der **Sculpt Console** darunter. Jeder Modus merkt sich seine eigenen Reglerstellungen.
 
 ### Chorus
 
@@ -158,12 +166,12 @@ Delay und Tremolo teilen sich ein Tempo. In einer DAW folgen sie dem Song, in de
 
 Dual Amp spielt zwei Amps gleichzeitig: **MAIN** und **SUPPORT**.
 
-1. Öffne den AMP-Bereich (`2`).
-2. Klicke die **Dual-Amp**-Taste ("Switch to Dual Amp") oder drücke `Space` (`B` im Plug-in).
-3. Klicke die SUPPORT-Seite an (**Choose support amp**) und wähle den zweiten Amp. **(none)** leert sie wieder.
-4. Klicke MAIN oder SUPPORT (oder drücke `Tab`), um zu wählen, welchen Amp du bearbeitest.
+1. Klicke die **Dual-Amp**-Taste oben rechts auf der Hero-Karte (oder fokussiere **AMP CORE** / drücke `2` und dann `Space`; `B` im Plug-in).
+2. Ist **SUPPORT** fokussiert (Konsole und Atlas-Banner leuchten türkis), klicke einen Stern auf dem **Sonic Atlas** (oder öffne die SUPPORT-Auswahl auf der Hero-Karte), um den zweiten Amp zu wählen. Eine leuchtende türkise **DUAL**-Verbindung verknüpft MAIN und SUPPORT auf der Karte. **(none)** im SUPPORT-Menü leert den Platz wieder.
+3. Klicke die **MAIN**- oder **SUPPORT**-Hero-Karte, den **MAIN | SUP**-Schalter im Dossier oder drücke `Tab`, um die bearbeitete Spur zu wechseln.
+4. Bei fokussiertem **SUPPORT** wechseln die **A/B**-Taste in der Kopfzeile und **PIN A / PIN B** im Dossier auf Türkis und vergleichen SUPPORT-Amps unabhängig, während MAIN und Dual Amp aktiv bleiben.
 
-Jede Seite hat ihren eigenen Kanal, ihr Cab oder IR, ihre Regler und einen kleinen **PAN**-Regler. Beim ersten Einschalten geht MAIN nach links und SUPPORT nach rechts.
+Jede Seite hat ihren eigenen Kanal, ihr Cab oder IR, ihre Regler und einen **PAN**-Regler. Beim ersten Einschalten geht MAIN nach links und SUPPORT nach rechts.
 
 SUPPORT hat eine **Ø**-Taste (Polarität), standardmäßig an. Klingt ein Paar dünn oder hohl, schalte sie um.
 
@@ -310,12 +318,12 @@ VoLum lädt deine eigenen NAM-Captures und Impulsantworten. Importe werden in Vo
 
 ![VoLum Builder für eigene Amps](user-guide-custom-amp.png)
 
-1. Klicke **+** im **CUSTOM**-Teil der Amp-Liste.
+1. Klicke **+ NEW** im Dossier (oder öffne **VAULT** in der Kopfzeile und klicke **+ NEW CUSTOM**).
 2. Gib dem Amp einen Namen, wähle in der scrollbaren **ART**-Galerie eines der dreizehn animierten Fraktal-Motive und klicke **+ Add .nam files**.
 3. Gib jeder Datei einen Cab-Slot und einen Kanal. Dateien mit Namen wie `V30-MeinAmp-2.nam` füllen das selbst aus: vorne das Cab (`AMP`, `DI` oder `DIRECT` heißt kein Cab), hinten die Kanalnummer.
 4. Klicke **Save amp**.
 
-Mit dem Stift- und dem Papierkorb-Symbol in der Amp-Liste bearbeitest oder löschst du einen eigenen Amp.
+Deine eigenen Amps stehen in der 2-spaltigen **VAULT**-Galerie (**VAULT** in der Kopfzeile oder **CUSTOM (N)** im Dossier). Fährst du über eine Karte, kannst du den Amp mit dem Stift- oder Papierkorb-Symbol bearbeiten oder löschen.
 
 ### Eigene IRs
 

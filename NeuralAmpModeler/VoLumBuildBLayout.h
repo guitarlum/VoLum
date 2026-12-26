@@ -215,6 +215,36 @@ inline constexpr bool RackUnitHasCapturePicker(RackUnit u)
   return u == RackUnit::Nam1 || u == RackUnit::Nam2;
 }
 
+inline constexpr const char* RackUnitCompBadgeLabel()
+{
+  return "FET";
+}
+
+inline constexpr const char* SpeakerShortLabel(int speakerIdx)
+{
+  constexpr const char* kSpkShort[4] = {"No Cab", "G12", "G65", "V30"};
+  return kSpkShort[(speakerIdx >= 0 && speakerIdx < 4) ? speakerIdx : 0];
+}
+
+inline void CountSoundingEffects(const std::array<bool, kRackUnitCount>& active,
+                                 const std::array<bool, kRackUnitCount>& captureLoaded, int& outPre, int& outPost)
+{
+  outPre = 0;
+  for (int i = 0; i < 4; ++i)
+  {
+    const auto ru = static_cast<RackUnit>(i);
+    const bool sounding = RackUnitHasCapturePicker(ru)
+                            ? (active[static_cast<size_t>(i)] && captureLoaded[static_cast<size_t>(i)])
+                            : active[static_cast<size_t>(i)];
+    if (sounding)
+      ++outPre;
+  }
+  outPost = 0;
+  for (int i = 4; i < 8; ++i)
+    if (active[static_cast<size_t>(i)])
+      ++outPost;
+}
+
 // ===========================================================================
 // Global BUILD layout constants (900x600 logical canvas)
 // ===========================================================================
@@ -613,6 +643,389 @@ inline AtlasGeometry ComputeAtlasGeometry(const Rect& stageBounds)
 }
 
 // ===========================================================================
+// Dual Amp Atlas "DUAL" tether badge placement (guaranteed 0/210 overlaps)
+// ===========================================================================
+inline Rect ComputeDualBadgeRect(const AtlasGeometry& atlas, int mainIdx, int supportIdx)
+{
+  const Rect& mr = atlas.mapRect;
+  const int m = std::clamp(mainIdx, 0, volum::kAmpCount - 1);
+  const int s = std::clamp(supportIdx, 0, volum::kAmpCount - 1);
+  const Rect& mJr = atlas.jewelRects[static_cast<size_t>(m)];
+  const Rect& sJr = atlas.jewelRects[static_cast<size_t>(s)];
+
+  const float x0 = mJr.MW();
+  const float y0 = mJr.MH();
+  const float x1 = sJr.MW();
+  const float y1 = sJr.MH();
+  const float dx = x1 - x0;
+  const float dy = y1 - y0;
+  const float len = std::max(1.f, std::hypot(dx, dy));
+  const float nx = -dy / len;
+  const float ny = dx / len;
+  const float midX = (x0 + x1) * 0.5f;
+  const float midY = (y0 + y1) * 0.5f;
+
+  constexpr float halfW = 19.f;
+  constexpr float halfH = 7.5f;
+  // Safe interior plot bounds avoiding left Y-axis, bottom X-axis, quadrant
+  // titles, and top "PICKING SUPPORT AMP" banner.
+  const Rect safePlot{mr.L + 18.f, mr.T + 20.f, mr.R - 10.f, mr.B - 33.f};
+
+  auto pillAt = [&](float px, float py) -> Rect {
+    const float cx = std::clamp(px, safePlot.L + halfW, safePlot.R - halfW);
+    const float cy = std::clamp(py, safePlot.T + halfH, safePlot.B - halfH);
+    return {cx - halfW, cy - halfH, cx + halfW, cy + halfH};
+  };
+
+  auto collides = [&](const Rect& r) -> bool {
+    if (r.L < safePlot.L - 0.1f || r.R > safePlot.R + 0.1f || r.T < safePlot.T - 0.1f || r.B > safePlot.B + 0.1f)
+      return true;
+    for (int k = 0; k < volum::kAmpCount; ++k)
+    {
+      // Pad jewels (including room for top SUP / Pin A / Pin B markers) and nameplates.
+      const Rect& kj = atlas.jewelRects[static_cast<size_t>(k)];
+      const Rect kjGuard{kj.L - 4.f, kj.T - 7.f, kj.R + 4.f, kj.B + 2.f};
+      const Rect& kl = atlas.labelRects[static_cast<size_t>(k)];
+      const Rect klGuard{kl.L - 2.f, kl.T - 2.f, kl.R + 2.f, kl.B + 2.f};
+      if (r.Overlaps(kjGuard) || r.Overlaps(klGuard))
+        return true;
+    }
+    return false;
+  };
+
+  // Search ordered by increasing perpendicular offset first, then proximity to
+  // tether midpoint, so the badge stays visually anchored to the tether line.
+  static constexpr std::array<float, 7> kFracs = {0.50f, 0.42f, 0.58f, 0.34f, 0.66f, 0.25f, 0.75f};
+  static constexpr std::array<float, 9> kPerp = {0.f, 16.f, -16.f, 26.f, -26.f, 36.f, -36.f, 48.f, -48.f};
+
+  for (float pOff : kPerp)
+  {
+    for (float t : kFracs)
+    {
+      const float px = x0 + dx * t + nx * pOff;
+      const float py = y0 + dy * t + ny * pOff;
+      const Rect cand = pillAt(px, py);
+      if (!collides(cand))
+        return cand;
+    }
+  }
+
+  // Fallback spiral scan around the tether midpoint for worst-case dense regions.
+  for (int ring = 1; ring <= 14; ++ring)
+  {
+    const float rad = static_cast<float>(ring) * 14.f;
+    for (int step = 0; step < 16; ++step)
+    {
+      const float ang = static_cast<float>(step) * (6.2831853f / 16.f);
+      const Rect cand = pillAt(midX + std::cos(ang) * rad, midY + std::sin(ang) * rad);
+      if (!collides(cand))
+        return cand;
+    }
+  }
+
+  return pillAt(midX, midY);
+}
+
+// ===========================================================================
+// Rig Sheet parameter cell hit-testing helper (pure geometry)
+// ===========================================================================
+struct RigSheetCellHit
+{
+  bool hit = false;
+  RackUnit unit = RackUnit::None;
+  int cellIdx = -1;
+};
+
+inline RigSheetCellHit HitTestRigSheetCell(const AtlasGeometry& atlas, float x, float y,
+                                           const std::array<int, kRackUnitCount>& paramCounts)
+{
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto& sc = atlas.sheetCards[static_cast<size_t>(i)];
+    if (!sc.card.Contains(x, y))
+      continue;
+    const int n = std::clamp(paramCounts[static_cast<size_t>(i)], 0, 6);
+    for (int p = 0; p < n; ++p)
+    {
+      if (sc.paramCells[static_cast<size_t>(p)].Contains(x, y))
+        return {true, static_cast<RackUnit>(i), p};
+    }
+    return {};
+  }
+  return {};
+}
+
+// ===========================================================================
+// Pure Tile Micro-Fader Drag & Double-Click State Machine (used by
+// VoLumLiveRackControl and unit-tested directly)
+// ===========================================================================
+struct TileFaderDragState
+{
+  RackUnit unit = RackUnit::None;
+  float startX = 0.f;
+  float lastX = 0.f;
+  bool moved = false;
+  bool hostEditOpen = false;
+
+  bool Active() const { return IsValidRackUnit(unit); }
+
+  struct Actions
+  {
+    bool endEdit = false;
+    RackUnit endedUnit = RackUnit::None;
+    bool beginEdit = false;
+    RackUnit begunUnit = RackUnit::None;
+    bool applyDelta = false;
+    RackUnit deltaUnit = RackUnit::None;
+    float deltaNorm = 0.f;
+    bool resetUnit = false;
+    RackUnit resetTarget = RackUnit::None;
+    bool focusUnit = false;
+    RackUnit focusTarget = RackUnit::None;
+  };
+
+  Actions CancelIfActive()
+  {
+    Actions a;
+    if (IsValidRackUnit(unit))
+    {
+      if (hostEditOpen)
+      {
+        a.endEdit = true;
+        a.endedUnit = unit;
+      }
+      unit = RackUnit::None;
+      moved = false;
+      hostEditOpen = false;
+    }
+    return a;
+  }
+
+  Actions OnFaderDown(RackUnit u, float x)
+  {
+    Actions a = CancelIfActive();
+    if (!IsValidRackUnit(u))
+      return a;
+    unit = u;
+    startX = x;
+    lastX = x;
+    moved = false;
+    hostEditOpen = true;
+    a.beginEdit = true;
+    a.begunUnit = u;
+    return a;
+  }
+
+  Actions OnFaderDrag(float x, bool fine)
+  {
+    Actions a;
+    if (!IsValidRackUnit(unit))
+      return a;
+    const float dx = x - lastX;
+    if (std::fabs(x - startX) > 2.5f)
+      moved = true;
+    lastX = x;
+    if (moved && std::fabs(dx) > 0.f)
+    {
+      const float scale = fine ? 0.002f : 0.008f;
+      a.applyDelta = true;
+      a.deltaUnit = unit;
+      a.deltaNorm = dx * scale;
+    }
+    return a;
+  }
+
+  Actions OnMouseUp()
+  {
+    Actions a;
+    if (!IsValidRackUnit(unit))
+      return a;
+    const RackUnit u = unit;
+    const bool didMove = moved;
+    if (hostEditOpen)
+    {
+      a.endEdit = true;
+      a.endedUnit = u;
+    }
+    unit = RackUnit::None;
+    moved = false;
+    hostEditOpen = false;
+    if (!didMove)
+    {
+      a.focusUnit = true;
+      a.focusTarget = u;
+    }
+    return a;
+  }
+
+  // Double-clicking a tile micro-fader cancels any open drag cleanly, resets
+  // the signature parameter to default, and NEVER leaves a drag active.
+  Actions OnFaderDblClick(RackUnit u)
+  {
+    Actions a = CancelIfActive();
+    if (IsValidRackUnit(u))
+    {
+      a.resetUnit = true;
+      a.resetTarget = u;
+    }
+    return a;
+  }
+};
+
+// ===========================================================================
+// Pure Rig Sheet Parameter Bar Drag & Double-Click State Machine (used by
+// VoLumSonicAtlasControl and unit-tested directly)
+// ===========================================================================
+struct SheetParamDragState
+{
+  RackUnit unit = RackUnit::None;
+  int cellIdx = -1;
+  int paramIdx = -1;
+  float cellW = 87.f;
+  float startX = 0.f;
+  float startY = 0.f;
+  float lastX = 0.f;
+  float lastY = 0.f;
+  bool moved = false;
+  bool hostEditOpen = false;
+
+  bool Active() const { return IsValidRackUnit(unit) && cellIdx >= 0; }
+
+  struct Actions
+  {
+    bool endEdit = false;
+    RackUnit endedUnit = RackUnit::None;
+    int endedCell = -1;
+    int endedParam = -1;
+    bool beginEdit = false;
+    RackUnit begunUnit = RackUnit::None;
+    int begunCell = -1;
+    int begunParam = -1;
+    bool applyDelta = false;
+    RackUnit deltaUnit = RackUnit::None;
+    int deltaCell = -1;
+    int deltaParam = -1;
+    float deltaNorm = 0.f;
+    bool resetCell = false;
+    RackUnit resetUnit = RackUnit::None;
+    int resetCellIdx = -1;
+    int resetParam = -1;
+    bool focusUnit = false;
+    RackUnit focusTarget = RackUnit::None;
+  };
+
+  Actions CancelIfActive()
+  {
+    Actions a;
+    if (Active())
+    {
+      if (hostEditOpen)
+      {
+        a.endEdit = true;
+        a.endedUnit = unit;
+        a.endedCell = cellIdx;
+        a.endedParam = paramIdx;
+      }
+      unit = RackUnit::None;
+      cellIdx = -1;
+      paramIdx = -1;
+      moved = false;
+      hostEditOpen = false;
+    }
+    return a;
+  }
+
+  Actions OnCellDown(RackUnit u, int cell, int param, float width, float x, float y)
+  {
+    Actions a = CancelIfActive();
+    if (!IsValidRackUnit(u) || cell < 0 || param < 0)
+      return a;
+    unit = u;
+    cellIdx = cell;
+    paramIdx = param;
+    cellW = std::max(60.f, width);
+    startX = x;
+    startY = y;
+    lastX = x;
+    lastY = y;
+    moved = false;
+    hostEditOpen = true;
+    a.beginEdit = true;
+    a.begunUnit = u;
+    a.begunCell = cell;
+    a.begunParam = param;
+    return a;
+  }
+
+  // Horizontal right (+dx) and vertical up (-dy) both increase value.
+  Actions OnCellDrag(float x, float y, bool fine)
+  {
+    Actions a;
+    if (!Active())
+      return a;
+    const float dx = x - lastX;
+    const float dy = y - lastY;
+    if (std::hypot(x - startX, y - startY) > 2.f)
+      moved = true;
+    lastX = x;
+    lastY = y;
+    const float deltaPx = dx - dy;
+    if (moved && std::fabs(deltaPx) > 0.f)
+    {
+      const float scale = (fine ? 0.22f : 1.0f) / cellW;
+      a.applyDelta = true;
+      a.deltaUnit = unit;
+      a.deltaCell = cellIdx;
+      a.deltaParam = paramIdx;
+      a.deltaNorm = deltaPx * scale;
+    }
+    return a;
+  }
+
+  Actions OnMouseUp()
+  {
+    Actions a;
+    if (!Active())
+      return a;
+    const RackUnit u = unit;
+    const int c = cellIdx;
+    const int p = paramIdx;
+    const bool didMove = moved;
+    if (hostEditOpen)
+    {
+      a.endEdit = true;
+      a.endedUnit = u;
+      a.endedCell = c;
+      a.endedParam = p;
+    }
+    unit = RackUnit::None;
+    cellIdx = -1;
+    paramIdx = -1;
+    moved = false;
+    hostEditOpen = false;
+    if (!didMove)
+    {
+      a.focusUnit = true;
+      a.focusTarget = u;
+    }
+    return a;
+  }
+
+  Actions OnCellDblClick(RackUnit u, int cell, int param)
+  {
+    Actions a = CancelIfActive();
+    if (IsValidRackUnit(u) && cell >= 0)
+    {
+      a.resetCell = true;
+      a.resetUnit = u;
+      a.resetCellIdx = cell;
+      a.resetParam = param;
+    }
+    return a;
+  }
+};
+
+// ===========================================================================
 // Complete BUILD Layout Geometry (900x600)
 // ===========================================================================
 struct BuildBGeometry
@@ -804,6 +1217,18 @@ struct CompareHistory
   bool hasPinB = false;
   AmpRef pinB{};
 
+  void Reset()
+  {
+    hasCurrent = false;
+    current = {};
+    hasPrevious = false;
+    previous = {};
+    hasPinA = false;
+    pinA = {};
+    hasPinB = false;
+    pinB = {};
+  }
+
   // Seed startup amp without inventing a ghost unvisited previous target.
   void OnAmpInitialized(const AmpRef& initial)
   {
@@ -923,6 +1348,39 @@ struct CompareHistory
       hasCurrent = false;
       current = {};
     }
+  }
+};
+
+// ===========================================================================
+// Dual Amp Independent Compare History (MAIN and SUPPORT lanes tracked
+// separately so pressing A/B with SUPPORT focused swaps SUPPORT while
+// preserving MAIN and keeping Dual Amp ON)
+// ===========================================================================
+struct DualCompareHistory
+{
+  CompareHistory main{};
+  CompareHistory support{};
+
+  CompareHistory& Lane(bool supportLane) { return supportLane ? support : main; }
+  const CompareHistory& Lane(bool supportLane) const { return supportLane ? support : main; }
+
+  void OnMainInitialized(const AmpRef& initial) { main.OnAmpInitialized(initial); }
+  void OnMainSelected(const AmpRef& active) { main.OnAmpSelected(active); }
+  void OnSupportInitialized(const AmpRef& initial) { support.OnAmpInitialized(initial); }
+  void OnSupportSelected(const AmpRef& active) { support.OnAmpSelected(active); }
+  void OnSupportCleared() { support.Reset(); }
+
+  void PinSlot(bool supportLane, bool isSlotA, const AmpRef& target) { Lane(supportLane).PinSlot(isSlotA, target); }
+  bool IsPinnedA(bool supportLane, const AmpRef& ref) const { return Lane(supportLane).IsPinnedA(ref); }
+  bool IsPinnedB(bool supportLane, const AmpRef& ref) const { return Lane(supportLane).IsPinnedB(ref); }
+  bool AnyPinned(bool supportLane) const { return Lane(supportLane).AnyPinned(); }
+  AmpRef ToggleTarget(bool supportLane, const AmpRef& cur) const { return Lane(supportLane).ToggleTarget(cur); }
+  bool CanCompare(bool supportLane, const AmpRef& cur) const { return Lane(supportLane).CanCompare(cur); }
+
+  void OnCustomDeleted(const std::string& deletedId)
+  {
+    main.OnCustomDeleted(deletedId);
+    support.OnCustomDeleted(deletedId);
   }
 };
 

@@ -3,12 +3,16 @@
 // VoLumSonicAtlasControl.h -- Unified 3-mode Upper Centerpiece Stage for
 // Entry B Round 4 (The Sonic Atlas & Studio Board):
 //   1. StageMode::Atlas    (default): Always-live 2D Sonic Constellation Map (508x268)
-//   2. StageMode::RigSheet (1-click): Full 8-effect 38-parameter Studio Patch Sheet (786x268)
+//   2. StageMode::RigSheet (1-click): Full 8-effect 38-parameter directly editable Studio Patch Sheet (786x268)
 //   3. StageMode::Vault    (1-click): Spacious 2-column 50-custom-amp gallery (508x268)
 //
 // Performance guarantees:
 //   - Static 2D map grid + Art Deco compass arcs + all 15 factory fractal jewels
 //     cached in mMapBaseLayer (never redrawn on mouse hover/sweeps!)
+//   - Active control bounds track mapRect (508x268) in Atlas/Vault and stageBounds
+//     (786x268) in RigSheet so Atlas hover sweeps never dirty Hero or Dossier!
+//   - Rig Sheet caches its header and unchanged cards in NanoVG layers while an
+//     actively dragged card draws directly (0 FBO churn during parameter drags).
 //   - All 13 custom amp art styles cached in mCustomArtLayers
 //   - Strict equality-gated SyncState() => 0 unsolicited idle repaints!
 
@@ -18,6 +22,7 @@
 #include "VoLumColorHelpers.h"
 #include "VoLumCustomContentApi.h"
 #include "VoLumFractalArt.h"
+#include "VoLumKeyboardModel.h"
 #include "VoLumLiveRackControl.h"
 #include "VoLumSecondPress.h"
 #include "VoLumSonicAtlasCatalog.h"
@@ -52,17 +57,22 @@ struct AtlasSnapshot
   std::vector<std::string> customNames;
   std::vector<int> customArts;
 
-  // Mirrored RackSnapshot for Rig Sheet rendering (all 8 effects + all 38 params)
+  // Populated ONLY when stageMode == StageMode::RigSheet so dragging knobs in
+  // Atlas/Vault mode never dirties this control.
   RackSnapshot rack{};
 
   bool operator==(const AtlasSnapshot& o) const
   {
-    return stageMode == o.stageMode && activeFactoryIdx == o.activeFactoryIdx && activeCustomIdx == o.activeCustomIdx
-           && dualActive == o.dualActive && supportFocused == o.supportFocused
-           && supportFactoryIdx == o.supportFactoryIdx && supportCustomIdx == o.supportCustomIdx && hasPinA == o.hasPinA
-           && pinAFactoryIdx == o.pinAFactoryIdx && pinACustomId == o.pinACustomId && hasPinB == o.hasPinB
-           && pinBFactoryIdx == o.pinBFactoryIdx && pinBCustomId == o.pinBCustomId && customIds == o.customIds
-           && customNames == o.customNames && customArts == o.customArts && rack == o.rack;
+    const bool baseEq = stageMode == o.stageMode && activeFactoryIdx == o.activeFactoryIdx
+                        && activeCustomIdx == o.activeCustomIdx && dualActive == o.dualActive
+                        && supportFocused == o.supportFocused && supportFactoryIdx == o.supportFactoryIdx
+                        && supportCustomIdx == o.supportCustomIdx && hasPinA == o.hasPinA
+                        && pinAFactoryIdx == o.pinAFactoryIdx && pinACustomId == o.pinACustomId && hasPinB == o.hasPinB
+                        && pinBFactoryIdx == o.pinBFactoryIdx && pinBCustomId == o.pinBCustomId
+                        && customIds == o.customIds && customNames == o.customNames && customArts == o.customArts;
+    if (!baseEq)
+      return false;
+    return (stageMode == StageMode::RigSheet) ? (rack == o.rack) : true;
   }
   bool operator!=(const AtlasSnapshot& o) const { return !(*this == o); }
 };
@@ -85,21 +95,76 @@ public:
     std::function<void(volum::build_b::RackUnit unit, const IRECT& anchor)> onOpenFxCapture;
     std::function<void(volum::build_b::RackUnit unit)> onFocusFxUnit;
     std::function<void()> onCloseRigSheet;
+    std::function<void(int paramIdx, float deltaNorm, int phase)> onSheetParamDrag;
+    std::function<void(int paramIdx, bool isDelayRouting, int steps, bool fine)> onSheetParamWheel;
+    std::function<void(int paramIdx, bool isDelayRouting)> onSheetParamReset;
+    std::function<void(int paramIdx, bool isDelayRouting)> onSheetCellClick;
   };
 
-  VoLumSonicAtlasControl(const IRECT& bounds, Callbacks cbs)
-  : IControl(bounds)
+  VoLumSonicAtlasControl(const IRECT& stageBounds, Callbacks cbs)
+  : IControl(stageBounds)
+  , mStageBounds(volum::build_b::FromRect(stageBounds))
   , mCbs(std::move(cbs))
   {
-    mGeom = volum::build_b::ComputeAtlasGeometry(volum::build_b::FromRect(bounds));
+    mGeom = volum::build_b::ComputeAtlasGeometry(mStageBounds);
+    SetTargetAndDrawRECTs(mGeom.mapRect.As<IRECT>());
+  }
+
+  // Keep control bounds tight to mapRect (508x268) in Atlas/Vault so hover
+  // repaints never intersect Hero or Dossier, and expand to full stageBounds
+  // (786x268) when Rig Sheet is active.
+  void SetActiveBounds(const IRECT& fullStageBounds, bool rigSheet)
+  {
+    const auto nextStage = volum::build_b::FromRect(fullStageBounds);
+    if (std::fabs(nextStage.L - mStageBounds.L) > 0.25f || std::fabs(nextStage.T - mStageBounds.T) > 0.25f
+        || std::fabs(nextStage.R - mStageBounds.R) > 0.25f || std::fabs(nextStage.B - mStageBounds.B) > 0.25f)
+    {
+      mStageBounds = nextStage;
+      mGeom = volum::build_b::ComputeAtlasGeometry(mStageBounds);
+      InvalidateStaticLayers();
+    }
+    const IRECT target = rigSheet ? fullStageBounds : mGeom.mapRect.As<IRECT>();
+    if (std::fabs(mRECT.L - target.L) > 0.25f || std::fabs(mRECT.T - target.T) > 0.25f
+        || std::fabs(mRECT.R - target.R) > 0.25f || std::fabs(mRECT.B - target.B) > 0.25f)
+    {
+      SetTargetAndDrawRECTs(target);
+    }
   }
 
   void SyncState(const volum::build_b::AtlasSnapshot& snap)
   {
+    using namespace volum::build_b;
     if (mSnap == snap)
       return;
     const bool modeChanged = (mSnap.stageMode != snap.stageMode);
     const bool customCountChanged = (mSnap.customIds.size() != snap.customIds.size());
+
+    if (modeChanged)
+    {
+      CancelActiveSheetDrag();
+      mSheetHeaderLayer = nullptr;
+      for (size_t i = 0; i < kRackUnitCount; ++i)
+      {
+        mSheetCardLayers[i] = nullptr;
+        mSheetCardSkipCache[i] = false;
+      }
+    }
+    else if (snap.stageMode == StageMode::RigSheet)
+    {
+      if (mSnap.rack.dualHeaderSummary != snap.rack.dualHeaderSummary)
+        mSheetHeaderLayer = nullptr;
+      for (int i = 0; i < kRackUnitCount; ++i)
+      {
+        const auto u = static_cast<RackUnit>(i);
+        const bool focusChanged = ((mSnap.rack.expanded == u) != (snap.rack.expanded == u));
+        if (focusChanged || mSnap.rack.units[static_cast<size_t>(i)] != snap.rack.units[static_cast<size_t>(i)])
+        {
+          mSheetCardLayers[static_cast<size_t>(i)] = nullptr;
+          mSheetCardSkipCache[static_cast<size_t>(i)] = !focusChanged;
+        }
+      }
+    }
+
     mSnap = snap;
     if (customCountChanged)
       ClampVaultScroll();
@@ -130,14 +195,14 @@ public:
 
   void OnResize() override
   {
-    mGeom = volum::build_b::ComputeAtlasGeometry(volum::build_b::FromRect(mRECT));
-    mMapBaseLayer = nullptr;
+    mGeom = volum::build_b::ComputeAtlasGeometry(mStageBounds);
+    InvalidateStaticLayers();
     ClampVaultScroll();
   }
 
   void OnRescale() override
   {
-    mMapBaseLayer = nullptr;
+    InvalidateStaticLayers();
     for (auto& l : mCustomArtLayers)
       l = nullptr;
   }
@@ -167,6 +232,7 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
+    CancelActiveSheetDrag();
     if (mod.R)
       return;
 
@@ -246,6 +312,29 @@ public:
       return;
     }
 
+    // Check direct parameter cell interaction first (all 38+ cells editable directly!)
+    const auto cellHit = HitSheetParamCell(x, y);
+    if (cellHit.hit)
+    {
+      const auto& st = mSnap.rack.units[static_cast<size_t>(cellHit.unit)];
+      const auto& pc = st.sheetParams[static_cast<size_t>(cellHit.cellIdx)];
+      if (pc.hasBar && pc.paramIdx >= 0)
+      {
+        const float cellW =
+          mGeom.sheetCards[static_cast<size_t>(cellHit.unit)].paramCells[static_cast<size_t>(cellHit.cellIdx)].W();
+        DispatchSheetDragActions(mSheetDrag.OnCellDown(cellHit.unit, cellHit.cellIdx, pc.paramIdx, cellW, x, y));
+        InvalidateSheetCard(cellHit.unit, true);
+        SetDirty(false);
+        return;
+      }
+      if (!pc.hasBar && (pc.paramIdx >= 0 || pc.isDelayRouting))
+      {
+        if (mCbs.onSheetCellClick)
+          mCbs.onSheetCellClick(pc.paramIdx, pc.isDelayRouting);
+        return;
+      }
+    }
+
     for (int i = 0; i < kRackUnitCount; ++i)
     {
       const auto u = static_cast<RackUnit>(i);
@@ -292,15 +381,41 @@ public:
   void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
   {
     using namespace volum::build_b;
-    if (!mSecondPress.Take())
-      return;
-    // Allow rapid double-clicks on Rig Sheet bypass LEDs / mode pills
+    CancelActiveSheetDrag();
+
     if (mSnap.stageMode == StageMode::RigSheet)
-      OnMouseDown(x, y, mod);
+    {
+      const auto cellHit = HitSheetParamCell(x, y);
+      if (cellHit.hit)
+      {
+        (void)mSecondPress.Take();
+        const auto& st = mSnap.rack.units[static_cast<size_t>(cellHit.unit)];
+        const auto& pc = st.sheetParams[static_cast<size_t>(cellHit.cellIdx)];
+        if (pc.paramIdx >= 0 || pc.isDelayRouting)
+        {
+          DispatchSheetDragActions(
+            mSheetDrag.OnCellDblClick(cellHit.unit, cellHit.cellIdx, pc.paramIdx), pc.isDelayRouting);
+          InvalidateSheetCard(cellHit.unit);
+          if (auto* pGfx = GetUI())
+            pGfx->ReleaseMouseCapture();
+          SetDirty(false);
+        }
+        return;
+      }
+      if (mSecondPress.Take())
+        OnMouseDown(x, y, mod);
+      return;
+    }
+    (void)mSecondPress.Take();
   }
 
-  void OnMouseDrag(float, float y, float, float, const IMouseMod&) override
+  void OnMouseDrag(float x, float y, float, float, const IMouseMod& mod) override
   {
+    if (mSnap.stageMode == volum::build_b::StageMode::RigSheet && mSheetDrag.Active())
+    {
+      DispatchSheetDragActions(mSheetDrag.OnCellDrag(x, y, mod.S || mod.C));
+      return;
+    }
     if (!mDraggingScroll || mSnap.stageMode != volum::build_b::StageMode::Vault)
       return;
     const IRECT listR = mGeom.vaultList.As<IRECT>();
@@ -309,11 +424,34 @@ public:
     SetDirty(false);
   }
 
-  void OnMouseUp(float, float, const IMouseMod&) override { mDraggingScroll = false; }
-
-  void OnMouseWheel(float x, float y, const IMouseMod&, float d) override
+  void OnMouseUp(float, float, const IMouseMod&) override
   {
-    if (mSnap.stageMode != volum::build_b::StageMode::Vault || !mGeom.mapRect.Contains(x, y))
+    mDraggingScroll = false;
+    if (mSheetDrag.Active())
+    {
+      const auto u = mSheetDrag.unit;
+      DispatchSheetDragActions(mSheetDrag.OnMouseUp());
+      InvalidateSheetCard(u);
+      SetDirty(false);
+    }
+  }
+
+  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
+  {
+    using namespace volum::build_b;
+    if (mSnap.stageMode == StageMode::RigSheet)
+    {
+      const auto cellHit = HitSheetParamCell(x, y);
+      if (!cellHit.hit)
+        return;
+      const auto& st = mSnap.rack.units[static_cast<size_t>(cellHit.unit)];
+      const auto& pc = st.sheetParams[static_cast<size_t>(cellHit.cellIdx)];
+      const int steps = mSheetWheel.OnDelta(static_cast<double>(d));
+      if (steps != 0 && (pc.paramIdx >= 0 || pc.isDelayRouting) && mCbs.onSheetParamWheel)
+        mCbs.onSheetParamWheel(pc.paramIdx, pc.isDelayRouting, steps, mod.S || mod.C);
+      return;
+    }
+    if (mSnap.stageMode != StageMode::Vault || !mGeom.mapRect.Contains(x, y))
       return;
     const float contentH = VaultContentH();
     const float viewH = mGeom.vaultList.H();
@@ -328,7 +466,9 @@ public:
     const HoverState next = HitHover(x, y);
     if (next == mHover)
       return;
+    InvalidateForSheetHover(mHover);
     mHover = next;
+    InvalidateForSheetHover(mHover);
     EmitHoverPreview();
     UpdateTooltip();
     SetDirty(false);
@@ -338,6 +478,7 @@ public:
   {
     if (mHover.kind != HoverKind::None)
     {
+      InvalidateForSheetHover(mHover);
       mHover = {};
       if (mCbs.onHoverAmpChanged)
         mCbs.onHoverAmpChanged({});
@@ -363,6 +504,7 @@ private:
     SheetBypass,
     SheetMode,
     SheetCapture,
+    SheetParam,
     SheetCard
   };
 
@@ -373,6 +515,68 @@ private:
     int sub = -1;
     bool operator==(const HoverState& o) const { return kind == o.kind && idx == o.idx && sub == o.sub; }
   };
+
+  void InvalidateStaticLayers()
+  {
+    mMapBaseLayer = nullptr;
+    mSheetHeaderLayer = nullptr;
+    for (size_t i = 0; i < volum::build_b::kRackUnitCount; ++i)
+    {
+      mSheetCardLayers[i] = nullptr;
+      mSheetCardSkipCache[i] = false;
+    }
+  }
+
+  void InvalidateSheetCard(volum::build_b::RackUnit u, bool skipCache = false)
+  {
+    if (!volum::build_b::IsValidRackUnit(u))
+      return;
+    const size_t idx = static_cast<size_t>(u);
+    mSheetCardLayers[idx] = nullptr;
+    mSheetCardSkipCache[idx] = skipCache;
+  }
+
+  void InvalidateForSheetHover(const HoverState& h)
+  {
+    if (mSnap.stageMode != volum::build_b::StageMode::RigSheet)
+      return;
+    if (h.kind == HoverKind::SheetClose)
+      mSheetHeaderLayer = nullptr;
+    else if (h.idx >= 0 && h.idx < volum::build_b::kRackUnitCount)
+      mSheetCardLayers[static_cast<size_t>(h.idx)] = nullptr;
+  }
+
+  void CancelActiveSheetDrag()
+  {
+    if (!mSheetDrag.Active())
+      return;
+    const auto u = mSheetDrag.unit;
+    DispatchSheetDragActions(mSheetDrag.CancelIfActive());
+    InvalidateSheetCard(u);
+    SetDirty(false);
+  }
+
+  void DispatchSheetDragActions(const volum::build_b::SheetParamDragState::Actions& a, bool isDelayRouting = false)
+  {
+    if (a.endEdit && mCbs.onSheetParamDrag && a.endedParam >= 0)
+      mCbs.onSheetParamDrag(a.endedParam, 0.f, 2);
+    if (a.beginEdit && mCbs.onSheetParamDrag && a.begunParam >= 0)
+      mCbs.onSheetParamDrag(a.begunParam, 0.f, 0);
+    if (a.applyDelta && mCbs.onSheetParamDrag && a.deltaParam >= 0)
+      mCbs.onSheetParamDrag(a.deltaParam, a.deltaNorm, 1);
+    if (a.resetCell && mCbs.onSheetParamReset)
+      mCbs.onSheetParamReset(a.resetParam, isDelayRouting);
+    if (a.focusUnit && mCbs.onFocusFxUnit)
+      mCbs.onFocusFxUnit(a.focusTarget);
+  }
+
+  volum::build_b::RigSheetCellHit HitSheetParamCell(float x, float y) const
+  {
+    std::array<int, volum::build_b::kRackUnitCount> counts{};
+    for (size_t i = 0; i < volum::build_b::kRackUnitCount; ++i)
+      counts[i] = mSnap.rack.units[i].sheetParamCount;
+    return volum::build_b::HitTestRigSheetCell(mGeom, x, y, counts);
+  }
 
   IRECT RigSheetCloseRect() const
   {
@@ -496,6 +700,9 @@ private:
     // Rig Sheet
     if (RigSheetCloseRect().Contains(x, y))
       return {HoverKind::SheetClose, -1, -1};
+    const auto cellHit = HitSheetParamCell(x, y);
+    if (cellHit.hit)
+      return {HoverKind::SheetParam, static_cast<int>(cellHit.unit), cellHit.cellIdx};
     for (int i = 0; i < kRackUnitCount; ++i)
     {
       const auto u = static_cast<RackUnit>(i);
@@ -567,6 +774,21 @@ private:
       case HoverKind::SheetBypass: SetTooltip("Toggle effect ON / BYPASS"); break;
       case HoverKind::SheetMode: SetTooltip("Switch effect mode directly"); break;
       case HoverKind::SheetCapture: SetTooltip("Choose or manage NAM pedal capture"); break;
+      case HoverKind::SheetParam:
+      {
+        if (mHover.idx >= 0 && mHover.idx < volum::build_b::kRackUnitCount && mHover.sub >= 0 && mHover.sub < 6)
+        {
+          const auto& pc =
+            mSnap.rack.units[static_cast<size_t>(mHover.idx)].sheetParams[static_cast<size_t>(mHover.sub)];
+          if (pc.hasBar)
+            mParamTipScratch =
+              "Drag or scroll to adjust " + pc.label + " \xC2\xB7 Double-click to reset \xC2\xB7 Shift for fine";
+          else
+            mParamTipScratch = "Click or scroll to change " + pc.label + " \xC2\xB7 Double-click to reset";
+          SetTooltip(mParamTipScratch.c_str());
+        }
+        break;
+      }
       case HoverKind::SheetCard: SetTooltip("Click to edit this effect's knobs in the Sculpt Console below"); break;
       default: SetTooltip(""); break;
     }
@@ -699,47 +921,9 @@ private:
       g.DrawLine(IColor(52, 91, 196, 196), x0, y0, x1, y1, nullptr, 5.f);
       g.DrawLine(VoLumColors::TEAL, x0, y0, x1, y1, nullptr, 1.8f);
 
-      // Place the DUAL pill cleanly along or beside the tether without overlapping any star jewel or nameplate
-      const float dx = x1 - x0;
-      const float dy = y1 - y0;
-      const float len = std::max(1.f, std::hypot(dx, dy));
-      const float nx = -dy / len;
-      const float ny = dx / len;
-      const float midX = (x0 + x1) * 0.5f;
-      const float midY = (y0 + y1) * 0.5f;
-      const std::array<std::pair<float, float>, 6> candidates = {{
-        {midX, midY},
-        {midX + nx * 16.f, midY + ny * 16.f},
-        {midX - nx * 16.f, midY - ny * 16.f},
-        {x0 + dx * 0.34f, y0 + dy * 0.34f},
-        {x0 + dx * 0.66f, y0 + dy * 0.66f},
-        {midX + nx * 24.f, midY + ny * 24.f},
-      }};
-      auto pillRectAt = [&](float px, float py) {
-        const float cx = std::clamp(px, mr.L + 36.f, mr.R - 36.f);
-        const float cy = std::clamp(py, mr.T + 26.f, mr.B - 36.f);
-        return IRECT(cx - 20.f, cy - 7.5f, cx + 20.f, cy + 7.5f);
-      };
-      auto hitsAnyStar = [&](const IRECT& r) {
-        for (int k = 0; k < volum::kAmpCount; ++k)
-        {
-          const IRECT kj = mGeom.jewelRects[static_cast<size_t>(k)].As<IRECT>();
-          const IRECT kl = mGeom.labelRects[static_cast<size_t>(k)].As<IRECT>();
-          if (r.Intersects(kj) || r.Intersects(kl))
-            return true;
-        }
-        return false;
-      };
-      IRECT pill = pillRectAt(midX, midY);
-      for (const auto& [cx, cy] : candidates)
-      {
-        const IRECT cand = pillRectAt(cx, cy);
-        if (!hitsAnyStar(cand))
-        {
-          pill = cand;
-          break;
-        }
-      }
+      // Guaranteed collision-free DUAL badge placement (0/210 pair overlaps)
+      const IRECT pill =
+        volum::build_b::ComputeDualBadgeRect(mGeom, mSnap.activeFactoryIdx, mSnap.supportFactoryIdx).As<IRECT>();
       g.FillRoundRect(IColor(232, 14, 22, 28), pill, 3.f);
       g.DrawRoundRect(VoLumColors::TEAL, pill, 3.f, nullptr, 1.f);
       g.DrawText(IText(10.f, VoLumColors::TEAL, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "DUAL",
@@ -817,11 +1001,8 @@ private:
     }
   }
 
-  void DrawRigSheet(IGraphics& g)
+  void DrawRigSheetHeader(IGraphics& g)
   {
-    using namespace volum::build_b;
-
-    // 1. Top Studio Rig Sheet Header Bar
     const IRECT hdr = mGeom.sheetHeader.As<IRECT>();
     DrawPanelDepth(g, hdr, 3.f);
     g.DrawRoundRect(VoLumColors::FRAME, hdr, 3.f, nullptr, 0.9f);
@@ -841,142 +1022,196 @@ private:
     g.DrawText(IText(10.f, hovClose ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD, "Josefin-Bold", EAlign::Center,
                      EVAlign::Middle),
                "BACK TO ATLAS", IRECT(closeR.L, closeR.T + 0.5f, closeR.R, closeR.B));
+  }
 
-    // 2. 8 Complete Parameter Cards (4 PRE top row, 4 POST bottom row)
-    for (int i = 0; i < kRackUnitCount; ++i)
+  void DrawRigSheetCard(IGraphics& g, int i)
+  {
+    using namespace volum::build_b;
+    const auto u = static_cast<RackUnit>(i);
+    const auto& sc = mGeom.sheetCards[static_cast<size_t>(i)];
+    const auto& st = mSnap.rack.units[static_cast<size_t>(i)];
+    const IRECT cardR = sc.card.As<IRECT>();
+    const bool isNam = RackUnitHasCapturePicker(u);
+    const bool armedEmpty = isNam && st.active && !st.captureLoaded;
+    const bool sounding = isNam ? (st.active && st.captureLoaded) : st.active;
+    const bool focused = (mSnap.rack.expanded == u);
+    const bool cardHov = (mHover.idx == i);
+
+    DrawPanelDepth(g, cardR, 4.f);
+    if (sounding)
+      g.FillRoundRect(IColor(16, 200, 162, 78), cardR, 4.f);
+    const IColor border =
+      focused
+        ? VoLumColors::GOLD
+        : (armedEmpty ? VoLumColors::AMBER
+                      : (sounding ? VoLumColors::SEL_BORDER : (cardHov ? VoLumColors::GOLD_DIM : VoLumColors::FRAME)));
+    g.DrawRoundRect(border, cardR, 4.f, nullptr, focused ? 1.5f : 1.f);
+
+    // Card Header: Power LED + Name + Direct Mode Pills / Capture Chip
+    const IRECT bypR = sc.bypass.As<IRECT>();
+    const bool bypHov = (mHover.kind == HoverKind::SheetBypass && mHover.idx == i);
+    g.FillRoundRect(
+      sounding ? IColor(52, 200, 162, 78) : (bypHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK), bypR, 2.5f);
+    g.DrawRoundRect(sounding ? VoLumColors::GOLD : VoLumColors::FRAME, bypR, 2.5f, nullptr, 0.85f);
+    g.FillCircle(armedEmpty ? VoLumColors::AMBER : (sounding ? VoLumColors::GOLD : IColor(68, 200, 162, 78)), bypR.MW(),
+                 bypR.MH(), 3.2f);
+
+    g.DrawText(IText(10.5f, sounding ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near,
+                     EVAlign::Middle),
+               RackUnitName(u), sc.title.As<IRECT>());
+
+    const IRECT modeArea = sc.modeArea.As<IRECT>();
+    if (isNam)
     {
-      const auto u = static_cast<RackUnit>(i);
-      const auto& sc = mGeom.sheetCards[static_cast<size_t>(i)];
-      const auto& st = mSnap.rack.units[static_cast<size_t>(i)];
-      const IRECT cardR = sc.card.As<IRECT>();
-      const bool isNam = RackUnitHasCapturePicker(u);
-      const bool armedEmpty = isNam && st.active && !st.captureLoaded;
-      const bool sounding = isNam ? (st.active && st.captureLoaded) : st.active;
-      const bool focused = (mSnap.rack.expanded == u);
-      const bool cardHov = (mHover.idx == i);
-
-      DrawPanelDepth(g, cardR, 4.f);
-      if (sounding)
-        g.FillRoundRect(IColor(16, 200, 162, 78), cardR, 4.f);
-      const IColor border =
-        focused ? VoLumColors::GOLD
-                : (armedEmpty
-                     ? VoLumColors::AMBER
-                     : (sounding ? VoLumColors::SEL_BORDER : (cardHov ? VoLumColors::GOLD_DIM : VoLumColors::FRAME)));
-      g.DrawRoundRect(border, cardR, 4.f, nullptr, focused ? 1.5f : 1.f);
-
-      // Card Header: Power LED + Name + Direct Mode Pills / Capture Chip
-      const IRECT bypR = sc.bypass.As<IRECT>();
-      const bool bypHov = (mHover.kind == HoverKind::SheetBypass && mHover.idx == i);
-      g.FillRoundRect(
-        sounding ? IColor(52, 200, 162, 78) : (bypHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK), bypR, 2.5f);
-      g.DrawRoundRect(sounding ? VoLumColors::GOLD : VoLumColors::FRAME, bypR, 2.5f, nullptr, 0.85f);
-      g.FillCircle(armedEmpty ? VoLumColors::AMBER : (sounding ? VoLumColors::GOLD : IColor(68, 200, 162, 78)),
-                   bypR.MW(), bypR.MH(), 3.2f);
-
-      g.DrawText(IText(10.5f, sounding ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near,
-                       EVAlign::Middle),
-                 RackUnitName(u), sc.title.As<IRECT>());
-
-      const IRECT modeArea = sc.modeArea.As<IRECT>();
-      if (isNam)
+      const bool capHov = (mHover.kind == HoverKind::SheetCapture && mHover.idx == i);
+      g.FillRoundRect(capHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK, modeArea, 2.5f);
+      g.DrawRoundRect(
+        armedEmpty ? VoLumColors::AMBER : (st.captureLoaded ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::FRAME),
+        modeArea, 2.5f, nullptr, 0.9f);
+      const std::string cLbl = st.captureLoaded ? st.captureName : "Load capture...";
+      const IText cTxt(
+        10.f, armedEmpty ? VoLumColors::AMBER : (st.captureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM),
+        "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+      const std::string fitC =
+        FitTextToWidth(mSheetCapMemos[static_cast<size_t>(i)], g, cTxt, cLbl.c_str(), modeArea.W() - 6.f);
+      g.DrawText(cTxt, fitC.c_str(), IRECT(modeArea.L + 3.f, modeArea.T + 0.5f, modeArea.R - 3.f, modeArea.B));
+    }
+    else
+    {
+      const int modeCount = RackUnitModeCount(u);
+      if (modeCount > 0)
       {
-        const bool capHov = (mHover.kind == HoverKind::SheetCapture && mHover.idx == i);
-        g.FillRoundRect(capHov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK, modeArea, 2.5f);
-        g.DrawRoundRect(
-          armedEmpty ? VoLumColors::AMBER : (st.captureLoaded ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::FRAME),
-          modeArea, 2.5f, nullptr, 0.9f);
-        const std::string cLbl = st.captureLoaded ? st.captureName : "Load capture...";
-        const IText cTxt(
-          10.f,
-          armedEmpty ? VoLumColors::AMBER : (st.captureLoaded ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM),
-          "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        const std::string fitC =
-          FitTextToWidth(mSheetCapMemos[static_cast<size_t>(i)], g, cTxt, cLbl.c_str(), modeArea.W() - 6.f);
-        g.DrawText(cTxt, fitC.c_str(), IRECT(modeArea.L + 3.f, modeArea.T + 0.5f, modeArea.R - 3.f, modeArea.B));
+        for (int m = 0; m < modeCount; ++m)
+        {
+          const IRECT pr = sc.ModePill(u, m).As<IRECT>();
+          const bool active = (st.modeIdx == m);
+          const bool hov = (mHover.kind == HoverKind::SheetMode && mHover.idx == i && mHover.sub == m);
+          DrawVoLumSelection(g, pr, active, hov, VoLumSelectionStyle::AmberPicker, 2.f, 0.f);
+          if (!active)
+            g.DrawRoundRect(hov ? VoLumColors::AMBER : IColor(54, 200, 162, 78), pr, 2.f, nullptr, 0.75f);
+          const IColor ink = SelectionInkColor(VoLumSelectionStyle::AmberPicker, active);
+          const char* pillLbl = RackUnitModeShortLabel(u, m);
+          if (u == RackUnit::Chorus)
+          {
+            static constexpr const char* kChTiny[4] = {"CL", "WR", "CR", "EN"};
+            pillLbl = kChTiny[std::clamp(m, 0, 3)];
+          }
+          else if (u == RackUnit::Reverb)
+          {
+            static constexpr const char* kRvTiny[3] = {"HL", "PL", "OK"};
+            pillLbl = kRvTiny[std::clamp(m, 0, 2)];
+          }
+          g.DrawText(IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), pillLbl,
+                     IRECT(pr.L, pr.T + 0.5f, pr.R, pr.B));
+        }
       }
       else
       {
-        const int modeCount = RackUnitModeCount(u);
-        if (modeCount > 0)
-        {
-          for (int m = 0; m < modeCount; ++m)
-          {
-            const IRECT pr = sc.ModePill(u, m).As<IRECT>();
-            const bool active = (st.modeIdx == m);
-            const bool hov = (mHover.kind == HoverKind::SheetMode && mHover.idx == i && mHover.sub == m);
-            DrawVoLumSelection(g, pr, active, hov, VoLumSelectionStyle::AmberPicker, 2.f, 0.f);
-            if (!active)
-              g.DrawRoundRect(hov ? VoLumColors::AMBER : IColor(54, 200, 162, 78), pr, 2.f, nullptr, 0.75f);
-            const IColor ink = SelectionInkColor(VoLumSelectionStyle::AmberPicker, active);
-            const char* pillLbl = RackUnitModeShortLabel(u, m);
-            if (u == RackUnit::Chorus)
-            {
-              static constexpr const char* kChTiny[4] = {"CL", "WR", "CR", "EN"};
-              pillLbl = kChTiny[std::clamp(m, 0, 3)];
-            }
-            else if (u == RackUnit::Reverb)
-            {
-              static constexpr const char* kRvTiny[3] = {"HL", "PL", "OK"};
-              pillLbl = kRvTiny[std::clamp(m, 0, 2)];
-            }
-            g.DrawText(IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), pillLbl,
-                       IRECT(pr.L, pr.T + 0.5f, pr.R, pr.B));
-          }
-        }
-        else
-        {
-          g.DrawText(IText(10.f, sounding ? VoLumColors::GOLD_DIM : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Far,
-                           EVAlign::Middle),
-                     sounding ? "ACTIVE" : "BYPASS", modeArea);
-        }
+        g.DrawText(IText(10.f, sounding ? VoLumColors::GOLD_DIM : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Far,
+                         EVAlign::Middle),
+                   sounding ? "ACTIVE" : "BYPASS", modeArea);
+      }
+    }
+
+    g.DrawLine(VoLumColors::DIVIDER, cardR.L + 6.f, sc.header.B + 2.f, cardR.R - 6.f, sc.header.B + 2.f);
+
+    // All 4..6 Parameter Cells (directly draggable, wheelable, and double-click resettable!)
+    const int paramN = std::clamp(st.sheetParamCount, 0, 6);
+    for (int p = 0; p < paramN; ++p)
+    {
+      const IRECT cell = sc.paramCells[static_cast<size_t>(p)].As<IRECT>();
+      const auto& pc = st.sheetParams[static_cast<size_t>(p)];
+      const bool cellHot = (mHover.kind == HoverKind::SheetParam && mHover.idx == i && mHover.sub == p)
+                           || (mSheetDrag.Active() && mSheetDrag.unit == u && mSheetDrag.cellIdx == p);
+
+      if (cellHot)
+      {
+        const IRECT hi(cell.L - 2.f, cell.T - 1.f, cell.R + 2.f, cell.B + 1.f);
+        g.FillRoundRect(IColor(28, 200, 162, 78), hi, 2.5f);
+        if (!pc.hasBar)
+          g.DrawRoundRect(VoLumColors::GOLD_DIM, hi, 2.5f, nullptr, 0.85f);
       }
 
-      // Header divider
-      g.DrawLine(VoLumColors::DIVIDER, cardR.L + 6.f, sc.header.B + 2.f, cardR.R - 6.f, sc.header.B + 2.f);
+      const IColor lblCol =
+        cellHot ? VoLumColors::CREAM : (sounding ? VoLumColors::CREAM_DIM : IColor(135, 166, 149, 124));
+      const IColor valCol =
+        cellHot ? VoLumColors::GOLD : (sounding ? VoLumColors::TEXT_BRIGHT : IColor(165, 200, 185, 165));
+      const IText lblTxt(10.f, lblCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+      const IText valTxt(10.f, valCol, "Josefin-Bold", EAlign::Far, EVAlign::Middle);
 
-      // All 4..6 Parameter Cells (exact human-readable names & values + visual brass bars, >=10pt!)
-      const int paramN = std::clamp(st.sheetParamCount, 0, 6);
-      for (int p = 0; p < paramN; ++p)
+      if (pc.hasBar)
       {
-        const IRECT cell = sc.paramCells[static_cast<size_t>(p)].As<IRECT>();
-        const auto& pc = st.sheetParams[static_cast<size_t>(p)];
-
-        const IColor lblCol = sounding ? VoLumColors::CREAM_DIM : IColor(135, 166, 149, 124);
-        const IColor valCol = sounding ? VoLumColors::TEXT_BRIGHT : IColor(165, 200, 185, 165);
-        const IText lblTxt(10.f, lblCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-        const IText valTxt(10.f, valCol, "Josefin-Bold", EAlign::Far, EVAlign::Middle);
-
-        if (pc.hasBar)
+        const IRECT textR(cell.L, cell.T, cell.R, cell.T + 15.f);
+        g.DrawText(lblTxt, pc.label.c_str(), textR);
+        g.DrawText(valTxt, pc.value.c_str(), textR);
+        const IRECT barR(cell.L, cell.B - 5.f, cell.R, cell.B - 1.f);
+        g.FillRoundRect(VoLumColors::WELL_DARK, barR, 1.5f);
+        const float fw = std::clamp(pc.norm, 0.f, 1.f) * barR.W();
+        if (fw > 1.f)
+          g.FillRoundRect(cellHot || sounding ? VoLumColors::GOLD : IColor(88, 200, 162, 78),
+                          IRECT(barR.L, barR.T, barR.L + fw, barR.B), 1.5f);
+        if (cellHot)
+          g.DrawRoundRect(VoLumColors::GOLD, barR, 1.5f, nullptr, 0.85f);
+      }
+      else
+      {
+        const float combinedW =
+          MeasureTextWidth(g, lblTxt, pc.label.c_str()) + MeasureTextWidth(g, valTxt, pc.value.c_str()) + 6.f;
+        if (combinedW <= cell.W())
         {
           const IRECT textR(cell.L, cell.T, cell.R, cell.T + 15.f);
           g.DrawText(lblTxt, pc.label.c_str(), textR);
           g.DrawText(valTxt, pc.value.c_str(), textR);
-          const IRECT barR(cell.L, cell.B - 5.f, cell.R, cell.B - 1.f);
-          g.FillRoundRect(VoLumColors::WELL_DARK, barR, 1.5f);
-          const float fw = std::clamp(pc.norm, 0.f, 1.f) * barR.W();
-          if (fw > 1.f)
-            g.FillRoundRect(sounding ? VoLumColors::GOLD : IColor(88, 200, 162, 78),
-                            IRECT(barR.L, barR.T, barR.L + fw, barR.B), 1.5f);
         }
         else
         {
-          const float combinedW =
-            MeasureTextWidth(g, lblTxt, pc.label.c_str()) + MeasureTextWidth(g, valTxt, pc.value.c_str()) + 6.f;
-          if (combinedW <= cell.W())
-          {
-            const IRECT textR(cell.L, cell.T, cell.R, cell.T + 15.f);
-            g.DrawText(lblTxt, pc.label.c_str(), textR);
-            g.DrawText(valTxt, pc.value.c_str(), textR);
-          }
-          else
-          {
-            const IRECT topR(cell.L, cell.T, cell.R, cell.T + 12.f);
-            const IRECT botR(cell.L, cell.T + 12.f, cell.R, cell.B);
-            g.DrawText(lblTxt, pc.label.c_str(), topR);
-            g.DrawText(IText(10.f, valCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle), pc.value.c_str(), botR);
-          }
+          const IRECT topR(cell.L, cell.T, cell.R, cell.T + 12.f);
+          const IRECT botR(cell.L, cell.T + 12.f, cell.R, cell.B);
+          g.DrawText(lblTxt, pc.label.c_str(), topR);
+          g.DrawText(IText(10.f, valCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle), pc.value.c_str(), botR);
         }
+      }
+    }
+  }
+
+  void DrawRigSheet(IGraphics& g)
+  {
+    using namespace volum::build_b;
+
+    if (!g.CheckLayer(mSheetHeaderLayer))
+    {
+      g.StartLayer(this, mGeom.sheetHeader.As<IRECT>());
+      DrawRigSheetHeader(g);
+      mSheetHeaderLayer = g.EndLayer();
+    }
+
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      const auto u = static_cast<RackUnit>(i);
+      if (mSheetCardSkipCache[static_cast<size_t>(i)] || (mSheetDrag.Active() && mSheetDrag.unit == u))
+        continue;
+      if (!g.CheckLayer(mSheetCardLayers[static_cast<size_t>(i)]))
+      {
+        g.StartLayer(this, mGeom.sheetCards[static_cast<size_t>(i)].card.As<IRECT>());
+        DrawRigSheetCard(g, i);
+        mSheetCardLayers[static_cast<size_t>(i)] = g.EndLayer();
+      }
+    }
+
+    g.DrawLayer(mSheetHeaderLayer);
+    for (int i = 0; i < kRackUnitCount; ++i)
+    {
+      const auto u = static_cast<RackUnit>(i);
+      auto& lyr = mSheetCardLayers[static_cast<size_t>(i)];
+      if (!mSheetCardSkipCache[static_cast<size_t>(i)] && !(mSheetDrag.Active() && mSheetDrag.unit == u) && lyr
+          && g.CheckLayer(lyr))
+      {
+        g.DrawLayer(lyr);
+      }
+      else
+      {
+        DrawRigSheetCard(g, i);
+        mSheetCardSkipCache[static_cast<size_t>(i)] = false;
       }
     }
   }
@@ -996,7 +1231,6 @@ private:
     const IRECT listR = mGeom.vaultList.As<IRECT>();
     const int n = static_cast<int>(mSnap.customNames.size());
 
-    // Header title + visible range counter
     char hdrBuf[64];
     if (n == 0)
     {
@@ -1013,7 +1247,6 @@ private:
     g.DrawText(IText(11.f, VoLumColors::CUSTOM_ART_BRIGHT, "Josefin-Bold", EAlign::Near, EVAlign::Middle), hdrBuf,
                IRECT(hdr.L + 2.f, hdr.T, addR.L - 8.f, hdr.B));
 
-    // + NEW CUSTOM button
     const bool hovAdd = (mHover.kind == HoverKind::VaultAdd);
     g.FillRoundRect(hovAdd ? VoLumColors::SEL_BG : IColor(34, 120, 210, 220), addR, 3.f);
     g.DrawRoundRect(hovAdd ? VoLumColors::GOLD : VoLumColors::CUSTOM_ART_BRIGHT, addR, 3.f, nullptr, 1.15f);
@@ -1038,7 +1271,6 @@ private:
       return;
     }
 
-    // 2-column clipped scrollable grid of custom amp cards (14 visible at once!)
     g.PathClipRegion(listR);
     for (int i = 0; i < n; ++i)
     {
@@ -1062,7 +1294,6 @@ private:
       else if (!isMain)
         g.DrawRoundRect(hovCard ? VoLumColors::GOLD_DIM : IColor(44, 200, 162, 78), card, 3.f, nullptr, 0.85f);
 
-      // Cached 22x22 custom fractal thumbnail
       const IRECT thumb(card.L + 5.f, card.MH() - 11.f, card.L + 27.f, card.MH() + 11.f);
       const int art = (i < static_cast<int>(mSnap.customArts.size()))
                         ? std::clamp(mSnap.customArts[static_cast<size_t>(i)], 0, volum::custom::kNumCustomArts - 1)
@@ -1118,7 +1349,6 @@ private:
     }
     g.PathClipRegion();
 
-    // Shared VoLum scrollbar
     const float contentH = VaultContentH();
     if (volum::amplist::Scrollable(contentH, listR.H()))
     {
@@ -1129,17 +1359,24 @@ private:
     }
   }
 
+  volum::build_b::Rect mStageBounds;
   volum::build_b::AtlasGeometry mGeom;
   volum::build_b::AtlasSnapshot mSnap;
   Callbacks mCbs;
   HoverState mHover{};
+  volum::build_b::SheetParamDragState mSheetDrag{};
+  volum::keyboard::WheelAccumulator mSheetWheel{};
   float mScrollOffset = 0.f;
   bool mDraggingScroll = false;
   float mDragGrabDY = 0.f;
   ILayerPtr mMapBaseLayer;
+  ILayerPtr mSheetHeaderLayer;
+  std::array<ILayerPtr, volum::build_b::kRackUnitCount> mSheetCardLayers{};
+  std::array<bool, volum::build_b::kRackUnitCount> mSheetCardSkipCache{};
   std::array<ILayerPtr, volum::custom::kNumCustomArts> mCustomArtLayers{};
   std::array<volum::textfit::Memo, volum::kAmpCount> mJewelLabelMemos{};
   std::array<volum::textfit::Memo, volum::build_b::kRackUnitCount> mSheetCapMemos{};
   volum::textfit::Memo mSheetHdrMemo;
+  std::string mParamTipScratch;
   volum::ui::SecondPressGate mSecondPress;
 };

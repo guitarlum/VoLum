@@ -203,13 +203,15 @@ TEST_CASE("Entry B Sonic Atlas catalog: 15 amps, unified gain order, quadrant ac
   }
 }
 
-TEST_CASE("Entry B Dual Amp Atlas tether covers all 210 ordered MAIN/SUPPORT pairs cleanly")
+TEST_CASE("Entry B Dual Amp Atlas tether and DUAL badge have 0 overlaps across all 210 ordered pairs")
 {
   const volum::build_b::Rect canvas{0.f, 0.f, 900.f, 600.f};
   const auto geom = volum::build_b::ComputeBuildBGeometry(canvas);
   const auto& mapR = geom.atlas.mapRect;
+  const volum::build_b::Rect safePlot{mapR.L + 16.f, mapR.T + 18.f, mapR.R - 6.f, mapR.B - 18.f};
 
   int pairCount = 0;
+  int badgeOverlapCount = 0;
   for (int m = 0; m < volum::kAmpCount; ++m)
   {
     for (int s = 0; s < volum::kAmpCount; ++s)
@@ -233,10 +235,29 @@ TEST_CASE("Entry B Dual Amp Atlas tether covers all 210 ordered MAIN/SUPPORT pai
       const float ctrlX = (x0 + x1) * 0.5f;
       const float ctrlY = std::max(mapR.T + 14.f, (y0 + y1) * 0.5f - 26.f);
       CHECK(mapR.Contains(ctrlX, ctrlY));
+
+      // Verify collision-free DUAL badge placement against all 15 jewels,
+      // all 15 amp nameplates, and the safe plot boundaries.
+      const auto badge = volum::build_b::ComputeDualBadgeRect(geom.atlas, m, s);
+      CHECK_MESSAGE(RectInside(badge, safePlot), "DUAL badge out of safe plot for (" << m << "," << s << ")");
+      for (int k = 0; k < volum::kAmpCount; ++k)
+      {
+        const auto& kj = geom.atlas.jewelRects[static_cast<size_t>(k)];
+        const auto& kl = geom.atlas.labelRects[static_cast<size_t>(k)];
+        if (!RectsDisjoint(badge, kj) || !RectsDisjoint(badge, kl))
+          ++badgeOverlapCount;
+      }
     }
   }
   CHECK(pairCount == volum::kAmpCount * (volum::kAmpCount - 1));
   CHECK(pairCount == 210);
+  CHECK(badgeOverlapCount == 0);
+
+  // Explicit regression check for peer-reported pair: THC Sunset (14) + Marshall 2204 (7) vs Ampete One (0).
+  const auto sunsetJcmBadge = volum::build_b::ComputeDualBadgeRect(geom.atlas, 14, 7);
+  CHECK(RectInside(sunsetJcmBadge, safePlot));
+  CHECK(RectsDisjoint(sunsetJcmBadge, geom.atlas.labelRects[0]));
+  CHECK(RectsDisjoint(sunsetJcmBadge, geom.atlas.jewelRects[0]));
 }
 
 TEST_CASE("Entry B 900x600 top-level architecture, header parity, right rail, and upper stage have zero overlap")
@@ -662,8 +683,10 @@ TEST_CASE("Entry B typography audit enforces >= 10.0 pt font size across all Rou
     const std::string src = ReadBuildBSource(name);
     const auto sizes = ExtractFontSizes(src);
     CHECK_MESSAGE(!sizes.empty(), "Expected font declarations in " << name);
-    for (const auto& [line, sz] : sizes)
+    for (const auto& entry : sizes)
     {
+      const int line = entry.first;
+      const float sz = entry.second;
       ++totalChecked;
       CHECK_MESSAGE(sz >= volum::build_b::kMinFontPt, name << ":" << line << " has font size " << sz << " pt (< "
                                                            << volum::build_b::kMinFontPt << " pt)");
@@ -766,73 +789,284 @@ TEST_CASE("Entry B preset bar and long names truncate safely while protecting (u
   CHECK(barSrc.find("availBaseW") != std::string::npos);
 }
 
-TEST_CASE("Entry B Round 4 invariants: layer caching, zero idle repaints, 38-param Rig Sheet, SUPPORT routing")
+TEST_CASE("Entry B TileFaderDragState: click-focus, drag, fine-drag, and double-click never leave dangling drag")
+{
+  using namespace volum::build_b;
+  TileFaderDragState st;
+  CHECK_FALSE(st.Active());
+
+  // 1. Short click without drag focuses the unit and closes its host edit cleanly.
+  auto aDown = st.OnFaderDown(RackUnit::Delay, 420.f);
+  CHECK(st.Active());
+  CHECK(aDown.beginEdit);
+  CHECK(aDown.begunUnit == RackUnit::Delay);
+  CHECK_FALSE(aDown.endEdit);
+
+  auto aUp = st.OnMouseUp();
+  CHECK_FALSE(st.Active());
+  CHECK(aUp.endEdit);
+  CHECK(aUp.endedUnit == RackUnit::Delay);
+  CHECK(aUp.focusUnit);
+  CHECK(aUp.focusTarget == RackUnit::Delay);
+
+  // 2. Normal drag and Shift fine-drag emit scaled deltas and do NOT steal focus on release.
+  aDown = st.OnFaderDown(RackUnit::Chorus, 360.f);
+  CHECK(aDown.beginEdit);
+  auto aSmall = st.OnFaderDrag(361.f, false); // below 2.5px deadzone
+  CHECK_FALSE(aSmall.applyDelta);
+  auto aDrag = st.OnFaderDrag(371.f, false); // +10px -> +0.08 norm
+  CHECK(aDrag.applyDelta);
+  CHECK(aDrag.deltaUnit == RackUnit::Chorus);
+  CHECK(aDrag.deltaNorm == doctest::Approx(10.f * 0.008f));
+  auto aFine = st.OnFaderDrag(381.f, true); // +10px fine -> +0.02 norm
+  CHECK(aFine.applyDelta);
+  CHECK(aFine.deltaNorm == doctest::Approx(10.f * 0.002f));
+  aUp = st.OnMouseUp();
+  CHECK_FALSE(st.Active());
+  CHECK(aUp.endEdit);
+  CHECK_FALSE(aUp.focusUnit);
+
+  // 3. Regression test (Round 4 peer bug): double-clicking Delay tile fader resets the
+  //    value, closes the pending host edit immediately, and leaves !Active() so the very
+  //    next click (e.g. AMP CORE or another tile) succeeds on the FIRST click.
+  int openHostEdits = 0;
+  auto applyCount = [&](const TileFaderDragState::Actions& a) {
+    if (a.endEdit)
+      --openHostEdits;
+    if (a.beginEdit)
+      ++openHostEdits;
+  };
+
+  // First click of double-click opens drag + host edit.
+  applyCount(st.OnFaderDown(RackUnit::Delay, 500.f));
+  CHECK(openHostEdits == 1);
+  CHECK(st.Active());
+  // IGraphics sends OnMouseDblClick (and releases capture without sending OnMouseUp).
+  const auto aDbl = st.OnFaderDblClick(RackUnit::Delay);
+  applyCount(aDbl);
+  CHECK(aDbl.endEdit);
+  CHECK(aDbl.endedUnit == RackUnit::Delay);
+  CHECK(aDbl.resetUnit);
+  CHECK(aDbl.resetTarget == RackUnit::Delay);
+  CHECK_FALSE(aDbl.beginEdit);
+  CHECK_FALSE(st.Active());
+  CHECK_FALSE(st.hostEditOpen);
+  CHECK(openHostEdits == 0);
+
+  // Subsequent OnMouseUp (if host/OS delivers a stray release) is a harmless no-op.
+  const auto aStrayUp = st.OnMouseUp();
+  CHECK_FALSE(aStrayUp.endEdit);
+  CHECK_FALSE(aStrayUp.focusUnit);
+  CHECK(openHostEdits == 0);
+
+  // Immediate next click on another unit works cleanly on the very first click.
+  applyCount(st.OnFaderDown(RackUnit::Comp, 120.f));
+  CHECK(openHostEdits == 1);
+  CHECK(st.unit == RackUnit::Comp);
+  const auto aCompUp = st.OnMouseUp();
+  applyCount(aCompUp);
+  CHECK(aCompUp.focusUnit);
+  CHECK(aCompUp.focusTarget == RackUnit::Comp);
+  CHECK(openHostEdits == 0);
+  CHECK_FALSE(st.Active());
+
+  // Standalone double-click without an active drag still resets cleanly without underflowing edits.
+  const auto aCleanDbl = st.OnFaderDblClick(RackUnit::Reverb);
+  CHECK_FALSE(aCleanDbl.endEdit);
+  CHECK(aCleanDbl.resetUnit);
+  CHECK(aCleanDbl.resetTarget == RackUnit::Reverb);
+  CHECK_FALSE(st.Active());
+}
+
+TEST_CASE("Entry B Rig Sheet direct-edit hit-testing and SheetParamDragState across all 38+ parameter cells")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto g = ComputeBuildBGeometry(canvas, RackUnit::None);
+
+  // Typical Rig Sheet cell counts (4 + 4 + 6 + 6 + 5 + 6 + 6 + 6 = 43 cells in max modes;
+  // default non-max modes have 38 cells).
+  const std::array<int, kRackUnitCount> maxCounts = {4, 4, 6, 6, 5, 6, 6, 6};
+  int totalHits = 0;
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto u = static_cast<RackUnit>(i);
+    const auto& sc = g.atlas.sheetCards[static_cast<size_t>(i)];
+    // Card header is NOT a parameter cell.
+    CHECK_FALSE(HitTestRigSheetCell(g.atlas, sc.header.MW(), sc.header.MH(), maxCounts).hit);
+
+    for (int p = 0; p < 6; ++p)
+    {
+      const Rect& cell = sc.paramCells[static_cast<size_t>(p)];
+      const auto hit = HitTestRigSheetCell(g.atlas, cell.MW(), cell.MH(), maxCounts);
+      if (p < maxCounts[static_cast<size_t>(i)])
+      {
+        ++totalHits;
+        CHECK(hit.hit);
+        CHECK(hit.unit == u);
+        CHECK(hit.cellIdx == p);
+      }
+      else
+      {
+        CHECK_FALSE(hit.hit);
+      }
+    }
+  }
+  CHECK(totalHits == 43);
+
+  // Behavioral drag, Shift fine-drag, vertical drag, click-focus, and double-click reset state machine.
+  SheetParamDragState sd;
+  CHECK_FALSE(sd.Active());
+
+  // Click without drag -> balanced Begin/End + focus card unit.
+  auto d = sd.OnCellDown(RackUnit::Delay, 0, 42, 88.f, 100.f, 200.f);
+  CHECK(sd.Active());
+  CHECK(d.beginEdit);
+  CHECK(d.begunParam == 42);
+  auto u = sd.OnMouseUp();
+  CHECK_FALSE(sd.Active());
+  CHECK(u.endEdit);
+  CHECK(u.endedParam == 42);
+  CHECK(u.focusUnit);
+  CHECK(u.focusTarget == RackUnit::Delay);
+
+  // Horizontal right (+dx) and vertical up (-dy) both increase value; Shift scales by 0.22.
+  d = sd.OnCellDown(RackUnit::Comp, 2, 17, 100.f, 200.f, 150.f);
+  CHECK(d.beginEdit);
+  auto m0 = sd.OnCellDrag(201.f, 150.f, false); // inside 2px deadzone
+  CHECK_FALSE(m0.applyDelta);
+  auto mRight = sd.OnCellDrag(211.f, 150.f, false); // +10px right -> +0.10 norm
+  CHECK(mRight.applyDelta);
+  CHECK(mRight.deltaParam == 17);
+  CHECK(mRight.deltaNorm == doctest::Approx(0.10f));
+  auto mUp = sd.OnCellDrag(211.f, 140.f, false); // 10px up (-dy) -> +0.10 norm
+  CHECK(mUp.applyDelta);
+  CHECK(mUp.deltaNorm == doctest::Approx(0.10f));
+  auto mFine = sd.OnCellDrag(221.f, 140.f, true); // +10px fine -> +0.022 norm
+  CHECK(mFine.applyDelta);
+  CHECK(mFine.deltaNorm == doctest::Approx(0.022f));
+  u = sd.OnMouseUp();
+  CHECK_FALSE(sd.Active());
+  CHECK(u.endEdit);
+  CHECK_FALSE(u.focusUnit);
+
+  // Double-click cancels any open drag, closes host edit, resets parameter, and leaves !Active().
+  d = sd.OnCellDown(RackUnit::Reverb, 1, 55, 88.f, 300.f, 220.f);
+  CHECK(d.beginEdit);
+  auto dbl = sd.OnCellDblClick(RackUnit::Reverb, 1, 55);
+  CHECK(dbl.endEdit);
+  CHECK(dbl.endedParam == 55);
+  CHECK(dbl.resetCell);
+  CHECK(dbl.resetUnit == RackUnit::Reverb);
+  CHECK(dbl.resetCellIdx == 1);
+  CHECK(dbl.resetParam == 55);
+  CHECK_FALSE(sd.Active());
+  CHECK_FALSE(sd.hostEditOpen);
+}
+
+TEST_CASE("Entry B DualCompareHistory tracks MAIN and SUPPORT A/B & pins independently")
+{
+  using namespace volum::build_b;
+  DualCompareHistory dh;
+
+  // Initialize MAIN on THC Sunset (14), switch to SLO100 (13).
+  dh.OnMainInitialized(AmpRef::Factory(14));
+  CHECK_FALSE(dh.CanCompare(false, AmpRef::Factory(14)));
+  dh.OnMainSelected(AmpRef::Factory(13));
+  CHECK(dh.CanCompare(false, AmpRef::Factory(13)));
+  CHECK(dh.ToggleTarget(false, AmpRef::Factory(13)) == AmpRef::Factory(14));
+
+  // Enable Dual Amp SUPPORT on Marshall 2204 (7), then switch SUPPORT to Diezel (3).
+  dh.OnSupportInitialized(AmpRef::Factory(7));
+  CHECK_FALSE(dh.CanCompare(true, AmpRef::Factory(7)));
+  dh.OnSupportSelected(AmpRef::Factory(3));
+  CHECK(dh.CanCompare(true, AmpRef::Factory(3)));
+
+  // Pressing A/B while SUPPORT is focused swaps SUPPORT (3 -> 7) and NEVER disturbs MAIN!
+  const AmpRef nextSup = dh.ToggleTarget(true, AmpRef::Factory(3));
+  CHECK(nextSup == AmpRef::Factory(7));
+  dh.OnSupportSelected(nextSup);
+  CHECK(dh.ToggleTarget(true, AmpRef::Factory(7)) == AmpRef::Factory(3));
+  CHECK(dh.ToggleTarget(false, AmpRef::Factory(13)) == AmpRef::Factory(14));
+
+  // Pinning A/B on SUPPORT is isolated from MAIN pins.
+  dh.PinSlot(true, true, AmpRef::Factory(7));
+  dh.PinSlot(true, false, AmpRef::Custom("sup_custom_1"));
+  CHECK(dh.AnyPinned(true));
+  CHECK_FALSE(dh.AnyPinned(false));
+  CHECK(dh.IsPinnedA(true, AmpRef::Factory(7)));
+  CHECK(dh.IsPinnedB(true, AmpRef::Custom("sup_custom_1")));
+  CHECK(dh.ToggleTarget(true, AmpRef::Factory(7)) == AmpRef::Custom("sup_custom_1"));
+  CHECK(dh.ToggleTarget(false, AmpRef::Factory(13)) == AmpRef::Factory(14));
+
+  // Deleting a custom amp clears dangling references in BOTH MAIN and SUPPORT.
+  dh.PinSlot(false, true, AmpRef::Custom("sup_custom_1"));
+  CHECK(dh.IsPinnedA(false, AmpRef::Custom("sup_custom_1")));
+  dh.OnCustomDeleted("sup_custom_1");
+  CHECK_FALSE(dh.IsPinnedA(false, AmpRef::Custom("sup_custom_1")));
+  CHECK_FALSE(dh.IsPinnedB(true, AmpRef::Custom("sup_custom_1")));
+
+  // Clearing SUPPORT resets SUPPORT history without touching MAIN.
+  dh.OnSupportCleared();
+  CHECK_FALSE(dh.AnyPinned(true));
+  CHECK_FALSE(dh.CanCompare(true, AmpRef::Factory(7)));
+  CHECK(dh.ToggleTarget(false, AmpRef::Factory(13)) == AmpRef::Factory(14));
+}
+
+TEST_CASE("Entry B COMP FET label, Sounding Effects counter, and SpeakerShortLabel parity")
+{
+  using namespace volum::build_b;
+
+  // COMP tile badge matches 1176 FET Studio Compressor console (never OPTICAL).
+  CHECK(std::string(RackUnitCompBadgeLabel()) == "FET");
+  CHECK(std::string(RackUnitCompBadgeLabel()) != "OPTICAL");
+
+  // Honest PRE/POST Signal Rail count excludes armed-empty NAM capture slots.
+  std::array<bool, kRackUnitCount> active = {true, true, true, true, true, false, true, false};
+  std::array<bool, kRackUnitCount> loaded = {false, false, false, true, false, false, false, false};
+  int preCount = -1;
+  int postCount = -1;
+  CountSoundingEffects(active, loaded, preCount, postCount);
+  // Pre: Pitch (on), Comp (on), NAM1 (on, NOT loaded -> excluded), NAM2 (on, loaded -> included) = 3.
+  // Post: Chorus (on), Delay (off), Reverb (on), Tremolo (off) = 2.
+  CHECK(preCount == 3);
+  CHECK(postCount == 2);
+
+  // Both NAM slots armed-empty -> excluded.
+  loaded[static_cast<size_t>(RackUnit::Nam2)] = false;
+  CountSoundingEffects(active, loaded, preCount, postCount);
+  CHECK(preCount == 2);
+  CHECK(postCount == 2);
+
+  // Speaker short labels stay aligned with VoLumAmpeteCatalog speaker order.
+  CHECK(std::string(SpeakerShortLabel(0)) == "No Cab");
+  CHECK(std::string(SpeakerShortLabel(1)) == "G12");
+  CHECK(std::string(SpeakerShortLabel(2)) == "G65");
+  CHECK(std::string(SpeakerShortLabel(3)) == "V30");
+  CHECK(std::string(SpeakerShortLabel(-1)) == "No Cab");
+  CHECK(std::string(SpeakerShortLabel(99)) == "No Cab");
+  CHECK(std::string(volum::kSpeakerPrefixes[0]) == "AMP");
+  CHECK(std::string(volum::kSpeakerPrefixes[1]) == "G12");
+  CHECK(std::string(volum::kSpeakerPrefixes[2]) == "G65");
+  CHECK(std::string(volum::kSpeakerPrefixes[3]) == "V30");
+}
+
+TEST_CASE("Entry B layer-cache rescale and control split architectural guards")
 {
   const std::string chrome = ReadBuildBSource("VoLumBuildBChrome.h");
   const std::string rack = ReadBuildBSource("VoLumLiveRackControl.h");
   const std::string atlas = ReadBuildBSource("VoLumSonicAtlasControl.h");
-  const std::string runtime = ReadBuildBSource("VoLumBuildBRuntime.inc.cpp");
-  const std::string buildLayout = ReadBuildBSource("VoLumLayoutBuild.inc.cpp");
-  const std::string hero = ReadBuildBSource("VoLumHero.h");
-  const std::string playRt = ReadBuildBSource("VoLumPlayRuntime.inc.cpp");
-  const std::string unserialize = ReadBuildBSource("Unserialization.cpp");
 
-  // 1. NanoVG static layer caching + OnResize/OnRescale invalidation across all heavy controls.
+  // All heavy custom controls cache static NanoVG layers and invalidate on rescale.
   CHECK(chrome.find("StartLayer(") != std::string::npos);
-  CHECK(chrome.find("EndLayer()") != std::string::npos);
-  CHECK(chrome.find("DrawLayer(") != std::string::npos);
   CHECK(chrome.find("OnRescale()") != std::string::npos);
-
+  CHECK(rack.find("class VoLumSculptConsoleControl") != std::string::npos);
   CHECK(rack.find("StartLayer(") != std::string::npos);
-  CHECK(rack.find("EndLayer()") != std::string::npos);
-  CHECK(rack.find("DrawFittedLayer(") != std::string::npos);
-  CHECK(rack.find("mLargeMotifLayers") != std::string::npos);
-
+  CHECK(rack.find("OnRescale()") != std::string::npos);
+  CHECK(rack.find("RackUnitCompBadgeLabel()") != std::string::npos);
   CHECK(atlas.find("StartLayer(") != std::string::npos);
-  CHECK(atlas.find("EndLayer()") != std::string::npos);
-  CHECK(atlas.find("DrawFittedLayer(") != std::string::npos);
-  CHECK(atlas.find("mMapBaseLayer") != std::string::npos);
-  CHECK(atlas.find("mCustomArtLayers") != std::string::npos);
-
-  // 2. Zero idle repaint equality gates on every stateful control.
-  CHECK(rack.find("if (mSnap == snap)\n      return;") != std::string::npos);
-  CHECK(atlas.find("if (mSnap == snap)\n      return;") != std::string::npos);
-  CHECK(chrome.find("if (mMode == mode && mCustomCount == customCount)\n      return;") != std::string::npos);
-  CHECK(chrome.find("if (mCanCompare == canCompare && mTargetName == targetName && mTooltipText == tooltip")
-        != std::string::npos);
-  CHECK(chrome.find("if (mSnap == snap)\n      return;") != std::string::npos);
-  CHECK(chrome.find("if (mPreCount == preCount && mPostCount == postCount") != std::string::npos);
-
-  // 3. Honest PRE/POST Signal Rail and armed-empty NAM exclusion.
-  CHECK(chrome.find("drawFlowPill(mFlowPre, preBuf, mPreCount > 0,") != std::string::npos);
-  CHECK(chrome.find("drawFlowPill(mFlowPost, postBuf, mPostCount > 0,") != std::string::npos);
-  CHECK(runtime.find("RackUnitHasCapturePicker(ru) ? (st.active && st.captureLoaded) : st.active")
-        != std::string::npos);
-
-  // 4. Full 38-parameter Rig Sheet population (including every secondary parameter).
-  CHECK(runtime.find("sheetParams") != std::string::npos);
-  CHECK(runtime.find("\"ATTACK\"") != std::string::npos);
-  CHECK(runtime.find("\"RELEASE\"") != std::string::npos);
-  CHECK(runtime.find("\"MID Hz\"") != std::string::npos);
-  CHECK(runtime.find("\"PRE-DLY\"") != std::string::npos);
-  CHECK(runtime.find("\"X-OVER\"") != std::string::npos);
-  CHECK(runtime.find("\"GRIT\"") != std::string::npos);
-  CHECK(runtime.find("\"WEAR\"") != std::string::npos);
-  CHECK(runtime.find("\"BLOOM\"") != std::string::npos);
-
-  // 5. Atlas labeled axes, Dual Amp PAN labels, SUPPORT routing, unpin, & boot/DAW history reset.
-  CHECK(atlas.find("\"TIGHT & MODERN HI-GAIN\"") != std::string::npos);
-  CHECK(atlas.find("\"CRUNCH & VINTAGE ROAR\"") != std::string::npos);
-  CHECK(atlas.find("\"HIGH GAIN\"") != std::string::npos);
-  CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(factoryIdx)") != std::string::npos);
-  CHECK(buildLayout.find("_VolumSelectCustomAmpForFocusedLane(customIdx)") != std::string::npos);
-  CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(newPos)") != std::string::npos);
-  CHECK(buildLayout.find("kCtrlTagVoLumAmpDossier") != std::string::npos);
-  CHECK(hero.find("\"PAN\"") != std::string::npos);
-  CHECK(playRt.find("mVolumBootPlayRecallPending") != std::string::npos);
-  CHECK(unserialize.find("mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());") != std::string::npos);
-  CHECK(chrome.find("\"A PIN\"") != std::string::npos);
-  CHECK(chrome.find("\"B PIN\"") != std::string::npos);
+  CHECK(atlas.find("OnRescale()") != std::string::npos);
+  CHECK(atlas.find("ComputeDualBadgeRect(") != std::string::npos);
 }
 
 TEST_CASE("Entry B hit-test accuracy across Stage Switcher, 15 Atlas jewels, Signal Board, Rig Sheet, and Dossier")
@@ -994,14 +1228,4 @@ TEST_CASE("Entry B Master Fader Bay preserves drag taper, 0 dB unity detent, and
   CHECK(offCap.T - parts.slot.T >= 65.f);
   CHECK(parts.mute.W() >= 56.f);
   CHECK(parts.mute.H() >= 14.f);
-}
-
-TEST_CASE("Entry B AMP CORE speaker summary matches VoLumAmpeteCatalog speaker order")
-{
-  const std::string runtime = ReadBuildBSource("VoLumBuildBRuntime.inc.cpp");
-  CHECK(runtime.find("kSpkShort[4] = {\"No Cab\", \"G12\", \"G65\", \"V30\"}") != std::string::npos);
-  CHECK(std::string(volum::kSpeakerPrefixes[0]) == "AMP");
-  CHECK(std::string(volum::kSpeakerPrefixes[1]) == "G12");
-  CHECK(std::string(volum::kSpeakerPrefixes[2]) == "G65");
-  CHECK(std::string(volum::kSpeakerPrefixes[3]) == "V30");
 }

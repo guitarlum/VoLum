@@ -30,42 +30,50 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 
 1. **Connect your guitar.** In the standalone app, open Settings (the gear, top right), stay on **SIGNAL** and click **Audio & MIDI devices...**. Pick your audio interface, one mono input for the guitar, and your outputs. In a DAW, put VoLum on a track that records your guitar.
 2. **Play.** VoLum opens on PLAY with five Sounds ready on programs 0 to 4. Click one, or step through them with the arrow keys or a MIDI foot controller.
-3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp in the left list, then a channel and a cab.
-4. **Add pedals and effects.** Click **PRE** for pedals in front of the amp, **POST** for chorus, delay, reverb and tremolo.
-5. **Save the tone.** Press **Ctrl+S**, type a name and press Enter. Back in PLAY, **+ Add this sound** puts it on the next free program number.
+3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp on the **Sonic Atlas** map, then choose a channel and cab in the **Sculpt Console** below.
+4. **Add pedals and effects.** Every PRE pedal and POST effect sits live on the **Signal Board** across the middle — click a tile's power LED to turn it on, drag its micro-fader for quick tweaks, or click the tile to sculpt all of its knobs below.
+5. **Save the tone.** Press **Ctrl+S** (or click the save icon on the preset bar), type a name and press Enter. Back in PLAY, **+ Add this sound** puts it on the next free program number.
 
 ## The BUILD Screen
 
 ![VoLum BUILD screen](user-guide-main.png)
 
-BUILD is where you make a tone.
+BUILD is where you shape a tone, arranged in three stationary tiers that never jump around when you switch pedals:
 
-1. **Amp list:** the 15 bundled amps, then your own amps under **CUSTOM**.
-2. **Amp panel:** the amp you are editing. With Dual Amp on, it splits into **MAIN** and **SUPPORT**.
-3. **Channel and cab row.**
-4. **Knob row:** the knobs of the amp, pedal or effect you selected.
-5. **PRE | AMP | POST strip:** opens one section at a time (or press `1`, `2`, `3`).
-6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
-7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
+1. **Header bar:**
+   - **Stage switcher (`ATLAS | RIG SHEET | VAULT`):** switches the upper stage between the 2D Sonic Atlas, the full 38-parameter Studio Rig Sheet, and your Custom Amp Vault.
+   - **Named `A/B` compare pill:** jumps directly between your last two visited amps (or your pinned **A** and **B** amps). In Dual Amp with **SUPPORT** focused, `A/B` compares SUPPORT amps independently without disturbing MAIN or turning Dual Amp off.
+   - **Preset bar:** `<` and `>` step through presets; the save icon writes your changes; **(unsaved)** stays visible even on long preset names.
+   - **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
+2. **Upper stage — 2D Sonic Atlas, Live Hero & Interactive Dossier:**
+   - **Sonic Atlas (left):** plots all 15 bundled amps across two musical axes (**CLEAN ← GAIN → HIGH GAIN** horizontally, **WARM & VINTAGE ↕ TIGHT & MODERN HI-GAIN** vertically). Hover any star to preview its character and description in the Dossier without interrupting what you are playing; click to load.
+   - **Live Hero & Dossier (right):** displays the active amp's fractal art (or split **MAIN** and **SUPPORT** cards in Dual Amp), a 5-pip gain & voice bar, and one-click actions for **PIN A**, **PIN B**, **CUSTOM (N)** (opens the Vault) and **+ NEW**.
+3. **Middle band — Stationary 9-Module Signal Board:** shows the complete audio path left to right: **`PRE CHAIN [ PITCH | COMP | NAM 1 | NAM 2 ] → AMP CORE → POST CHAIN [ CHORUS | DELAY | REVERB | TREM ]`**. Every effect tile carries a power LED, a direct mode or capture chip (`FET` on COMP, 1-click capture menu on NAM 1/2), and a draggable horizontal micro-fader for its signature parameter (drag, mouse wheel, `Shift` for fine steps, double-click to reset).
+4. **Lower band — Studio Sculpt Console:** stays fixed below the Signal Board. When **AMP CORE** is focused, it shows the channel stepper, cab/IR row, **NOISE GATE** / **EQ** switches and all six amp knobs in one horizontal strip. Click any pedal tile (or press `1` / `3`) to open that pedal's full motif, power button, modes and knob deck without shifting the board above.
+5. **Right Signal & Master rail:** live **IN** meter, **PRE / AMP / POST** signal flow indicators (showing active sounding pedals), one-click **HOLD PEDALS** master lock, and the global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
 
-The preset name sits in the middle of the header, with `<` and `>` to step through presets.
+**Knobs & faders:** drag or use the mouse wheel (`Shift` for fine steps). Double-click resets a knob, tile micro-fader or Rig Sheet cell to its default. Pedal and effect knobs stay editable while the pedal is off.
 
-**Knobs:** drag or use the mouse wheel. Double-click resets a knob. Pedal and effect knobs stay editable while the pedal is off.
+### Studio Rig Sheet (All 8 Effects At Once)
+
+![VoLum Studio Rig Sheet](user-guide-rig-sheet.png)
+
+Click **RIG SHEET** in the header to expand all eight PRE and POST effects and all 38+ primary and secondary parameters across the upper stage simultaneously. Every parameter bar is directly editable: drag horizontally or vertically (`Shift` for fine steps), scroll with the mouse wheel, click discrete cells (**TRACK**, **VOICE**, **SYNC**, **ROUTING**) to cycle options, toggle bypass LEDs or mode pills inline, and double-click any cell to reset it to default. Click **BACK TO ATLAS** (or **ATLAS**) to return to the map.
 
 ### Each Amp Remembers Its Rig
 
 VoLum remembers cab, channel, knobs, PRE pedals, POST effects and Dual Amp separately for every amp. Switch back to an amp and everything is where you left it.
 
-To keep the same pedals or effects while you try different amps, click the **lock** in the PRE or POST header. A **Store** arrow appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
+To keep the same pedals or effects while you audition different amps on the Sonic Atlas, click **HOLD PEDALS** on the right Signal Rail (locks both PRE and POST together) or click **LOCK** in the **PRE CHAIN** or **POST CHAIN** rail individually. A **STORE** button appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
 
 ## Amps And Cabs
 
-Pick an amp in the left list, or press `Up` / `Down`. A rough guide:
+Pick any of the 15 bundled amps directly on the **Sonic Atlas**, switch to **VAULT** for your custom amps, or press `Up` / `Down`. Use the **A/B** pill in the header to compare your last two amps, or click **PIN A** / **PIN B** in the Dossier to lock a pair while you browse (click a pin again to unpin). The four Atlas quadrants group the bundled amps by gain and feel:
 
-- **Clean, blues and boutique:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat.
-- **Vintage and classic-rock crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
-- **Modern and high gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
-- **Do-it-all:** Ampete One pairs an American and a British voice in one amp.
+- **Clean & Chime:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat, Ampete One (American & British voices in one amp).
+- **Warm & Vintage:** Orange ORS100, Orange OD120.
+- **Crunch & Vintage Roar:** Marshall JMP 2203, Marshall 2204.
+- **Tight & Modern Hi-Gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
 
 **Channels:** every amp has two to six channels, one per captured gain setting.
 
@@ -79,7 +87,7 @@ All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer stru
 
 ![VoLum PRE section](user-guide-pre.png)
 
-PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Click **PRE** (or press `1`), click a pedal card, switch it on with its LED (or `Space`; `B` in a plug-in), and set it up in the knob row.
+PRE pedals sit in front of the amp on the left half of the Signal Board: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Click any tile's power LED to toggle it (or press `1` and `Space`; `B` in a plug-in), drag or wheel its micro-fader directly on the tile, or click the tile name to open its full controls in the **Sculpt Console** below.
 
 ### Pitch
 
@@ -94,13 +102,13 @@ Pick **TRANSPOSE** or **OCTAVER** (the default).
 
 ### Compressor
 
-**COMP** evens out your picking. **INPUT** sets how hard it compresses, **ATTACK** and **RELEASE** how fast it reacts and lets go, **OUTPUT** the level.
+**COMP** (`FET` — 1176 FET Studio Compressor) evens out your picking. **INPUT** sets how hard it compresses, **ATTACK** and **RELEASE** how fast it reacts and lets go, **OUTPUT** the level.
 
 ### NAM Pedals
 
 ![VoLum PRE pedal capture menu](user-guide-pre-pedal.png)
 
-**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click an empty card to pick a capture; on a filled card, click once to select it and again to change it. Your own pedals appear under **CUSTOM**.
+**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click the capture chip on either Signal Board tile (or the capture button in the Sculpt Console / Rig Sheet) to pick or swap a capture in one click. Your own pedals appear under **CUSTOM**.
 
 Good starting points: Nuke, Bender, Myth or Mash for clean amps, Revival Drive at the edge of breakup, Klon, TS, TS+ or Fatbee for mid and high gain.
 
@@ -110,7 +118,7 @@ The knobs are **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** and **LEVEL**.
 
 ![VoLum POST section](user-guide-post.png)
 
-POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Click **POST** (or press `3`), click an effect card, switch it on with its LED (or `Space`; `B` in a plug-in), then pick a mode and set the knobs. Each mode remembers its own knob settings.
+POST effects sit after the amp on the right half of the Signal Board: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Toggle any effect from its tile power LED (or press `3` and `Space`; `B` in a plug-in), cycle its mode chip or drag its micro-fader right on the board, or click the tile to edit all parameters in the **Sculpt Console** below. Each mode remembers its own knob settings.
 
 ### Chorus
 
@@ -158,12 +166,12 @@ Delay and Tremolo share one tempo. In a DAW they follow the song; in the standal
 
 Dual Amp plays two amps at once: **MAIN** and **SUPPORT**.
 
-1. Open the AMP section (`2`).
-2. Click the **Dual Amp** button ("Switch to Dual Amp"), or press `Space` (`B` in a plug-in).
-3. Click the SUPPORT side (**Choose support amp**) and pick the second amp. **(none)** empties it again.
-4. Click MAIN or SUPPORT (or press `Tab`) to choose which amp you edit.
+1. Click the **Dual Amp** chip in the top-right corner of the Hero card (or focus **AMP CORE** / press `2`, then press `Space`; `B` in a plug-in).
+2. With **SUPPORT** focused (the console and Atlas banner highlight in teal), click any star on the **Sonic Atlas** (or open the SUPPORT dropdown on the Hero card) to pick the second amp. A glowing teal **DUAL** tether links your MAIN and SUPPORT amps on the map. Pick **(none)** from the SUPPORT menu to empty it again.
+3. Click the **MAIN** or **SUPPORT** Hero card, the **MAIN | SUP** switch in the Dossier, or press `Tab` to choose which lane you edit.
+4. While **SUPPORT** is focused, the header **A/B** pill and Dossier **PIN A / PIN B** buttons switch to teal and compare SUPPORT amps independently while keeping your MAIN amp and Dual Amp active.
 
-Each side has its own channel, cab or IR, knobs and a small **PAN** knob. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
+Each side has its own channel, cab or IR, knobs and a **PAN** knob. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
 
 SUPPORT has a **Ø** (polarity) button, on by default. If a pair sounds thin or hollow, toggle it.
 
@@ -310,12 +318,12 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 
 ![VoLum custom amp builder](user-guide-custom-amp.png)
 
-1. Click **+** in the **CUSTOM** part of the amp list.
+1. Click **+ NEW** in the Dossier (or open **VAULT** in the header and click **+ NEW CUSTOM**).
 2. Name the amp, choose one of the thirteen animated fractal faces in the scrollable **ART** gallery, and click **+ Add .nam files**.
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
 4. Click **Save amp**.
 
-Use the pen and bin icons in the amp list to edit or delete a custom amp.
+Your custom amps appear in the 2-column **VAULT** gallery (click **VAULT** in the header or **CUSTOM (N)** in the Dossier). Hover any custom amp card to edit (pen) or delete (bin) it.
 
 ### Custom IRs
 

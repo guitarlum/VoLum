@@ -129,6 +129,18 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     };
     atlasCbs.onFocusFxUnit = [this](volum::build_b::RackUnit u) { _VolumSetExpandedRackFx(u); };
     atlasCbs.onCloseRigSheet = [this]() { _VolumSetBuildStageMode(volum::build_b::StageMode::Atlas); };
+    atlasCbs.onSheetParamDrag = [this](int paramIdx, float deltaNorm, int phase) {
+      _VolumAdjustSheetParam(paramIdx, deltaNorm, phase);
+    };
+    atlasCbs.onSheetParamWheel = [this](int paramIdx, bool isDelayRouting, int steps, bool fine) {
+      _VolumWheelSheetParam(paramIdx, isDelayRouting, steps, fine);
+    };
+    atlasCbs.onSheetParamReset = [this](int paramIdx, bool isDelayRouting) {
+      _VolumResetSheetParam(paramIdx, isDelayRouting);
+    };
+    atlasCbs.onSheetCellClick = [this](int paramIdx, bool isDelayRouting) {
+      _VolumCycleSheetDiscreteCell(paramIdx, isDelayRouting, 1);
+    };
 
     pGraphics->AttachControl(
       new VoLumSonicAtlasControl(geom.atlas.stageBounds.As<IRECT>(), std::move(atlasCbs)), kCtrlTagVoLumSonicAtlas);
@@ -241,8 +253,23 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     rackCbs.onDragHeadline = [this](volum::build_b::RackUnit unit, float deltaNorm, int phase) {
       _VolumAdjustRackHeadlineParam(unit, deltaNorm, phase);
     };
+    rackCbs.onResetHeadline = [this](volum::build_b::RackUnit unit) { _VolumResetRackHeadlineParam(unit); };
+    rackCbs.onWheelHeadline = [this](volum::build_b::RackUnit unit, int steps, bool fine) {
+      _VolumWheelRackHeadlineParam(unit, steps, fine);
+    };
+    pGraphics->AttachControl(new VoLumLiveRackControl(geom.rack.boardBounds.As<IRECT>(), geom.rack, std::move(rackCbs)),
+                             kCtrlTagVoLumLiveRack);
+
+    VoLumSculptConsoleControl::Callbacks consoleCbs;
+    consoleCbs.onToggleBypass = toggleRackUnitBypass;
+    consoleCbs.onSelectMode = selectRackUnitMode;
+    consoleCbs.onOpenCapture = [this](volum::build_b::RackUnit u, const IRECT& anchor) {
+      const int slot = (u == volum::build_b::RackUnit::Nam1) ? 0 : 1;
+      _VolumShowPreCaptureMenu(slot, anchor);
+    };
     pGraphics->AttachControl(
-      new VoLumLiveRackControl(geom.rack.bounds.As<IRECT>(), geom.rack, std::move(rackCbs)), kCtrlTagVoLumLiveRack);
+      new VoLumSculptConsoleControl(geom.rack.consoleBounds.As<IRECT>(), geom.rack, std::move(consoleCbs)),
+      kCtrlTagVoLumSculptConsole);
   }
 
   // AMP Sculpt Console controls (sit on top of VoLumLiveRackControl's consoleBounds when AMP focused)

@@ -917,7 +917,8 @@ int NeuralAmpModeler::_UnserializeStateWithKnownVersion(const iplug::IByteChunk&
     }
   }
 
-  mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());
+  mVolumCompareHistory.OnMainInitialized(_VolumCurrentAmpRef());
+  _VolumInitSupportCompareFromLiveState();
 
   // Hosts also load state into an editor that is already open - project load with the
   // window up, undo, host preset switching - and that path never reached the applier,

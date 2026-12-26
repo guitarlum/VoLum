@@ -85,7 +85,10 @@ public:
 
   void SetName(const char* name)
   {
-    mName = name;
+    const std::string next = name ? name : "";
+    if (mName == next)
+      return;
+    mName = next;
     SetDirty(false);
   }
 
@@ -94,18 +97,19 @@ public:
   // partner is always a factory amp). Pass isCustom=false for factory art.
   void SetCustomArt(bool isCustom, int artId)
   {
-    if (mCustomMode != isCustom || mCustomArt != artId)
-    {
-      mCustomMode = isCustom;
-      mCustomArt = artId;
-      mMonoArtLayer = nullptr; // force art layer rebuild (mono + dual MAIN lane)
-      mMainArtLayer = nullptr;
-    }
+    if (mCustomMode == isCustom && mCustomArt == artId)
+      return;
+    mCustomMode = isCustom;
+    mCustomArt = artId;
+    mMonoArtLayer = nullptr; // force art layer rebuild (mono + dual MAIN lane)
+    mMainArtLayer = nullptr;
     SetDirty(false);
   }
 
   void SetDualAmpState(bool active, bool supportFocused, int supportAmpIdx)
   {
+    if (mDualAmpActive == active && mSupportFocused == supportFocused && mSupportAmpIdx == supportAmpIdx)
+      return;
     if (mSupportAmpIdx != supportAmpIdx)
       mSupportArtLayer = nullptr;
     mDualAmpActive = active;
@@ -120,13 +124,12 @@ public:
   void SetSupportCustom(bool isCustom, int artId, const char* name)
   {
     const std::string n = name ? name : "";
-    if (mSupportCustomMode != isCustom || mSupportCustomArt != artId || mSupportCustomName != n)
-    {
-      mSupportArtLayer = nullptr; // force support art layer rebuild
-      mSupportCustomMode = isCustom;
-      mSupportCustomArt = artId;
-      mSupportCustomName = n;
-    }
+    if (mSupportCustomMode == isCustom && mSupportCustomArt == artId && mSupportCustomName == n)
+      return;
+    mSupportArtLayer = nullptr; // force support art layer rebuild
+    mSupportCustomMode = isCustom;
+    mSupportCustomArt = artId;
+    mSupportCustomName = n;
     SetDirty(false);
   }
 
