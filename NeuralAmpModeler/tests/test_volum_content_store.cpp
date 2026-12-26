@@ -1812,3 +1812,746 @@ TEST_CASE("The registry writes back only the pre-1.3.0 scenes it was read with")
   REQUIRE(migrated.legacyCustomScenes.count("amp_a") == 1);
   CHECK(migrated.legacyCustomScenes.at("amp_a").outputLevel == doctest::Approx(-3.0));
 }
+
+// ===========================================================================
+// ContentStore::Save() fast-path & structural equality regressions (10WH)
+// ===========================================================================
+
+namespace
+{
+VoLumAmpSettings MakePopulatedSettingsForStore()
+{
+  VoLumAmpSettings s;
+  s.speakerIdx = 2;
+  s.channelIdx = 3;
+  s.inputLevel = 4.5;
+  s.gateThreshold = -52.0;
+  s.toneBass = 6.2;
+  s.toneMid = 4.8;
+  s.toneTreble = 7.4;
+  s.outputLevel = -2.5;
+  s.noiseGateActive = false;
+  s.eqActive = false;
+  s.preCompActive = true;
+  s.preCompAmount = 5.5;
+  s.preCompRatio = 6.0;
+  s.preCompAttack = 8.5;
+  s.preCompRelease = 180.0;
+  s.preCompMix = 0.75;
+  s.preCompLevel = 2.0;
+  s.preNam1Active = true;
+  s.preNam1Capture = 64;
+  s.preNam1Gain = 3.5;
+  s.preNam1Bass = 6.0;
+  s.preNam1Mid = 5.5;
+  s.preNam1MidFreq = 900.0;
+  s.preNam1Treble = 6.5;
+  s.preNam1Level = 1.5;
+  s.preNam2Active = true;
+  s.preNam2Capture = 65;
+  s.preNam2Gain = -1.5;
+  s.preNam2Bass = 4.0;
+  s.preNam2Mid = 7.0;
+  s.preNam2MidFreq = 1200.0;
+  s.preNam2Treble = 3.5;
+  s.preNam2Level = -2.0;
+  s.prePitchActive = true;
+  s.prePitchMode = 1;
+  s.prePitchSemitones = -3.0;
+  s.prePitchMix = 0.65;
+  s.prePitchOctDown = 0.4;
+  s.prePitchOctUp = 0.3;
+  s.prePitchDry = 0.8;
+  s.prePitchVoicing = 1;
+  s.prePitchLevel = 1.0;
+  s.prePitchTransChar = 2;
+  for (int i = 0; i < volum::kVoLumPitchModeCount; ++i)
+    s.prePitchModes[i] = {0.1 * (i + 1), 0.2 * (i + 1), -1.0 * (i + 1), i % 2};
+  s.dualAmpActive = true;
+  s.dualAmpRoute = 2;
+  s.mainAmpPan = -0.35;
+  s.supportAmpIdx = 5;
+  s.supportSpeakerIdx = 1;
+  s.supportChannelIdx = 2;
+  s.supportInputLevel = 2.5;
+  s.supportGateThreshold = -60.0;
+  s.supportToneBass = 5.8;
+  s.supportToneMid = 4.2;
+  s.supportToneTreble = 6.7;
+  s.supportOutputLevel = -4.0;
+  s.supportNoiseGateActive = false;
+  s.supportEqActive = false;
+  s.supportAmpPan = 0.45;
+  s.supportPolarityInvert = true;
+  s.supportCustomId = "amp_1";
+  s.supportCustomSlot = 1;
+  s.supportCustomChannel = 2;
+  s.postValid = true;
+  s.postDelayActive = true;
+  s.postDelayTime = 415.0;
+  s.postDelayFeedback = 0.55;
+  s.postDelayMix = 0.35;
+  s.postDelayMode = 1;
+  s.postDelayTone = 0.62;
+  s.postDelayAge = 0.44;
+  s.postDelayPingPong = true;
+  s.postDelaySync = true;
+  s.postDelayDivision = 3;
+  s.postReverbActive = true;
+  s.postReverbMix = 0.42;
+  s.postReverbDecay = 4.2;
+  s.postReverbTone = 5.5;
+  s.postReverbPreDelay = 25.0;
+  s.postReverbShimmer = 0.33;
+  s.postReverbMode = 2;
+  s.postReverbSubMode = 1;
+  s.postTremoloActive = true;
+  s.postTremoloMode = 2;
+  s.postTremoloRate = 5.2;
+  s.postTremoloDepth = 0.72;
+  s.postTremoloShape = 0.31;
+  s.postTremoloMix = 0.66;
+  s.postTremoloCrossover = 950.0;
+  s.postTremoloSync = true;
+  s.postTremoloDivision = 4;
+  s.postChorusActive = true;
+  s.postChorusMode = 2;
+  s.postChorusRate = 0.41;
+  s.postChorusDepth = 0.62;
+  s.postChorusTone = 0.53;
+  s.postChorusWidth = 0.74;
+  s.postChorusMix = 0.48;
+  for (int i = 0; i < volum::kVoLumDelayModeCount; ++i)
+    s.postDelayModes[i] = {200.0 + i * 50.0, 0.2 + i * 0.1, 0.3 + i * 0.05, 0.4 + i * 0.1, 0.1 * i, (i % 2) != 0};
+  for (int i = 0; i < volum::kVoLumReverbModeCount; ++i)
+    s.postReverbModes[i] = {0.25 + i * 0.05, 2.0 + i, 4.0 + i, 12.0 + i * 3.0, 0.15 * i, i % 3};
+  for (int i = 0; i < 3; ++i)
+    s.postOktaverbSubModes[i] = {0.2 + i * 0.1, 3.0 + i, 5.0 + i, 15.0 + i * 2.0, 0.5 + i * 0.1};
+  for (int i = 0; i < volum::kVoLumTremoloModeCount; ++i)
+    s.postTremoloModes[i] = {2.5 + i, 0.6 + i * 0.1, 0.2 * i, 0.5 + i * 0.1, 600.0 + i * 150.0};
+  for (int i = 0; i < volum::kVoLumChorusModeCount; ++i)
+    s.postChorusModes[i] = {0.15 + i * 0.1, 0.25 + i * 0.1, 0.35 + i * 0.1, 0.45 + i * 0.1, 0.3 + i * 0.05};
+  s.activeIrId = "ir_1";
+  s.supportActiveIrId = "ir_2";
+  return s;
+}
+
+Registry MakeRichRegistry()
+{
+  Registry r;
+  r.nextPedalIndex = 68;
+  r.hasMidiSoundMap = true;
+  r.passthroughSchema = 9;
+  r.passthrough = nlohmann::json::object({{"futureFlag", true}, {"futureList", nlohmann::json::array({1, "two"})}});
+
+  volum::custom::CustomAmp a1;
+  a1.id = "amp_1";
+  a1.name = "Plexi \"Hot\" \\ \xC3\x9C";
+  a1.art = 3;
+  a1.cabNames = {"G65", "V30", "CB3"};
+  a1.files = {
+    {"AMP-1.nam", volum::custom::kDirectSlot, 1, "amps/amp_1__AMP-1.nam", "/tmp/transient.nam"},
+    {"G65-2.nam", 0, 2, "amps/amp_1__G65-2.nam", ""},
+  };
+  r.amps.push_back(a1);
+
+  IRItem ir1;
+  ir1.id = "ir_1";
+  ir1.name = "Mesa 4x12";
+  ir1.file = "ir/ir_1__mesa.wav";
+  ir1.trimDb = 3.5;
+  ir1.lowCutHz = 80.0;
+  ir1.highCutHz = 8000.0;
+  ir1.trimCalibrated = true;
+  r.irs.push_back(ir1);
+
+  IRItem ir2;
+  ir2.id = "ir_2";
+  ir2.name = "Legacy Uncalibrated";
+  ir2.file = "ir/ir_2__old.wav";
+  ir2.trimDb = 0.0;
+  ir2.trimCalibrated = false;
+  r.irs.push_back(ir2);
+
+  r.pedals.push_back({"pedal_1", "Gold Horse", "klon", "pedals/pedal_1__klon.nam", 64});
+  r.pedals.push_back({"pedal_2", "Green Drive", "tsboost", "pedals/pedal_2__ts.nam", 65});
+
+  Preset pr;
+  pr.id = "preset_1";
+  pr.name = "Lead\tSolo\n1";
+  pr.settings = MakePopulatedSettingsForStore();
+  r.presetBanks["amp_1"] = {pr};
+  r.presetBanks[FactoryOwnerKey(3)] = {Preset{"preset_2", "Clean", VoLumAmpSettings{}}};
+
+  r.midiSoundMap[0] = MidiSoundAssignment{"amp_1", "preset_1"};
+  r.midiSoundMap[5] = MidiSoundAssignment{FactoryOwnerKey(3), FactoryPresetId(3)};
+
+  r.legacyCustomScenes["amp_1"] = MakePopulatedSettingsForStore();
+  return r;
+}
+
+struct JsonKeyMutation
+{
+  std::string path;
+  nlohmann::json json;
+};
+
+void CollectJsonKeyMutations(const nlohmann::json& base, const nlohmann::json& donor, const std::string& prefix,
+                             std::vector<JsonKeyMutation>& out)
+{
+  if (base.is_object() && donor.is_object())
+  {
+    for (auto it = base.begin(); it != base.end(); ++it)
+    {
+      if (!donor.contains(it.key()))
+        continue;
+      const std::string subPath = prefix.empty() ? it.key() : (prefix + "." + it.key());
+      if (it.value().is_object() || it.value().is_array())
+      {
+        std::vector<JsonKeyMutation> sub;
+        CollectJsonKeyMutations(it.value(), donor.at(it.key()), subPath, sub);
+        for (auto& m : sub)
+        {
+          nlohmann::json copy = base;
+          copy[it.key()] = std::move(m.json);
+          out.push_back({std::move(m.path), std::move(copy)});
+        }
+      }
+      else if (it.value() != donor.at(it.key()))
+      {
+        nlohmann::json copy = base;
+        copy[it.key()] = donor.at(it.key());
+        out.push_back({subPath, std::move(copy)});
+      }
+    }
+  }
+  else if (base.is_array() && donor.is_array() && base.size() == donor.size())
+  {
+    for (std::size_t i = 0; i < base.size(); ++i)
+    {
+      const std::string subPath = prefix + "[" + std::to_string(i) + "]";
+      std::vector<JsonKeyMutation> sub;
+      CollectJsonKeyMutations(base[i], donor[i], subPath, sub);
+      for (auto& m : sub)
+      {
+        nlohmann::json copy = base;
+        copy[i] = std::move(m.json);
+        out.push_back({std::move(m.path), std::move(copy)});
+      }
+    }
+  }
+}
+} // namespace
+
+TEST_CASE("RegistryEquals and SerializeRegistryCompact match RegistryToJson across every serialized field")
+{
+  const Registry base = MakeRichRegistry();
+  const nlohmann::json baseJson = RegistryToJson(base);
+
+  // Reflexivity + compact serializer exact JSON equivalence on rich registry.
+  CHECK(RegistryEquals(base, base));
+  {
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(base, compact));
+    CHECK(nlohmann::json::parse(compact) == baseJson);
+  }
+
+  auto checkMatchesOracle = [&](const char* label, const Registry& mutated, bool expectEqual) {
+    INFO("field: " << label);
+    const nlohmann::json mutJson = RegistryToJson(mutated);
+    const bool jsonEq = (baseJson == mutJson);
+    CHECK(jsonEq == expectEqual);
+    CHECK(RegistryEquals(base, mutated) == jsonEq);
+    CHECK(RegistryEquals(mutated, base) == jsonEq);
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(mutated, compact));
+    CHECK(nlohmann::json::parse(compact) == mutJson);
+  };
+
+  // 1. Transient / non-serialized fields MUST compare equal (matching RegistryToJson).
+  {
+    Registry m = base;
+    m.amps[0].files[0].sourcePath = "/other/path.nam";
+    checkMatchesOracle("CustomNamFile.sourcePath (transient)", m, true);
+  }
+  {
+    Registry m = base;
+    m.hasMidiSoundMap = !m.hasMidiSoundMap;
+    checkMatchesOracle("Registry.hasMidiSoundMap (runtime flag)", m, true);
+  }
+  {
+    Registry m = base;
+    m.irs[1].trimDb = 12.0; // trimCalibrated is false -> trimDb omitted in JSON
+    checkMatchesOracle("IRItem.trimDb when uncalibrated", m, true);
+  }
+  {
+    Registry m1 = base;
+    m1.passthroughSchema = 0;
+    Registry m2 = base;
+    m2.passthroughSchema = kContentSchemaVersion;
+    CHECK(RegistryToJson(m1) == RegistryToJson(m2));
+    CHECK(RegistryEquals(m1, m2));
+  }
+  {
+    Registry m = base;
+    m.passthrough["schemaVersion"] = 999; // reserved key ignored by RegistryToJson
+    m.passthrough["customScenes"] = 123; // reserved because legacyCustomScenes is non-empty
+    checkMatchesOracle("Registry.passthrough reserved keys ignored", m, true);
+  }
+
+  // 2. Every serialized top-level and item field MUST be detected.
+  {
+    Registry m = base;
+    m.passthroughSchema = 10;
+    checkMatchesOracle("passthroughSchema", m, false);
+  }
+  {
+    Registry m = base;
+    m.nextPedalIndex += 1;
+    checkMatchesOracle("nextPedalIndex", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].id = "amp_changed";
+    checkMatchesOracle("amps[0].id", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].name = "Different";
+    checkMatchesOracle("amps[0].name", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].art = 7;
+    checkMatchesOracle("amps[0].art", m, false);
+  }
+  for (int c = 0; c < volum::custom::kNumCabSlots; ++c)
+  {
+    Registry m = base;
+    m.amps[0].cabNames[static_cast<std::size_t>(c)] = "XYZ";
+    checkMatchesOracle("amps[0].cabNames[c]", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].files[0].file = "other.nam";
+    checkMatchesOracle("amps[0].files[0].file", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].files[0].slot = 1;
+    checkMatchesOracle("amps[0].files[0].slot", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].files[0].channel = 4;
+    checkMatchesOracle("amps[0].files[0].channel", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].files[0].storedPath = "amps/other.nam";
+    checkMatchesOracle("amps[0].files[0].storedPath", m, false);
+  }
+  {
+    Registry m = base;
+    m.amps[0].files.pop_back();
+    checkMatchesOracle("amps[0].files.size", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].id = "ir_x";
+    checkMatchesOracle("irs[0].id", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].name = "Other IR";
+    checkMatchesOracle("irs[0].name", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].file = "ir/other.wav";
+    checkMatchesOracle("irs[0].file", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].trimDb = -1.5;
+    checkMatchesOracle("irs[0].trimDb", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[1].trimCalibrated = true; // trimDb is still 0.0, but key now appears in JSON!
+    checkMatchesOracle("irs[1].trimCalibrated (0.0 dB calibration)", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].lowCutHz = 120.0;
+    checkMatchesOracle("irs[0].lowCutHz", m, false);
+  }
+  {
+    Registry m = base;
+    m.irs[0].highCutHz = 6000.0;
+    checkMatchesOracle("irs[0].highCutHz", m, false);
+  }
+  {
+    Registry m = base;
+    m.pedals[0].id = "pedal_x";
+    checkMatchesOracle("pedals[0].id", m, false);
+  }
+  {
+    Registry m = base;
+    m.pedals[0].name = "Other Pedal";
+    checkMatchesOracle("pedals[0].name", m, false);
+  }
+  {
+    Registry m = base;
+    m.pedals[0].group = "fuzz";
+    checkMatchesOracle("pedals[0].group", m, false);
+  }
+  {
+    Registry m = base;
+    m.pedals[0].file = "pedals/other.nam";
+    checkMatchesOracle("pedals[0].file", m, false);
+  }
+  {
+    Registry m = base;
+    m.pedals[0].legacyIndex = 70;
+    checkMatchesOracle("pedals[0].legacyIndex", m, false);
+  }
+  {
+    Registry m = base;
+    m.presetBanks["amp_1"][0].id = "preset_x";
+    checkMatchesOracle("presetBanks.preset.id", m, false);
+  }
+  {
+    Registry m = base;
+    m.presetBanks["amp_1"][0].name = "Renamed";
+    checkMatchesOracle("presetBanks.preset.name", m, false);
+  }
+  {
+    Registry m = base;
+    m.presetBanks["factory:9"] = {Preset{"preset_9", "New", {}}};
+    checkMatchesOracle("presetBanks added bank", m, false);
+  }
+  {
+    Registry m = base;
+    m.midiSoundMap[0].ampId = "amp_2";
+    checkMatchesOracle("midiSoundMap.ampId", m, false);
+  }
+  {
+    Registry m = base;
+    m.midiSoundMap[0].presetId = "preset_2";
+    checkMatchesOracle("midiSoundMap.presetId", m, false);
+  }
+  {
+    Registry m = base;
+    m.midiSoundMap[12] = MidiSoundAssignment{"amp_1", "preset_1"};
+    checkMatchesOracle("midiSoundMap added slot", m, false);
+  }
+  {
+    Registry m = base;
+    m.legacyCustomScenes.clear();
+    checkMatchesOracle("legacyCustomScenes cleared", m, false);
+  }
+  {
+    Registry m = base;
+    m.legacyCustomScenes["amp_1"].outputLevel = -9.0;
+    checkMatchesOracle("legacyCustomScenes.outputLevel", m, false);
+  }
+  {
+    Registry m = base;
+    m.legacyCustomScenes["amp_1"].postValid = false;
+    checkMatchesOracle("legacyCustomScenes.postValid", m, false);
+  }
+  {
+    Registry m = base;
+    m.passthrough["futureFlag"] = false;
+    checkMatchesOracle("passthrough value edited", m, false);
+  }
+  {
+    Registry m = base;
+    m.passthrough["extraKey"] = 42;
+    checkMatchesOracle("passthrough key added", m, false);
+  }
+  {
+    Registry m = base;
+    m.passthrough.erase("futureFlag");
+    checkMatchesOracle("passthrough key removed", m, false);
+  }
+
+  // 3. Exhaustive single-field oracle over EVERY serialized key of Preset::settings
+  //    (including postValid!).
+  const VoLumAmpSettings defaults{};
+  const VoLumAmpSettings full = MakePopulatedSettingsForStore();
+  std::vector<JsonKeyMutation> settingsMutations;
+  CollectJsonKeyMutations(volum::AmpSettingsToJson(defaults), volum::AmpSettingsToJson(full), "", settingsMutations);
+  REQUIRE(settingsMutations.size() > 150);
+  for (const auto& mut : settingsMutations)
+  {
+    Registry m = base;
+    VoLumAmpSettings s = defaults;
+    volum::AmpSettingsFromJson(mut.json, s);
+    m.presetBanks[FactoryOwnerKey(3)][0].settings = s;
+    checkMatchesOracle(mut.path.c_str(), m, false);
+  }
+}
+
+TEST_CASE("SerializeRegistryCompact rejects invalid UTF-8 without throwing")
+{
+  Registry r;
+  IRItem bad;
+  bad.id = "ir_bad";
+  bad.name = std::string("truncated ") + "\xF0\x9F\x98";
+  bad.file = "ir/bad.wav";
+  r.irs.push_back(bad);
+
+  std::string out;
+  CHECK_FALSE(SerializeRegistryCompact(r, out));
+
+  const auto base = TestBase("compact-invalid-utf8");
+  ContentStore store(base);
+  store.reg().irs.push_back({"ir_good", "Good", "ir/good.wav"});
+  REQUIRE(store.Save());
+  const std::string before = ReadAll(store.RegistryPath());
+
+  store.reg().irs.push_back(bad);
+  bool ok = true;
+  CHECK_NOTHROW(ok = store.Save());
+  CHECK_FALSE(ok);
+  CHECK(store.TakeWriteFailure());
+  CHECK(ReadAll(store.RegistryPath()) == before);
+}
+
+TEST_CASE("MergeRegistries(base, base, current) equals current for single-instance mutations")
+{
+  const Registry base = MakeRichRegistry();
+
+  // Apply a broad set of single-instance mutations: add/edit/delete across amps,
+  // IRs, pedals, presets, MIDI slots, and legacy custom scenes.
+  Registry current = base;
+  current.amps[0].name = "Plexi Edited";
+  volum::custom::CustomAmp newAmp;
+  newAmp.id = "amp_2";
+  newAmp.name = "Added Amp";
+  newAmp.files = {{"AMP-1.nam", volum::custom::kDirectSlot, 1, "amps/amp_2__AMP-1.nam"}};
+  current.amps.push_back(newAmp);
+
+  current.irs[0].trimDb = -3.0;
+  current.irs[1].trimCalibrated = true; // 0.0 dB calibration flip
+  current.irs.push_back({"ir_3", "New IR", "ir/ir_3.wav", 1.5, 60.0, 9000.0, true});
+
+  current.pedals.erase(current.pedals.begin());
+  current.pedals.push_back({"pedal_3", "Fuzz", "fuzz", "pedals/pedal_3.nam", 68});
+  current.nextPedalIndex = 69;
+
+  current.presetBanks["amp_1"][0].name = "Lead Renamed";
+  current.presetBanks["amp_1"][0].settings.toneTreble = 8.5;
+  current.presetBanks["amp_2"] = {Preset{"preset_new", "Crunch", VoLumAmpSettings{}}};
+  current.presetBanks.erase(FactoryOwnerKey(3));
+
+  current.midiSoundMap.erase(0);
+  current.midiSoundMap[5].presetId = FactoryPresetId(3, 2);
+  current.midiSoundMap[11] = MidiSoundAssignment{"amp_2", "preset_new"};
+
+  current.legacyCustomScenes.erase("amp_1");
+
+  const Registry merged = MergeRegistries(base, base, current);
+  CHECK(RegistryEquals(merged, current));
+  CHECK(RegistryToJson(merged) == RegistryToJson(current));
+}
+
+TEST_CASE("StreamDigest128 is chunk-size invariant and detects 1-bit changes")
+{
+  std::string payload;
+  payload.reserve(70000);
+  for (int i = 0; i < 70000; ++i)
+    payload.push_back(static_cast<char>((i * 37 + 13) & 0xFF));
+
+  const FileDigest single = HashBytes(payload.data(), payload.size());
+  REQUIRE(single.valid);
+  CHECK(single.size == payload.size());
+
+  for (std::size_t chunk : {std::size_t{1}, std::size_t{7}, std::size_t{31}, std::size_t{32}, std::size_t{33},
+                            std::size_t{4096}, std::size_t{65536}})
+  {
+    StreamDigest128 h;
+    for (std::size_t off = 0; off < payload.size(); off += chunk)
+      h.Update(payload.data() + off, std::min(chunk, payload.size() - off));
+    CHECK(h.Finish() == single);
+  }
+
+  std::string flipped = payload;
+  flipped[32768] ^= 0x01;
+  CHECK(HashBytes(flipped.data(), flipped.size()) != single);
+}
+
+TEST_CASE("Sibling modification with identical file size and mtime is still detected and merged")
+{
+  const auto base = TestBase("sibling-same-size-mtime");
+
+  ContentStore writerA(base);
+  writerA.reg().irs.push_back({"ir_sib", "AlphaIR", "ir/a.wav", 2.0, 0.0, 0.0, true});
+  Preset pr;
+  pr.id = "preset_loc";
+  pr.name = "Local01";
+  writerA.reg().presetBanks[FactoryOwnerKey(1)] = {pr};
+  REQUIRE(writerA.Save());
+  REQUIRE(writerA.Load());
+
+  const auto regPath = writerA.RegistryPath();
+  const auto origSize = std::filesystem::file_size(regPath);
+  const auto origMtime = std::filesystem::last_write_time(regPath);
+
+  // Sibling rewrites the file with an equal-length name and restores the exact mtime.
+  {
+    ContentStore sibling(base);
+    REQUIRE(sibling.Load());
+    sibling.reg().irs[0].name = "BravoIR"; // exact same byte length as "AlphaIR"
+    REQUIRE(sibling.Save());
+    std::error_code ec;
+    std::filesystem::last_write_time(regPath, origMtime, ec);
+    REQUIRE_FALSE(ec);
+  }
+
+  REQUIRE(std::filesystem::file_size(regPath) == origSize);
+  REQUIRE(std::filesystem::last_write_time(regPath) == origMtime);
+
+  // 1. Clean Save() on writerA must NOT overwrite sibling's edit, and must NOT
+  //    adopt sibling's digest into mDiskDigest.
+  REQUIRE(writerA.Save());
+  {
+    ContentStore check(base);
+    REQUIRE(check.Load());
+    REQUIRE(check.reg().irs.size() == 1);
+    CHECK(check.reg().irs[0].name == "BravoIR");
+  }
+
+  // 2. Subsequent local mutation on writerA MUST still detect the byte-level
+  //    mismatch (despite identical size & mtime) and 3-way merge both edits.
+  writerA.reg().presetBanks[FactoryOwnerKey(1)][0].name = "Local02";
+  REQUIRE(writerA.Save());
+
+  ContentStore verify(base);
+  REQUIRE(verify.Load());
+  REQUIRE(verify.reg().irs.size() == 1);
+  CHECK(verify.reg().irs[0].name == "BravoIR");
+  REQUIRE(verify.reg().presetBanks.at(FactoryOwnerKey(1)).size() == 1);
+  CHECK(verify.reg().presetBanks.at(FactoryOwnerKey(1))[0].name == "Local02");
+}
+
+TEST_CASE("Clean and dirty Save fail on read-only or same-size corrupt registry files")
+{
+  const auto base = TestBase("readonly-and-corrupt-fastpath");
+  ContentStore store(base);
+  store.reg().irs.push_back({"ir_1", "Original", "ir/1.wav", 1.0, 0.0, 0.0, true});
+  REQUIRE(store.Save());
+  REQUIRE(store.Load());
+
+  const auto regPath = store.RegistryPath();
+  const std::string goodBytes = ReadAll(regPath);
+
+  SUBCASE("read-only fails clean Save (Pack commit fence) and dirty Save")
+  {
+    std::filesystem::permissions(regPath, std::filesystem::perms::owner_read, std::filesystem::perm_options::replace);
+
+    // Clean Save must fail on read-only library.
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+
+    // Dirty Save must also fail and leave file intact.
+    store.reg().irs[0].name = "Modified";
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+
+    std::filesystem::permissions(regPath, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+    CHECK(ReadAll(regPath) == goodBytes);
+  }
+
+  SUBCASE("same-size same-mtime corruption fails clean Save without overwriting")
+  {
+    const auto origMtime = std::filesystem::last_write_time(regPath);
+    std::string corrupt(goodBytes.size(), '!');
+    {
+      std::ofstream out(regPath, std::ios::binary | std::ios::trunc);
+      out.write(corrupt.data(), static_cast<std::streamsize>(corrupt.size()));
+    }
+    std::error_code ec;
+    std::filesystem::last_write_time(regPath, origMtime, ec);
+    REQUIRE_FALSE(ec);
+    REQUIRE(std::filesystem::file_size(regPath) == goodBytes.size());
+
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+    CHECK(ReadAll(regPath) == corrupt);
+  }
+}
+
+TEST_CASE("Clean Save and HasUnflushedChanges fast paths avoid DOM serialization")
+{
+  // Build a non-trivial catalog so full RegistryToJson DOM construction takes
+  // measurably longer than structural comparison + stack-buffered digest check.
+  const auto base = TestBase("perf-fastpath");
+  ContentStore store(base);
+  for (int a = 0; a < 40; ++a)
+  {
+    volum::custom::CustomAmp amp;
+    amp.id = "amp_" + std::to_string(a);
+    amp.name = "Amp " + std::to_string(a);
+    amp.files = {{"AMP-1.nam", volum::custom::kDirectSlot, 1, "amps/" + amp.id + "__1.nam"}};
+    store.reg().amps.push_back(amp);
+  }
+  for (int i = 0; i < 80; ++i)
+    store.reg().irs.push_back({"ir_" + std::to_string(i), "IR " + std::to_string(i), "ir/ir_" + std::to_string(i) + ".wav",
+                               2.5, 0.0, 0.0, true});
+  for (int p = 0; p < 200; ++p)
+  {
+    Preset pr;
+    pr.id = "preset_" + std::to_string(p);
+    pr.name = "Preset " + std::to_string(p);
+    pr.settings = MakePopulatedSettingsForStore();
+    store.reg().presetBanks["amp_" + std::to_string(p % 40)].push_back(std::move(pr));
+  }
+  REQUIRE(store.Save());
+  REQUIRE(store.Load());
+
+  const auto mtimeBefore = std::filesystem::last_write_time(store.RegistryPath());
+
+  // Time a single full RegistryToJson DOM build as the load-independent yardstick.
+  // Before the fix, HasUnflushedChanges() built 2 full DOM trees (~2x yardstick)
+  // and clean Save() built 2 full DOM trees + reparsed the entire file (~3x yardstick).
+  auto elapsedUs = [](auto&& fn) {
+    const auto t0 = std::chrono::steady_clock::now();
+    fn();
+    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+  };
+
+  // Warmup
+  volatile std::size_t sink = 0;
+  sink += RegistryToJson(store.reg()).size();
+  REQUIRE(store.Save());
+  CHECK_FALSE(store.HasUnflushedChanges());
+
+  const double domUs = elapsedUs([&] { sink += RegistryToJson(store.reg()).size(); });
+  const double dirtyCheckUs = elapsedUs([&] { sink += store.HasUnflushedChanges() ? 1u : 0u; });
+  const double cleanSaveUs = elapsedUs([&] {
+    REQUIRE(store.Save());
+    sink += 1;
+  });
+  (void)sink;
+
+  // Clean Save must not touch the file timestamp and must be dramatically faster
+  // than even a single RegistryToJson DOM build.
+  CHECK(std::filesystem::last_write_time(store.RegistryPath()) == mtimeBefore);
+  CHECK(dirtyCheckUs * 5.0 < domUs);
+  CHECK(cleanSaveUs * 3.0 < domUs);
+
+  // Dirty single-instance Save (1 preset rename) must also persist cleanly and
+  // be faster than a full DOM build (because SerializeRegistryCompact avoids DOM).
+  store.reg().presetBanks["amp_0"][0].name = "Fast Renamed";
+  CHECK(store.HasUnflushedChanges());
+  const double dirtySaveUs = elapsedUs([&] { REQUIRE(store.Save()); });
+  CHECK_FALSE(store.HasUnflushedChanges());
+  CHECK(dirtySaveUs < domUs * 2.0);
+
+  ContentStore verify(base);
+  REQUIRE(verify.Load());
+  CHECK(verify.reg().presetBanks.at("amp_0")[0].name == "Fast Renamed");
+}

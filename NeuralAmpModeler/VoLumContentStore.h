@@ -26,9 +26,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -37,7 +40,10 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "VoLumAmpSettingsJson.h"
@@ -48,6 +54,7 @@
 #ifndef _WIN32
   #include <fcntl.h>
   #include <sys/file.h>
+  #include <sys/stat.h>
   #include <unistd.h>
 #endif
 
@@ -1166,20 +1173,43 @@ inline MidiSlotState ResolveMidiSlot(const Registry& r, int slot, int factoryAmp
 // both edited the same id, this writer wins (same-id last-writer-wins, as locked
 // in the map ticket).
 //
-// Comparison is by serialized JSON: it is exactly the state that reaches disk, so
-// two items compare equal iff writing either produces the same file. That also
-// spares every content struct an operator== that would silently rot when a field
-// is added.
+// Structural equality over persisted registry state, matching RegistryToJson
+// semantics without building nlohmann::json DOM trees. Verified field-by-field
+// against RegistryToJson in test_volum_content_store.cpp.
+
+inline int EffectiveSchemaVersion(const Registry& r)
+{
+  return r.passthroughSchema > kContentSchemaVersion ? r.passthroughSchema : kContentSchemaVersion;
+}
+
+inline bool IsReservedRegistryKey(const std::string& key, bool hasCustomScenes)
+{
+  return key == "schemaVersion" || key == "nextPedalIndex" || key == "customAmps" || key == "irLibrary"
+         || key == "customPedals" || key == "presetBanks" || key == "midiSoundMap"
+         || (hasCustomScenes && key == "customScenes");
+}
 
 inline bool SameContentItem(const custom::CustomAmp& a, const custom::CustomAmp& b)
 {
-  return CustomAmpToJson(a) == CustomAmpToJson(b);
+  if (a.id != b.id || a.name != b.name || a.art != b.art || a.cabNames != b.cabNames
+      || a.files.size() != b.files.size())
+    return false;
+  for (std::size_t i = 0; i < a.files.size(); ++i)
+  {
+    const auto& x = a.files[i];
+    const auto& y = b.files[i];
+    if (x.file != y.file || x.slot != y.slot || x.channel != y.channel || x.storedPath != y.storedPath)
+      return false;
+  }
+  return true;
 }
 
 inline bool SameContentItem(const IRItem& a, const IRItem& b)
 {
-  return a.id == b.id && a.name == b.name && a.file == b.file && a.trimDb == b.trimDb && a.lowCutHz == b.lowCutHz
-         && a.highCutHz == b.highCutHz;
+  if (a.id != b.id || a.name != b.name || a.file != b.file || a.trimCalibrated != b.trimCalibrated
+      || a.lowCutHz != b.lowCutHz || a.highCutHz != b.highCutHz)
+    return false;
+  return !a.trimCalibrated || a.trimDb == b.trimDb;
 }
 
 inline bool SameContentItem(const PedalItem& a, const PedalItem& b)
@@ -1189,12 +1219,578 @@ inline bool SameContentItem(const PedalItem& a, const PedalItem& b)
 
 inline bool SameContentItem(const Preset& a, const Preset& b)
 {
-  return a.id == b.id && a.name == b.name && AmpSettingsToJson(a.settings) == AmpSettingsToJson(b.settings);
+  return a.id == b.id && a.name == b.name && AmpSettingsPersistedEqual(a.settings, b.settings);
 }
 
 inline bool SameContentItem(const MidiSoundAssignment& a, const MidiSoundAssignment& b)
 {
   return a.ampId == b.ampId && a.presetId == b.presetId;
+}
+
+inline bool RegistryEquals(const Registry& a, const Registry& b)
+{
+  if (EffectiveSchemaVersion(a) != EffectiveSchemaVersion(b) || a.nextPedalIndex != b.nextPedalIndex
+      || a.amps.size() != b.amps.size() || a.irs.size() != b.irs.size() || a.pedals.size() != b.pedals.size()
+      || a.presetBanks.size() != b.presetBanks.size() || a.midiSoundMap.size() != b.midiSoundMap.size()
+      || a.legacyCustomScenes.empty() != b.legacyCustomScenes.empty())
+    return false;
+
+  for (std::size_t i = 0; i < a.amps.size(); ++i)
+    if (!SameContentItem(a.amps[i], b.amps[i]))
+      return false;
+
+  for (std::size_t i = 0; i < a.irs.size(); ++i)
+    if (!SameContentItem(a.irs[i], b.irs[i]))
+      return false;
+
+  for (std::size_t i = 0; i < a.pedals.size(); ++i)
+    if (!SameContentItem(a.pedals[i], b.pedals[i]))
+      return false;
+
+  {
+    auto ib = b.presetBanks.begin();
+    for (const auto& bank : a.presetBanks)
+    {
+      if (bank.first != ib->first || bank.second.size() != ib->second.size())
+        return false;
+      for (std::size_t i = 0; i < bank.second.size(); ++i)
+        if (!SameContentItem(bank.second[i], ib->second[i]))
+          return false;
+      ++ib;
+    }
+  }
+
+  {
+    auto mb = b.midiSoundMap.begin();
+    for (const auto& m : a.midiSoundMap)
+    {
+      if (m.first != mb->first || !SameContentItem(m.second, mb->second))
+        return false;
+      ++mb;
+    }
+  }
+
+  if (!a.legacyCustomScenes.empty())
+  {
+    auto ia = a.legacyCustomScenes.begin();
+    auto ib = b.legacyCustomScenes.begin();
+    while (ia != a.legacyCustomScenes.end() && ia->first.empty())
+      ++ia;
+    while (ib != b.legacyCustomScenes.end() && ib->first.empty())
+      ++ib;
+    while (ia != a.legacyCustomScenes.end() && ib != b.legacyCustomScenes.end())
+    {
+      if (ia->first != ib->first || !AmpSettingsPersistedEqual(ia->second, ib->second))
+        return false;
+      ++ia;
+      ++ib;
+    }
+    if (ia != a.legacyCustomScenes.end() || ib != b.legacyCustomScenes.end())
+      return false;
+  }
+
+  const bool aHasPt = a.passthrough.is_object() && !a.passthrough.empty();
+  const bool bHasPt = b.passthrough.is_object() && !b.passthrough.empty();
+  if (aHasPt || bHasPt)
+  {
+    const bool hasCustomScenes = !a.legacyCustomScenes.empty();
+    std::size_t aCount = 0;
+    if (aHasPt)
+    {
+      for (auto it = a.passthrough.begin(); it != a.passthrough.end(); ++it)
+      {
+        if (IsReservedRegistryKey(it.key(), hasCustomScenes))
+          continue;
+        ++aCount;
+        if (!bHasPt || !b.passthrough.contains(it.key()) || b.passthrough.at(it.key()) != it.value())
+          return false;
+      }
+    }
+    std::size_t bCount = 0;
+    if (bHasPt)
+    {
+      for (auto it = b.passthrough.begin(); it != b.passthrough.end(); ++it)
+      {
+        if (!IsReservedRegistryKey(it.key(), hasCustomScenes))
+          ++bCount;
+      }
+    }
+    if (aCount != bCount)
+      return false;
+  }
+
+  return true;
+}
+
+// Direct compact JSON serializer matching RegistryToJson(r).dump() without
+// allocating an nlohmann::json DOM tree. Returns false on invalid UTF-8 in any
+// string field, matching WriteJsonAtomically's rejection contract.
+inline bool SerializeRegistryCompact(const Registry& r, std::string& out, bool skipEmptyBanks = false,
+                                     int overrideNextPedalIndex = -1, int overridePassthroughSchema = -1)
+{
+  using volum::detail::AppendJsonDouble;
+  using volum::detail::AppendJsonInt;
+  using volum::detail::AppendJsonString;
+
+  out.clear();
+  std::size_t totalPresets = 0;
+  for (const auto& bank : r.presetBanks)
+    totalPresets += bank.second.size();
+  const std::size_t estimated = 256 + r.amps.size() * 512 + r.irs.size() * 160 + r.pedals.size() * 160
+                                + totalPresets * 3700 + r.legacyCustomScenes.size() * 3600 + r.midiSoundMap.size() * 80;
+  out.reserve(estimated);
+
+  const int rawSchema = overridePassthroughSchema >= 0 ? overridePassthroughSchema : r.passthroughSchema;
+  const int schemaVer = rawSchema > kContentSchemaVersion ? rawSchema : kContentSchemaVersion;
+  const int nextPedal = overrideNextPedalIndex >= 0 ? overrideNextPedalIndex : r.nextPedalIndex;
+
+  out.append("{\"schemaVersion\":");
+  AppendJsonInt(out, schemaVer);
+  out.append(",\"nextPedalIndex\":");
+  AppendJsonInt(out, nextPedal);
+
+  // customAmps
+  out.append(",\"customAmps\":[");
+  for (std::size_t i = 0; i < r.amps.size(); ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    const auto& a = r.amps[i];
+    out.append("{\"id\":");
+    if (!AppendJsonString(out, a.id))
+      return false;
+    out.append(",\"name\":");
+    if (!AppendJsonString(out, a.name))
+      return false;
+    out.append(",\"art\":");
+    AppendJsonInt(out, a.art);
+    out.append(",\"cabNames\":[");
+    for (int c = 0; c < custom::kNumCabSlots; ++c)
+    {
+      if (c > 0)
+        out.push_back(',');
+      if (!AppendJsonString(out, a.cabNames[static_cast<std::size_t>(c)]))
+        return false;
+    }
+    out.append("],\"files\":[");
+    for (std::size_t fi = 0; fi < a.files.size(); ++fi)
+    {
+      if (fi > 0)
+        out.push_back(',');
+      const auto& f = a.files[fi];
+      out.append("{\"file\":");
+      if (!AppendJsonString(out, f.file))
+        return false;
+      out.append(",\"slot\":");
+      AppendJsonInt(out, f.slot);
+      out.append(",\"channel\":");
+      AppendJsonInt(out, f.channel);
+      out.append(",\"storedPath\":");
+      if (!AppendJsonString(out, f.storedPath))
+        return false;
+      out.push_back('}');
+    }
+    out.append("]}");
+  }
+  out.push_back(']');
+
+  // irLibrary
+  out.append(",\"irLibrary\":[");
+  for (std::size_t i = 0; i < r.irs.size(); ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    const auto& ir = r.irs[i];
+    out.append("{\"id\":");
+    if (!AppendJsonString(out, ir.id))
+      return false;
+    out.append(",\"name\":");
+    if (!AppendJsonString(out, ir.name))
+      return false;
+    out.append(",\"path\":");
+    if (!AppendJsonString(out, ir.file))
+      return false;
+    if (ir.trimCalibrated)
+    {
+      out.append(",\"trimDb\":");
+      AppendJsonDouble(out, ir.trimDb);
+    }
+    out.append(",\"lowCutHz\":");
+    AppendJsonDouble(out, ir.lowCutHz);
+    out.append(",\"highCutHz\":");
+    AppendJsonDouble(out, ir.highCutHz);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  // customPedals
+  out.append(",\"customPedals\":[");
+  for (std::size_t i = 0; i < r.pedals.size(); ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    const auto& p = r.pedals[i];
+    out.append("{\"id\":");
+    if (!AppendJsonString(out, p.id))
+      return false;
+    out.append(",\"name\":");
+    if (!AppendJsonString(out, p.name))
+      return false;
+    out.append(",\"group\":");
+    if (!AppendJsonString(out, p.group))
+      return false;
+    out.append(",\"path\":");
+    if (!AppendJsonString(out, p.file))
+      return false;
+    out.append(",\"legacyIndex\":");
+    AppendJsonInt(out, p.legacyIndex);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  // presetBanks
+  out.append(",\"presetBanks\":{");
+  bool firstBank = true;
+  for (const auto& bank : r.presetBanks)
+  {
+    if (skipEmptyBanks && bank.second.empty())
+      continue;
+    if (!firstBank)
+      out.push_back(',');
+    firstBank = false;
+    if (!AppendJsonString(out, bank.first))
+      return false;
+    out.append(":[");
+    for (std::size_t pi = 0; pi < bank.second.size(); ++pi)
+    {
+      if (pi > 0)
+        out.push_back(',');
+      const auto& pr = bank.second[pi];
+      out.append("{\"id\":");
+      if (!AppendJsonString(out, pr.id))
+        return false;
+      out.append(",\"name\":");
+      if (!AppendJsonString(out, pr.name))
+        return false;
+      out.append(",\"settings\":");
+      if (!AppendAmpSettingsJson(out, pr.settings))
+        return false;
+      out.push_back('}');
+    }
+    out.push_back(']');
+  }
+  out.push_back('}');
+
+  // legacyCustomScenes ("customScenes")
+  const bool hasCustomScenes = !r.legacyCustomScenes.empty();
+  if (hasCustomScenes)
+  {
+    out.append(",\"customScenes\":{");
+    bool firstScene = true;
+    for (const auto& entry : r.legacyCustomScenes)
+    {
+      if (entry.first.empty())
+        continue;
+      if (!firstScene)
+        out.push_back(',');
+      firstScene = false;
+      if (!AppendJsonString(out, entry.first))
+        return false;
+      out.push_back(':');
+      if (!AppendAmpSettingsJson(out, entry.second))
+        return false;
+    }
+    out.push_back('}');
+  }
+
+  // midiSoundMap
+  out.append(",\"midiSoundMap\":[");
+  bool firstMidi = true;
+  for (const auto& slot : r.midiSoundMap)
+  {
+    if (!firstMidi)
+      out.push_back(',');
+    firstMidi = false;
+    out.append("{\"slot\":");
+    AppendJsonInt(out, slot.first);
+    out.append(",\"ampId\":");
+    if (!AppendJsonString(out, slot.second.ampId))
+      return false;
+    out.append(",\"presetId\":");
+    if (!AppendJsonString(out, slot.second.presetId))
+      return false;
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  // Unknown passthrough keys from newer schema versions
+  if (r.passthrough.is_object() && !r.passthrough.empty())
+  {
+    try
+    {
+      for (auto it = r.passthrough.begin(); it != r.passthrough.end(); ++it)
+      {
+        if (IsReservedRegistryKey(it.key(), hasCustomScenes))
+          continue;
+        out.push_back(',');
+        if (!AppendJsonString(out, it.key()))
+          return false;
+        out.push_back(':');
+        out.append(it.value().dump());
+      }
+    }
+    catch (const std::exception&)
+    {
+      return false;
+    }
+  }
+
+  out.push_back('}');
+  return true;
+}
+
+// 128-bit streaming raw-bytes digest + exact byte count (192-bit fingerprint).
+// Used to detect any external/sibling modification to volum-content.json even
+// when file size and mtime are unchanged, without relying on filesystem
+// timestamp granularity or allocating heap memory.
+struct FileDigest
+{
+  uint64_t size = 0;
+  uint64_t h0 = 0;
+  uint64_t h1 = 0;
+  bool valid = false;
+
+  bool operator==(const FileDigest& o) const
+  {
+    return valid && o.valid && size == o.size && h0 == o.h0 && h1 == o.h1;
+  }
+  bool operator!=(const FileDigest& o) const { return !(*this == o); }
+};
+
+class StreamDigest128
+{
+public:
+  StreamDigest128() = default;
+
+  void Update(const void* data, std::size_t len)
+  {
+    if (len == 0)
+      return;
+    const auto* p = static_cast<const uint8_t*>(data);
+    mSize += len;
+
+    if (mTailLen > 0)
+    {
+      const std::size_t need = 32 - mTailLen;
+      const std::size_t take = std::min(need, len);
+      std::memcpy(mTail + mTailLen, p, take);
+      mTailLen += take;
+      p += take;
+      len -= take;
+      if (mTailLen == 32)
+      {
+        ConsumeBlock(mTail);
+        mTailLen = 0;
+      }
+    }
+
+    while (len >= 32)
+    {
+      ConsumeBlock(p);
+      p += 32;
+      len -= 32;
+    }
+
+    if (len > 0)
+    {
+      std::memcpy(mTail, p, len);
+      mTailLen = len;
+    }
+  }
+
+  FileDigest Finish() const
+  {
+    uint64_t a = Mix64(mV0 ^ RotL64(mV2, 17) ^ mSize);
+    uint64_t b = Mix64(mV1 ^ RotL64(mV3, 29) ^ (mSize * kP2));
+
+    const uint8_t* p = mTail;
+    std::size_t rem = mTailLen;
+    while (rem >= 8)
+    {
+      const uint64_t w = LoadLE64(p);
+      a = Mix64(a ^ (w * kP1));
+      b = Mix64(b ^ RotL64(w * kP3, 23));
+      p += 8;
+      rem -= 8;
+    }
+    if (rem > 0)
+    {
+      uint64_t tailWord = 0;
+      for (std::size_t i = 0; i < rem; ++i)
+        tailWord |= static_cast<uint64_t>(p[i]) << (i * 8);
+      a = Mix64(a ^ (tailWord * kP4) ^ static_cast<uint64_t>(rem));
+      b = Mix64(b ^ RotL64(tailWord * kP5, 19) ^ (static_cast<uint64_t>(rem) * kP1));
+    }
+
+    a ^= b;
+    b = Mix64(b ^ RotL64(a, 31));
+    a = Mix64(a ^ RotL64(b, 27));
+    return FileDigest{mSize, a, b, true};
+  }
+
+private:
+  static constexpr uint64_t kP1 = 0x9E3779B185EBCA87ULL;
+  static constexpr uint64_t kP2 = 0xC2B2AE3D27D4EB4FULL;
+  static constexpr uint64_t kP3 = 0x165667B19E3779F9ULL;
+  static constexpr uint64_t kP4 = 0x85EBCA77C2B2AE63ULL;
+  static constexpr uint64_t kP5 = 0x27D4EB2F165667C5ULL;
+
+  static uint64_t RotL64(uint64_t x, unsigned r) { return (x << r) | (x >> (64 - r)); }
+
+  static uint64_t LoadLE64(const uint8_t* p)
+  {
+    uint64_t v = 0;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
+  }
+
+  static uint64_t Round(uint64_t acc, uint64_t input)
+  {
+    acc += input * kP2;
+    acc = RotL64(acc, 31);
+    acc *= kP1;
+    return acc;
+  }
+
+  static uint64_t Mix64(uint64_t x)
+  {
+    x ^= x >> 33;
+    x *= 0xFF51AFD7ED558CCDULL;
+    x ^= x >> 33;
+    x *= 0xC4CEB9FE1A85EC53ULL;
+    x ^= x >> 33;
+    return x;
+  }
+
+  void ConsumeBlock(const uint8_t* p)
+  {
+    mV0 = Round(mV0, LoadLE64(p + 0));
+    mV1 = Round(mV1, LoadLE64(p + 8));
+    mV2 = Round(mV2, LoadLE64(p + 16));
+    mV3 = Round(mV3, LoadLE64(p + 24));
+  }
+
+  uint64_t mV0 = kP1 + kP2;
+  uint64_t mV1 = kP2;
+  uint64_t mV2 = 0;
+  uint64_t mV3 = 0ULL - kP1;
+  uint64_t mSize = 0;
+  uint8_t mTail[32] = {};
+  std::size_t mTailLen = 0;
+};
+
+inline FileDigest HashBytes(const void* data, std::size_t len)
+{
+  StreamDigest128 h;
+  h.Update(data, len);
+  return h.Finish();
+}
+
+enum class FileProbeStatus
+{
+  Ok,
+  NotFound,
+  NotWritable,
+  Unreadable
+};
+
+// Single-pass stack-buffered probe + raw-bytes digest. Verifies regular-file
+// status and (when requireWritable is true) write permission without modifying
+// the file or allocating heap memory.
+inline FileProbeStatus ProbeAndHashFile(const std::filesystem::path& path, bool requireWritable, FileDigest& outDigest)
+{
+  outDigest = FileDigest{};
+  if (path.empty())
+    return FileProbeStatus::NotFound;
+
+  StreamDigest128 hasher;
+  char buf[65536];
+#ifdef _WIN32
+  const DWORD access = requireWritable ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
+  HANDLE h = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (h == INVALID_HANDLE_VALUE)
+  {
+    const DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+      return FileProbeStatus::NotFound;
+    if (requireWritable && err == ERROR_ACCESS_DENIED)
+      return FileProbeStatus::NotWritable;
+    return FileProbeStatus::Unreadable;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+      || GetFileType(h) != FILE_TYPE_DISK)
+  {
+    CloseHandle(h);
+    return FileProbeStatus::Unreadable;
+  }
+  for (;;)
+  {
+    DWORD got = 0;
+    if (!ReadFile(h, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr))
+    {
+      CloseHandle(h);
+      return FileProbeStatus::Unreadable;
+    }
+    if (got == 0)
+      break;
+    hasher.Update(buf, static_cast<std::size_t>(got));
+  }
+  CloseHandle(h);
+  outDigest = hasher.Finish();
+  return FileProbeStatus::Ok;
+#else
+  const int flags = requireWritable ? O_RDWR : O_RDONLY;
+  const int fd = ::open(path.c_str(), flags);
+  if (fd < 0)
+  {
+    const int err = errno;
+    if (err == ENOENT)
+      return FileProbeStatus::NotFound;
+    if (requireWritable && (err == EACCES || err == EROFS || err == EPERM))
+      return FileProbeStatus::NotWritable;
+    return FileProbeStatus::Unreadable;
+  }
+  struct stat st{};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+  {
+    ::close(fd);
+    return FileProbeStatus::Unreadable;
+  }
+  if (requireWritable && (st.st_mode & S_IWUSR) == 0)
+  {
+    ::close(fd);
+    return FileProbeStatus::NotWritable;
+  }
+  for (;;)
+  {
+    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    if (n == 0)
+      break;
+    if (n < 0)
+    {
+      if (errno == EINTR)
+        continue;
+      ::close(fd);
+      return FileProbeStatus::Unreadable;
+    }
+    hasher.Update(buf, static_cast<std::size_t>(n));
+  }
+  ::close(fd);
+  outDigest = hasher.Finish();
+  return FileProbeStatus::Ok;
+#endif
 }
 
 // Replay this writer's id-level changes to one library collection onto `target`.
@@ -1203,36 +1799,88 @@ inline bool SameContentItem(const MidiSoundAssignment& a, const MidiSoundAssignm
 template <typename T>
 void MergeContentVector(std::vector<T>& target, const std::vector<T>& baseline, const std::vector<T>& current)
 {
-  auto findById = [](std::vector<T>& v, const std::string& id) -> T* {
-    for (auto& e : v)
-      if (e.id == id)
-        return &e;
-    return nullptr;
-  };
-  auto findConstById = [](const std::vector<T>& v, const std::string& id) -> const T* {
-    for (const auto& e : v)
-      if (e.id == id)
-        return &e;
-    return nullptr;
-  };
-
-  for (const auto& was : baseline)
+  const bool useIndex = (baseline.size() + current.size() + target.size()) > 32;
+  if (!useIndex)
   {
-    if (findConstById(current, was.id) != nullptr)
-      continue; // still ours; not a removal
-    target.erase(
-      std::remove_if(target.begin(), target.end(), [&was](const T& e) { return e.id == was.id; }), target.end());
+    auto findById = [](std::vector<T>& v, const std::string& id) -> T* {
+      for (auto& e : v)
+        if (e.id == id)
+          return &e;
+      return nullptr;
+    };
+    auto findConstById = [](const std::vector<T>& v, const std::string& id) -> const T* {
+      for (const auto& e : v)
+        if (e.id == id)
+          return &e;
+      return nullptr;
+    };
+
+    for (const auto& was : baseline)
+    {
+      if (findConstById(current, was.id) != nullptr)
+        continue; // still ours; not a removal
+      target.erase(
+        std::remove_if(target.begin(), target.end(), [&was](const T& e) { return e.id == was.id; }), target.end());
+    }
+
+    for (const auto& mine : current)
+    {
+      const T* was = findConstById(baseline, mine.id);
+      if (was != nullptr && SameContentItem(*was, mine))
+        continue; // we did not touch it: whatever disk says stands
+      if (T* existing = findById(target, mine.id))
+        *existing = mine;
+      else
+        target.push_back(mine);
+    }
+    return;
   }
+
+  std::unordered_set<std::string_view> currentIds;
+  currentIds.reserve(current.size() * 2 + 1);
+  for (const auto& mine : current)
+    currentIds.insert(mine.id);
+
+  std::unordered_set<std::string_view> removedIds;
+  for (const auto& was : baseline)
+    if (currentIds.find(was.id) == currentIds.end())
+      removedIds.insert(was.id);
+
+  if (!removedIds.empty())
+  {
+    target.erase(std::remove_if(target.begin(), target.end(),
+                                [&removedIds](const T& e) { return removedIds.find(e.id) != removedIds.end(); }),
+                 target.end());
+  }
+
+  std::unordered_map<std::string_view, const T*> baselineById;
+  baselineById.reserve(baseline.size() * 2 + 1);
+  for (const auto& was : baseline)
+    baselineById.emplace(was.id, &was);
+
+  // Store indices rather than pointers so target.push_back reallocation stays safe.
+  // Keys for preexisting elements come from stable copies only while we avoid
+  // mutating existing target[idx].id; new entries key on `current` (const).
+  std::unordered_map<std::string, std::size_t> targetById;
+  targetById.reserve((target.size() + current.size()) * 2 + 1);
+  for (std::size_t i = 0; i < target.size(); ++i)
+    targetById.emplace(target[i].id, i);
 
   for (const auto& mine : current)
   {
-    const T* was = findConstById(baseline, mine.id);
-    if (was != nullptr && SameContentItem(*was, mine))
+    const auto bit = baselineById.find(mine.id);
+    if (bit != baselineById.end() && SameContentItem(*bit->second, mine))
       continue; // we did not touch it: whatever disk says stands
-    if (T* existing = findById(target, mine.id))
-      *existing = mine;
+    const auto tit = targetById.find(mine.id);
+    if (tit != targetById.end())
+    {
+      target[tit->second] = mine;
+    }
     else
+    {
+      targetById.emplace(mine.id, target.size());
       target.push_back(mine);
+    }
   }
 }
 
@@ -1502,7 +2150,11 @@ public:
   {
   }
 
-  void SetBaseDir(std::filesystem::path baseDir) { mBase = std::move(baseDir); }
+  void SetBaseDir(std::filesystem::path baseDir)
+  {
+    mBase = std::move(baseDir);
+    mDiskDigest = FileDigest{};
+  }
   const std::filesystem::path& BaseDir() const { return mBase; }
 
   std::filesystem::path RegistryPath() const { return mBase / "volum-content.json"; }
@@ -1566,7 +2218,7 @@ public:
   bool HasUnflushedChanges() const
   {
     std::lock_guard<std::recursive_mutex> guard(ContentStoreMutex());
-    return RegistryToJson(mReg) != RegistryToJson(mBaseline);
+    return !RegistryEquals(mReg, mBaseline);
   }
 
   // Load the registry. Missing file -> empty registry. Unparseable / wrong-shape
@@ -1577,6 +2229,7 @@ public:
     std::lock_guard<std::recursive_mutex> guard(ContentStoreMutex());
     mReg = Registry{};
     mBaseline = Registry{};
+    mDiskDigest = FileDigest{};
     mLoaded = true;
     mRegistryUnreadable = false;
     // Each pending delete describes a registry we are about to throw away. A
@@ -1603,8 +2256,8 @@ public:
       return false;
     }
 
-    std::ifstream in(path, std::ios::binary);
-    if (!in.good())
+    std::string raw;
+    if (!ReadWholeRegularFile(path, raw))
     {
       // The library exists but something else is holding it: antivirus, a backup
       // or cloud-sync agent, another VoLum, or a permissions change. Reporting a
@@ -1619,16 +2272,14 @@ public:
     nlohmann::json j;
     try
     {
-      in >> j;
+      j = nlohmann::json::parse(raw);
     }
     catch (...)
     {
-      in.close();
       BackupCorrupt();
       mReg = Registry{};
       return false;
     }
-    in.close();
 
     if (!j.is_object())
     {
@@ -1640,6 +2291,7 @@ public:
     bool healed = false;
     mReg = RegistryFromJson(j, &healed);
     mBaseline = mReg;
+    mDiskDigest = HashBytes(raw.data(), raw.size());
     return !healed;
   }
 
@@ -1685,12 +2337,14 @@ public:
 
     // Settings-file idle path calls Save() on every flush. When this writer has
     // nothing to flush (registry matches baseline, no pending deletes), skip the
-    // atomic rewrite — but still refuse if the on-disk library went unreadable
-    // or is not writable (Pack import uses Save() as its commit fence even when
-    // the catalog JSON is unchanged), and still materialize a missing file on
-    // first save of an empty library. Comparison, not a dirty flag — the
-    // registry is mutated in place by callers that never mark anything.
-    if (mPendingFileDeletes.empty() && RegistryToJson(mReg) == RegistryToJson(mBaseline))
+    // atomic rewrite — and when the on-disk raw bytes still match our cached
+    // digest, skip JSON parsing and serialization completely. Still acquire the
+    // lock and verify readability/writability (Pack import uses Save() as its
+    // commit fence even when the catalog JSON is unchanged), and still
+    // materialize a missing file on first save of an empty library. Comparison,
+    // not a dirty flag — the registry is mutated in place by callers that never
+    // mark anything.
+    if (mPendingFileDeletes.empty() && RegistryEquals(mReg, mBaseline))
     {
       std::error_code existsEc;
       if (std::filesystem::exists(RegistryPath(), existsEc))
@@ -1701,24 +2355,27 @@ public:
           mLastWriteFailed = true;
           return false;
         }
-        const DiskRegistry disk = ReadRegistryFromDisk();
-        if (!disk.readable)
+        FileDigest diskDigest;
+        const FileProbeStatus probe = ProbeAndHashFile(RegistryPath(), /*requireWritable=*/true, diskDigest);
+        if (probe == FileProbeStatus::Ok)
         {
-          mLastWriteFailed = true;
-          return false;
-        }
-        // Probe writability without rewriting: Pack overwrite of colliding
-        // payloads can leave the catalog JSON identical while still needing
-        // Save() to fail on a read-only library so swapped files roll back.
-        {
-          std::fstream probe(RegistryPath(), std::ios::in | std::ios::out | std::ios::binary);
-          if (!probe)
+          if (mDiskDigest.valid && diskDigest == mDiskDigest)
+            return true;
+          // On-disk bytes changed (sibling write or corrupt/truncated file) or
+          // no cached digest yet: verify the file is still valid JSON, without
+          // updating mDiskDigest so a future local edit still triggers a 3-way merge.
+          nlohmann::json parsed;
+          if (!ReadRegistryJson(parsed))
           {
             mLastWriteFailed = true;
             return false;
           }
+          return true;
         }
-        return true;
+        if (probe == FileProbeStatus::NotFound)
+          return SaveLocked();
+        mLastWriteFailed = true;
+        return false;
       }
       // Missing registry: fall through and write the empty (or baseline-equal) file.
     }
@@ -1741,7 +2398,7 @@ public:
       mLastWriteFailed = true;
       return false;
     }
-    return MergeAndWrite(ReadRegistryFromDisk());
+    return SaveLocked();
   }
 
   // Pack import already owns the library's cross-process lock across payload
@@ -1760,7 +2417,7 @@ public:
       mLastWriteFailed = true;
       return false;
     }
-    return MergeAndWrite(ReadRegistryFromDisk());
+    return SaveLocked();
   }
 
   // The one-time PLAY pre-fill: assign `sounds` and save, but only while the
@@ -1801,6 +2458,7 @@ public:
       }
       mReg.hasMidiSoundMap = true;
       mBaseline.hasMidiSoundMap = true;
+      mDiskDigest = FileDigest{};
       return false;
     }
     std::map<int, MidiSoundAssignment> filled = mReg.midiSoundMap;
@@ -1840,6 +2498,7 @@ public:
     mReg.hasMidiSoundMap = true;
     mBaseline.midiSoundMap = filled;
     mBaseline.hasMidiSoundMap = true;
+    mDiskDigest = FileDigest{};
     return true;
   }
 
@@ -2073,26 +2732,191 @@ private:
     return DiskRegistry{RegistryFromJson(j), true};
   }
 
+  // Read a regular file into `out` in a single pass. Returns false if the file
+  // cannot be opened, is not a regular file, or encounters a read error.
+  static bool ReadWholeRegularFile(const std::filesystem::path& path, std::string& out)
+  {
+    out.clear();
+#ifdef _WIN32
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+      return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+        || GetFileType(h) != FILE_TYPE_DISK)
+    {
+      CloseHandle(h);
+      return false;
+    }
+    LARGE_INTEGER fileSize{};
+    if (GetFileSizeEx(h, &fileSize) && fileSize.QuadPart > 0)
+      out.reserve(static_cast<std::size_t>(fileSize.QuadPart));
+    char buf[65536];
+    for (;;)
+    {
+      DWORD got = 0;
+      if (!ReadFile(h, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr))
+      {
+        CloseHandle(h);
+        out.clear();
+        return false;
+      }
+      if (got == 0)
+        break;
+      out.append(buf, static_cast<std::size_t>(got));
+    }
+    CloseHandle(h);
+    return true;
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    if (fd < 0)
+      return false;
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+    {
+      ::close(fd);
+      return false;
+    }
+    if (st.st_size > 0)
+      out.reserve(static_cast<std::size_t>(st.st_size));
+    char buf[65536];
+    for (;;)
+    {
+      const ssize_t n = ::read(fd, buf, sizeof(buf));
+      if (n == 0)
+        break;
+      if (n < 0)
+      {
+        if (errno == EINTR)
+          continue;
+        ::close(fd);
+        out.clear();
+        return false;
+      }
+      out.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    return true;
+#endif
+  }
+
   // The existing registry file as parsed JSON; false when it is missing, not a
   // regular file, unparseable or not an object.
   bool ReadRegistryJson(nlohmann::json& out) const
   {
-    std::error_code ec;
-    const auto path = RegistryPath();
-    if (mBase.empty() || !std::filesystem::is_regular_file(path, ec))
+    if (mBase.empty())
       return false;
-    std::ifstream in(path, std::ios::binary);
-    if (!in.good())
+    std::string raw;
+    if (!ReadWholeRegularFile(RegistryPath(), raw))
       return false;
     try
     {
-      in >> out;
+      out = nlohmann::json::parse(raw);
     }
     catch (...)
     {
       return false;
     }
     return out.is_object();
+  }
+
+  // True when MergeRegistries(baseline, baseline, current) matches `current`
+  // (modulo nextPedalIndex/passthroughSchema high-water marks and empty-bank
+  // pruning, which WriteMatchedDiskLocked applies directly).
+  static bool CanWriteDirectlyWithoutMerge(const Registry& baseline, const Registry& current)
+  {
+    if (baseline.passthrough.is_object() && !baseline.passthrough.empty())
+    {
+      if (!current.passthrough.is_object())
+        return false;
+      for (auto it = baseline.passthrough.begin(); it != baseline.passthrough.end(); ++it)
+        if (!current.passthrough.contains(it.key()))
+          return false;
+    }
+    if (!baseline.legacyCustomScenes.empty() || !current.legacyCustomScenes.empty())
+    {
+      for (const auto& entry : current.legacyCustomScenes)
+      {
+        const auto bit = baseline.legacyCustomScenes.find(entry.first);
+        if (bit != baseline.legacyCustomScenes.end())
+        {
+          if (!AmpSettingsPersistedEqual(bit->second, entry.second))
+            return false;
+        }
+        else
+        {
+          const bool ampSurvives = std::any_of(
+            current.amps.begin(), current.amps.end(),
+            [&entry](const custom::CustomAmp& a) { return a.id == entry.first; });
+          if (!ampSurvives)
+            return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Locked save dispatcher: reuses cached disk digest to bypass disk reparse
+  // and 3-way merge in the common single-instance mutation case.
+  bool SaveLocked()
+  {
+    FileDigest diskDigest;
+    const FileProbeStatus probe = ProbeAndHashFile(RegistryPath(), /*requireWritable=*/true, diskDigest);
+    if (probe == FileProbeStatus::NotWritable || probe == FileProbeStatus::Unreadable)
+    {
+      mLastWriteFailed = true;
+      return false;
+    }
+    if (probe == FileProbeStatus::NotFound)
+      return MergeAndWrite(DiskRegistry{Registry{}, true});
+    if (mDiskDigest.valid && diskDigest == mDiskDigest)
+      return WriteMatchedDiskLocked();
+    return MergeAndWrite(ReadRegistryFromDisk());
+  }
+
+  // Fast path when disk bytes match mBaseline's last loaded/written digest:
+  // disk.reg == mBaseline, so skip disk JSON parse and 3-way merge.
+  bool WriteMatchedDiskLocked()
+  {
+    if (!CanWriteDirectlyWithoutMerge(mBaseline, mReg))
+      return MergeAndWrite(DiskRegistry{mBaseline, true});
+
+    int nextPedalIndex = std::max({mBaseline.nextPedalIndex, mReg.nextPedalIndex, kCustomPedalIndexBase});
+    for (const auto& p : mReg.pedals)
+      nextPedalIndex = std::max(nextPedalIndex, p.legacyIndex + 1);
+    const int passthroughSchema = std::max(mBaseline.passthroughSchema, mReg.passthroughSchema);
+
+    std::string serialized;
+    if (!SerializeRegistryCompact(mReg, serialized, /*skipEmptyBanks=*/true, nextPedalIndex, passthroughSchema))
+    {
+      mLastWriteFailed = true;
+      return false;
+    }
+
+    std::error_code ec;
+    if (!WriteBytesAtomically(RegistryPath(), serialized, ec))
+    {
+      mLastWriteFailed = true;
+      return false;
+    }
+
+    mReg.nextPedalIndex = nextPedalIndex;
+    mReg.passthroughSchema = passthroughSchema;
+    for (auto it = mReg.presetBanks.begin(); it != mReg.presetBanks.end();)
+    {
+      if (it->second.empty())
+        it = mReg.presetBanks.erase(it);
+      else
+        ++it;
+    }
+    mReg.hasMidiSoundMap = true; // SerializeRegistryCompact always writes the key
+    mBaseline = mReg;
+    mDiskDigest = HashBytes(serialized.data(), serialized.size());
+    mLastWriteFailed = false;
+    mLoaded = true;
+    FlushPendingFileDeletes();
+    return true;
   }
 
   // Save()'s merged write, with the cross-process lock already held by the caller.
@@ -2111,16 +2935,23 @@ private:
       return false;
     }
 
-    std::error_code ec;
     Registry merged = MergeRegistries(disk.reg, mBaseline, mReg);
-    if (!WriteJsonAtomically(RegistryPath(), RegistryToJson(merged), ec))
+    std::string serialized;
+    if (!SerializeRegistryCompact(merged, serialized))
     {
       mLastWriteFailed = true;
       return false;
     }
-    merged.hasMidiSoundMap = true; // RegistryToJson always writes the key
+    std::error_code ec;
+    if (!WriteBytesAtomically(RegistryPath(), serialized, ec))
+    {
+      mLastWriteFailed = true;
+      return false;
+    }
+    merged.hasMidiSoundMap = true; // SerializeRegistryCompact always writes the key
     mReg = std::move(merged);
     mBaseline = mReg;
+    mDiskDigest = HashBytes(serialized.data(), serialized.size());
     mLastWriteFailed = false;
     // A merged write read the file as part of doing it, so memory now matches
     // disk and a later EnsureLoaded() has nothing to fetch.
@@ -2269,6 +3100,9 @@ private:
   // What this writer last read or wrote. The merge in Save() diffs mReg against
   // it to learn which ids *this* writer changed; everything else belongs to disk.
   Registry mBaseline;
+  // Raw-bytes digest of volum-content.json as last loaded or written by this
+  // store, matching mBaseline.
+  FileDigest mDiskDigest;
   bool mLoaded = false;
   bool mRegistryUnreadable = false;
   bool mLastWriteFailed = false;

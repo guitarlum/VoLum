@@ -12,10 +12,13 @@
 // only adds the small main-amp core block + the two id strings, so the field
 // list stays in lock-step with the rest of the settings code.
 
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 
+#include "VoLumCustomModel.h"
 #include "VoLumUserSettingsIO.h"
 
 #if __has_include(<nlohmann/json.hpp>)
@@ -223,6 +226,359 @@ inline bool AmpSettingsEqual(const VoLumAmpSettings& a, const VoLumAmpSettings& 
     return false;
   // AmpSettingsToJson's own id fields
   return a.activeIrId == b.activeIrId && a.supportActiveIrId == b.supportActiveIrId;
+}
+
+// Exact persisted equality matching AmpSettingsToJson(a) == AmpSettingsToJson(b)
+// (includes postValid, which AmpSettingsEqual intentionally ignores for preset
+// dirty tracking).
+inline bool AmpSettingsPersistedEqual(const VoLumAmpSettings& a, const VoLumAmpSettings& b)
+{
+  return a.postValid == b.postValid && AmpSettingsEqual(a, b);
+}
+
+namespace detail
+{
+
+// Append an RFC 8259 JSON-quoted string directly into `out`. Returns false on
+// ill-formed UTF-8, matching nlohmann::json::dump()'s rejection contract.
+inline bool AppendJsonString(std::string& out, const std::string& s)
+{
+  out.push_back('"');
+  const std::size_t n = s.size();
+  std::size_t i = 0;
+  std::size_t runStart = 0;
+  auto flushRun = [&](std::size_t end) {
+    if (end > runStart)
+      out.append(s.data() + runStart, end - runStart);
+  };
+  while (i < n)
+  {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\')
+    {
+      ++i;
+      continue;
+    }
+    if (c >= 0x80)
+    {
+      const std::size_t seqLen = custom::Utf8ValidSequenceLength(s, i);
+      if (seqLen == 0)
+        return false;
+      i += seqLen;
+      continue;
+    }
+    flushRun(i);
+    switch (c)
+    {
+      case '"': out.append("\\\"", 2); break;
+      case '\\': out.append("\\\\", 2); break;
+      case '\b': out.append("\\b", 2); break;
+      case '\f': out.append("\\f", 2); break;
+      case '\n': out.append("\\n", 2); break;
+      case '\r': out.append("\\r", 2); break;
+      case '\t': out.append("\\t", 2); break;
+      default:
+      {
+        static constexpr char kHex[] = "0123456789abcdef";
+        const char esc[6] = {'\\', 'u', '0', '0', kHex[(c >> 4) & 0xF], kHex[c & 0xF]};
+        out.append(esc, 6);
+        break;
+      }
+    }
+    ++i;
+    runStart = i;
+  }
+  flushRun(n);
+  out.push_back('"');
+  return true;
+}
+
+inline void AppendJsonBool(std::string& out, bool v)
+{
+  if (v)
+    out.append("true", 4);
+  else
+    out.append("false", 5);
+}
+
+inline void AppendJsonInt(std::string& out, int v)
+{
+  char buf[24];
+  const int64_t x = v;
+  uint64_t u = 0;
+  if (x < 0)
+  {
+    out.push_back('-');
+    u = static_cast<uint64_t>(-x);
+  }
+  else
+  {
+    u = static_cast<uint64_t>(x);
+  }
+  char* p = buf + sizeof(buf);
+  do
+  {
+    *--p = static_cast<char>('0' + (u % 10));
+    u /= 10;
+  } while (u != 0);
+  out.append(p, static_cast<std::size_t>((buf + sizeof(buf)) - p));
+}
+
+inline void AppendJsonDouble(std::string& out, double v)
+{
+  if (!std::isfinite(v))
+  {
+    out.append("null", 4);
+    return;
+  }
+  char buf[64];
+  char* end = ::nlohmann::detail::to_chars(buf, buf + sizeof(buf), v);
+  out.append(buf, static_cast<std::size_t>(end - buf));
+}
+
+} // namespace detail
+
+// Direct compact JSON writer matching AmpSettingsToJson(s) without allocating
+// intermediate nlohmann::json DOM nodes. Verified field-for-field against
+// AmpSettingsToJson in test_volum_content_store.cpp.
+inline bool AppendAmpSettingsJson(std::string& out, const VoLumAmpSettings& s)
+{
+  using detail::AppendJsonBool;
+  using detail::AppendJsonDouble;
+  using detail::AppendJsonInt;
+  using detail::AppendJsonString;
+
+  auto kvInt = [&](const char* keyLit, std::size_t keyLen, int v, bool comma = true) {
+    if (comma)
+      out.push_back(',');
+    out.append(keyLit, keyLen);
+    AppendJsonInt(out, v);
+  };
+  auto kvBool = [&](const char* keyLit, std::size_t keyLen, bool v, bool comma = true) {
+    if (comma)
+      out.push_back(',');
+    out.append(keyLit, keyLen);
+    AppendJsonBool(out, v);
+  };
+  auto kvDbl = [&](const char* keyLit, std::size_t keyLen, double v, bool comma = true) {
+    if (comma)
+      out.push_back(',');
+    out.append(keyLit, keyLen);
+    AppendJsonDouble(out, v);
+  };
+  auto kvStr = [&](const char* keyLit, std::size_t keyLen, const std::string& v, bool comma = true) -> bool {
+    if (comma)
+      out.push_back(',');
+    out.append(keyLit, keyLen);
+    return AppendJsonString(out, v);
+  };
+
+#define VOLUM_K(lit) lit, (sizeof(lit) - 1)
+  out.push_back('{');
+  // WriteAmpCoreBlock
+  kvInt(VOLUM_K("\"speaker\":"), s.speakerIdx, false);
+  kvInt(VOLUM_K("\"channel\":"), s.channelIdx);
+  kvDbl(VOLUM_K("\"input\":"), s.inputLevel);
+  kvDbl(VOLUM_K("\"gate\":"), s.gateThreshold);
+  kvDbl(VOLUM_K("\"bass\":"), s.toneBass);
+  kvDbl(VOLUM_K("\"mid\":"), s.toneMid);
+  kvDbl(VOLUM_K("\"treble\":"), s.toneTreble);
+  kvDbl(VOLUM_K("\"output\":"), s.outputLevel);
+  kvBool(VOLUM_K("\"noiseGate\":"), s.noiseGateActive);
+  kvBool(VOLUM_K("\"eq\":"), s.eqActive);
+
+  // PreBlockToJson
+  kvBool(VOLUM_K("\"preCompActive\":"), s.preCompActive);
+  kvDbl(VOLUM_K("\"preCompAmount\":"), s.preCompAmount);
+  kvDbl(VOLUM_K("\"preCompRatio\":"), s.preCompRatio);
+  kvDbl(VOLUM_K("\"preCompAttack\":"), s.preCompAttack);
+  kvDbl(VOLUM_K("\"preCompRelease\":"), s.preCompRelease);
+  kvDbl(VOLUM_K("\"preCompMix\":"), s.preCompMix);
+  kvDbl(VOLUM_K("\"preCompLevel\":"), s.preCompLevel);
+  kvBool(VOLUM_K("\"preNam1Active\":"), s.preNam1Active);
+  kvInt(VOLUM_K("\"preNam1Capture\":"), s.preNam1Capture);
+  kvDbl(VOLUM_K("\"preNam1Gain\":"), s.preNam1Gain);
+  kvDbl(VOLUM_K("\"preNam1Bass\":"), s.preNam1Bass);
+  kvDbl(VOLUM_K("\"preNam1Mid\":"), s.preNam1Mid);
+  kvDbl(VOLUM_K("\"preNam1MidFreq\":"), s.preNam1MidFreq);
+  kvDbl(VOLUM_K("\"preNam1Treble\":"), s.preNam1Treble);
+  kvDbl(VOLUM_K("\"preNam1Level\":"), s.preNam1Level);
+  kvBool(VOLUM_K("\"preNam2Active\":"), s.preNam2Active);
+  kvInt(VOLUM_K("\"preNam2Capture\":"), s.preNam2Capture);
+  kvDbl(VOLUM_K("\"preNam2Gain\":"), s.preNam2Gain);
+  kvDbl(VOLUM_K("\"preNam2Bass\":"), s.preNam2Bass);
+  kvDbl(VOLUM_K("\"preNam2Mid\":"), s.preNam2Mid);
+  kvDbl(VOLUM_K("\"preNam2MidFreq\":"), s.preNam2MidFreq);
+  kvDbl(VOLUM_K("\"preNam2Treble\":"), s.preNam2Treble);
+  kvDbl(VOLUM_K("\"preNam2Level\":"), s.preNam2Level);
+  kvBool(VOLUM_K("\"prePitchActive\":"), s.prePitchActive);
+  kvInt(VOLUM_K("\"prePitchMode\":"), s.prePitchMode);
+  kvDbl(VOLUM_K("\"prePitchSemitones\":"), s.prePitchSemitones);
+  kvDbl(VOLUM_K("\"prePitchMix\":"), s.prePitchMix);
+  kvDbl(VOLUM_K("\"prePitchOctDown\":"), s.prePitchOctDown);
+  kvDbl(VOLUM_K("\"prePitchOctUp\":"), s.prePitchOctUp);
+  kvDbl(VOLUM_K("\"prePitchDry\":"), s.prePitchDry);
+  kvInt(VOLUM_K("\"prePitchVoicing\":"), s.prePitchVoicing);
+  kvDbl(VOLUM_K("\"prePitchLevel\":"), s.prePitchLevel);
+  kvInt(VOLUM_K("\"prePitchTransChar\":"), s.prePitchTransChar);
+  out.append(",\"prePitchModes\":[");
+  for (int i = 0; i < kVoLumPitchModeCount; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"mix\":"), s.prePitchModes[i].mix, false);
+    kvDbl(VOLUM_K("\"dry\":"), s.prePitchModes[i].dry);
+    kvDbl(VOLUM_K("\"level\":"), s.prePitchModes[i].level);
+    kvInt(VOLUM_K("\"voicing\":"), s.prePitchModes[i].voicing);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  // WriteDualAmpUserSettings
+  kvBool(VOLUM_K("\"dualAmpActive\":"), s.dualAmpActive);
+  kvInt(VOLUM_K("\"dualAmpRoute\":"), s.dualAmpRoute);
+  kvDbl(VOLUM_K("\"mainAmpPan\":"), s.mainAmpPan);
+  kvInt(VOLUM_K("\"supportAmp\":"), s.supportAmpIdx);
+  kvInt(VOLUM_K("\"supportSpeaker\":"), s.supportSpeakerIdx);
+  kvInt(VOLUM_K("\"supportChannel\":"), s.supportChannelIdx);
+  kvDbl(VOLUM_K("\"supportInput\":"), s.supportInputLevel);
+  kvDbl(VOLUM_K("\"supportGate\":"), s.supportGateThreshold);
+  kvDbl(VOLUM_K("\"supportBass\":"), s.supportToneBass);
+  kvDbl(VOLUM_K("\"supportMid\":"), s.supportToneMid);
+  kvDbl(VOLUM_K("\"supportTreble\":"), s.supportToneTreble);
+  kvDbl(VOLUM_K("\"supportOutput\":"), s.supportOutputLevel);
+  kvBool(VOLUM_K("\"supportNoiseGate\":"), s.supportNoiseGateActive);
+  kvBool(VOLUM_K("\"supportEq\":"), s.supportEqActive);
+  kvDbl(VOLUM_K("\"supportPan\":"), s.supportAmpPan);
+  kvBool(VOLUM_K("\"supportPolarityInvert\":"), s.supportPolarityInvert);
+  if (!kvStr(VOLUM_K("\"supportCustomId\":"), s.supportCustomId))
+    return false;
+  kvInt(VOLUM_K("\"supportCustomSlot\":"), s.supportCustomSlot);
+  kvInt(VOLUM_K("\"supportCustomChannel\":"), s.supportCustomChannel);
+
+  // PostBlockToJson
+  kvBool(VOLUM_K("\"postValid\":"), s.postValid);
+  kvBool(VOLUM_K("\"postDelayActive\":"), s.postDelayActive);
+  kvDbl(VOLUM_K("\"postDelayTime\":"), s.postDelayTime);
+  kvDbl(VOLUM_K("\"postDelayFeedback\":"), s.postDelayFeedback);
+  kvDbl(VOLUM_K("\"postDelayMix\":"), s.postDelayMix);
+  kvInt(VOLUM_K("\"postDelayMode\":"), s.postDelayMode);
+  kvDbl(VOLUM_K("\"postDelayTone\":"), s.postDelayTone);
+  kvDbl(VOLUM_K("\"postDelayAge\":"), s.postDelayAge);
+  kvBool(VOLUM_K("\"postDelayPingPong\":"), s.postDelayPingPong);
+  kvBool(VOLUM_K("\"postDelaySync\":"), s.postDelaySync);
+  kvInt(VOLUM_K("\"postDelayDivision\":"), s.postDelayDivision);
+  kvBool(VOLUM_K("\"postReverbActive\":"), s.postReverbActive);
+  kvDbl(VOLUM_K("\"postReverbMix\":"), s.postReverbMix);
+  kvDbl(VOLUM_K("\"postReverbDecay\":"), s.postReverbDecay);
+  kvDbl(VOLUM_K("\"postReverbTone\":"), s.postReverbTone);
+  kvDbl(VOLUM_K("\"postReverbPreDelay\":"), s.postReverbPreDelay);
+  kvDbl(VOLUM_K("\"postReverbShimmer\":"), s.postReverbShimmer);
+  kvInt(VOLUM_K("\"postReverbMode\":"), s.postReverbMode);
+  kvInt(VOLUM_K("\"postReverbSubMode\":"), s.postReverbSubMode);
+  kvBool(VOLUM_K("\"postTremoloActive\":"), s.postTremoloActive);
+  kvInt(VOLUM_K("\"postTremoloMode\":"), s.postTremoloMode);
+  kvDbl(VOLUM_K("\"postTremoloRate\":"), s.postTremoloRate);
+  kvDbl(VOLUM_K("\"postTremoloDepth\":"), s.postTremoloDepth);
+  kvDbl(VOLUM_K("\"postTremoloShape\":"), s.postTremoloShape);
+  kvDbl(VOLUM_K("\"postTremoloMix\":"), s.postTremoloMix);
+  kvDbl(VOLUM_K("\"postTremoloCrossover\":"), s.postTremoloCrossover);
+  kvBool(VOLUM_K("\"postTremoloSync\":"), s.postTremoloSync);
+  kvInt(VOLUM_K("\"postTremoloDivision\":"), s.postTremoloDivision);
+  kvBool(VOLUM_K("\"postChorusActive\":"), s.postChorusActive);
+  kvInt(VOLUM_K("\"postChorusMode\":"), s.postChorusMode);
+  kvDbl(VOLUM_K("\"postChorusRate\":"), s.postChorusRate);
+  kvDbl(VOLUM_K("\"postChorusDepth\":"), s.postChorusDepth);
+  kvDbl(VOLUM_K("\"postChorusTone\":"), s.postChorusTone);
+  kvDbl(VOLUM_K("\"postChorusWidth\":"), s.postChorusWidth);
+  kvDbl(VOLUM_K("\"postChorusMix\":"), s.postChorusMix);
+
+  out.append(",\"postDelayModes\":[");
+  for (int i = 0; i < kVoLumDelayModeCount; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"time\":"), s.postDelayModes[i].time, false);
+    kvDbl(VOLUM_K("\"feedback\":"), s.postDelayModes[i].feedback);
+    kvDbl(VOLUM_K("\"mix\":"), s.postDelayModes[i].mix);
+    kvDbl(VOLUM_K("\"tone\":"), s.postDelayModes[i].tone);
+    kvDbl(VOLUM_K("\"age\":"), s.postDelayModes[i].age);
+    kvBool(VOLUM_K("\"pingPong\":"), s.postDelayModes[i].pingPong);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  out.append(",\"postReverbModes\":[");
+  for (int i = 0; i < kVoLumReverbModeCount; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"mix\":"), s.postReverbModes[i].mix, false);
+    kvDbl(VOLUM_K("\"decay\":"), s.postReverbModes[i].decay);
+    kvDbl(VOLUM_K("\"tone\":"), s.postReverbModes[i].tone);
+    kvDbl(VOLUM_K("\"preDelay\":"), s.postReverbModes[i].preDelay);
+    kvDbl(VOLUM_K("\"shimmer\":"), s.postReverbModes[i].shimmer);
+    kvInt(VOLUM_K("\"subMode\":"), s.postReverbModes[i].subMode);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  out.append(",\"postOktaverbSubModes\":[");
+  for (int i = 0; i < 3; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"mix\":"), s.postOktaverbSubModes[i].mix, false);
+    kvDbl(VOLUM_K("\"decay\":"), s.postOktaverbSubModes[i].decay);
+    kvDbl(VOLUM_K("\"tone\":"), s.postOktaverbSubModes[i].tone);
+    kvDbl(VOLUM_K("\"preDelay\":"), s.postOktaverbSubModes[i].preDelay);
+    kvDbl(VOLUM_K("\"shimmer\":"), s.postOktaverbSubModes[i].shimmer);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  out.append(",\"postTremoloModes\":[");
+  for (int i = 0; i < kVoLumTremoloModeCount; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"rate\":"), s.postTremoloModes[i].rate, false);
+    kvDbl(VOLUM_K("\"depth\":"), s.postTremoloModes[i].depth);
+    kvDbl(VOLUM_K("\"shape\":"), s.postTremoloModes[i].shape);
+    kvDbl(VOLUM_K("\"mix\":"), s.postTremoloModes[i].mix);
+    kvDbl(VOLUM_K("\"crossover\":"), s.postTremoloModes[i].crossover);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  out.append(",\"postChorusModes\":[");
+  for (int i = 0; i < kVoLumChorusModeCount; ++i)
+  {
+    if (i > 0)
+      out.push_back(',');
+    out.push_back('{');
+    kvDbl(VOLUM_K("\"rate\":"), s.postChorusModes[i].rate, false);
+    kvDbl(VOLUM_K("\"depth\":"), s.postChorusModes[i].depth);
+    kvDbl(VOLUM_K("\"tone\":"), s.postChorusModes[i].tone);
+    kvDbl(VOLUM_K("\"width\":"), s.postChorusModes[i].width);
+    kvDbl(VOLUM_K("\"mix\":"), s.postChorusModes[i].mix);
+    out.push_back('}');
+  }
+  out.push_back(']');
+
+  // AmpSettingsToJson's own id fields
+  if (!kvStr(VOLUM_K("\"activeIrId\":"), s.activeIrId))
+    return false;
+  if (!kvStr(VOLUM_K("\"supportActiveIrId\":"), s.supportActiveIrId))
+    return false;
+  out.push_back('}');
+#undef VOLUM_K
+  return true;
 }
 
 // SetList blanks the selection. It must not force the dirty bit off:
