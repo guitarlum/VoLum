@@ -1004,14 +1004,20 @@ TEST_CASE("PLAY stomp and Custom Builder art tile layer keys invalidate on state
   CHECK(play.find("volum::PlayEmptyHaloOpacities(mPhase)") != std::string::npos);
   CHECK(play.find("volum::PlayMeterLitSegments(level, segments)") != std::string::npos);
   CHECK(play.find("const bool wasBarDrag = mRailBar.dragging || mPickerBar.dragging;") != std::string::npos);
-  CHECK(play.find("ReleaseStompLayersInDraw();") != std::string::npos);
+  CHECK(play.find("ReleaseCachedLayersInDraw();") != std::string::npos);
   const auto playRescale = play.find("void OnRescale() override");
   const auto playHide = play.find("void Hide(bool hide) override", playRescale);
   REQUIRE(playRescale != std::string::npos);
   REQUIRE(playHide != std::string::npos);
   const std::string playRescaleBody = play.substr(playRescale, playHide - playRescale);
-  CHECK(playRescaleBody.find("mReleaseStompLayers = true;") != std::string::npos);
+  CHECK(playRescaleBody.find("mReleaseCachedLayers = true;") != std::string::npos);
   CHECK(playRescaleBody.find("mStompLayers") == std::string::npos);
+  CHECK(playRescaleBody.find("mFactoryArtLayers") == std::string::npos);
+  CHECK(playRescaleBody.find("mCustomArtLayers") == std::string::npos);
+  CHECK(playRescaleBody.find("mStageMainLayer") == std::string::npos);
+  CHECK(playRescaleBody.find("mStageSupportLayer") == std::string::npos);
+  CHECK(playRescaleBody.find("mMainArtSlot = {}") == std::string::npos);
+  CHECK(playRescaleBody.find("mSupportArtSlot = {}") == std::string::npos);
 
   // 2) Custom Builder pre-builds mArtTileLayers before PathClipRegion(artClip), invalidates
   //    without destroying FBOs in OnRescale/Hide/ShowManage, and releases them inside Draw().

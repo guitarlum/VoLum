@@ -401,24 +401,16 @@ public:
 
   void OnRescale() override
   {
-    // The backing pixel scale changed (window resize / DPI). Drop the cached art
-    // layers so they re-render crisp instead of being blitted at the old
-    // resolution, exactly as the sidebar amp list does.
-    for (auto& layer : mFactoryArtLayers)
-      layer = nullptr;
-    for (auto& layer : mCustomArtLayers)
-      layer = nullptr;
-    // Defer stomp FBO release until the next context-bound Draw() so Windows
-    // never invokes glDeleteFramebuffers outside an active GL context.
+    // The backing pixel scale changed (window resize / DPI). Defer all GPU FBO
+    // release until the next context-bound Draw() so Windows never invokes
+    // glDeleteFramebuffers outside an active GL context.
     mStompKeys = {};
-    mReleaseStompLayers = true;
-    mLastTickVisualKey = {};
-    mStageMainLayer = nullptr;
-    mStageSupportLayer = nullptr;
     mStageMainKey = {};
     mStageSupportKey = {};
-    mMainArtSlot = {};
-    mSupportArtSlot = {};
+    mLastTickVisualKey = {};
+    mMainArtSlot.moreWork = false;
+    mSupportArtSlot.moreWork = false;
+    mReleaseCachedLayers = true;
     for (auto& rowText : mRowText)
     {
       rowText.name.Reset();
@@ -478,7 +470,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    ReleaseStompLayersInDraw();
+    ReleaseCachedLayersInDraw();
     mArtPreparedThisFrame = false;
     // The same top-lit gradient + vignette + brass frame BUILD's canvas draws
     // (VoLumBackgroundControl). PLAY used to open on a blue-green (20, 26, 36)
@@ -2051,19 +2043,29 @@ private:
   volum::PlaySurfaceVisualKey mLastTickVisualKey;
   volum::StageArtKey mStageMainKey;
   volum::StageArtKey mStageSupportKey;
-  void ReleaseStompLayersInDraw()
+  void ReleaseCachedLayersInDraw()
   {
-    if (!mReleaseStompLayers)
+    if (!mReleaseCachedLayers)
       return;
+    for (auto& layer : mFactoryArtLayers)
+      layer = nullptr;
+    for (auto& layer : mCustomArtLayers)
+      layer = nullptr;
     for (auto& layer : mStompLayers)
       layer = nullptr;
+    mStageMainLayer = nullptr;
+    mStageSupportLayer = nullptr;
+    mMainArtSlot = {};
+    mSupportArtSlot = {};
     mStompKeys = {};
-    mReleaseStompLayers = false;
+    mStageMainKey = {};
+    mStageSupportKey = {};
+    mReleaseCachedLayers = false;
   }
 
   std::array<ILayerPtr, FxCount> mStompLayers{};
   std::array<volum::StompLayerKey, FxCount> mStompKeys{};
-  bool mReleaseStompLayers = false;
+  bool mReleaseCachedLayers = false;
 
   static constexpr int kArtPerfWindow = 120;
   StageArtSlot mMainArtSlot;
