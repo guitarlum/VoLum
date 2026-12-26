@@ -30,7 +30,10 @@ std::string ReadText(const std::filesystem::path& path)
   REQUIRE(in.good());
   std::ostringstream ss;
   ss << in.rdbuf();
-  return ss.str();
+  // A Windows checkout has CRLF, and a search across a line break must find the same place.
+  std::string text = ss.str();
+  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+  return text;
 }
 
 // Read NeuralAmpModeler.cpp plus its tail-included siblings. They are
