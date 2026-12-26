@@ -2,12 +2,15 @@
 #include "VoLumTestAllocTrack.h"
 #include "VoLumTestTempDir.h"
 
+#define VOLUM_DSP_STAGING_SKIP_WDL
+#include "../VoLumResamplingNam.h"
 #include "../VoLumSharedDspCache.h"
 
 #include "activations.h"
 #include "dsp.h"
 #include "get_dsp.h"
 #include "slimmable.h"
+#include "wavenet/model.h"
 
 #include <algorithm>
 #include <atomic>
@@ -548,4 +551,194 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for slow-dec
   const std::string plugin = ReadText(RepoRoot() / "NeuralAmpModeler" / "NeuralAmpModeler.cpp");
   CHECK(loader.find("FinishLegacyLstmPrewarm(") != std::string::npos);
   CHECK(plugin.find("FinishLegacyLstmPrewarm(") != std::string::npos);
+}
+
+TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested LSTMs in SlimmableContainer and WaveNet")
+{
+  const auto makeLstmWeights = [](float forgetBias) {
+    return std::vector<float>{
+      0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -2.0f, forgetBias, 0.0f, 2.0f, 0.5f, 1.0f, 1.0f, 0.0f};
+  };
+  const auto makeLstmJson = [&](float forgetBias, double expectedSr) {
+    nlohmann::json j = {
+      {"version", "0.5.4"},
+      {"architecture", "LSTM"},
+      {"config", {{"num_layers", 1}, {"input_size", 1}, {"hidden_size", 1}}},
+      {"weights", makeLstmWeights(forgetBias)},
+    };
+    if (expectedSr > 0.0)
+      j["sample_rate"] = expectedSr;
+    return j;
+  };
+  const auto fillDspData = [](const nlohmann::json& j) {
+    nam::dspData d;
+    d.version = j["version"].get<std::string>();
+    d.architecture = j["architecture"].get<std::string>();
+    d.config = j["config"];
+    d.metadata = j.value("metadata", nlohmann::json());
+    d.weights = j["weights"].get<std::vector<float>>();
+    d.expected_sample_rate = nam::get_sample_rate_from_nam_file(j);
+    return d;
+  };
+
+  constexpr int kBlockSize = 128;
+  constexpr size_t kFrames = 1024;
+  std::vector<NAM_SAMPLE> input(kFrames);
+  for (size_t i = 0; i < kFrames; ++i)
+    input[i] = static_cast<NAM_SAMPLE>(0.2 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * i / 48000.0));
+
+  auto renderResampling = [&](ResamplingNAM& dsp) {
+    std::vector<NAM_SAMPLE> out(kFrames, 0);
+    for (size_t off = 0; off < kFrames; off += kBlockSize)
+    {
+      NAM_SAMPLE* ip = input.data() + off;
+      NAM_SAMPLE* op = out.data() + off;
+      dsp.process(&ip, &op, kBlockSize);
+    }
+    return out;
+  };
+
+  // 1) SlimmableContainer -> [Lite LSTM, Full LSTM] (with and without SR, Full & Lite & live switch)
+  for (const double expectedSr : {48000.0, -1.0})
+  {
+    CAPTURE(expectedSr);
+    nlohmann::json containerJson = {
+      {"version", "0.5.4"},
+      {"architecture", "SlimmableContainer"},
+      {"config",
+       {{"submodels", nlohmann::json::array({{{"max_value", 0.5}, {"model", makeLstmJson(9.4f, expectedSr)}},
+                                             {{"max_value", 1.0}, {"model", makeLstmJson(9.5f, expectedSr)}}})}}},
+      {"weights", nlohmann::json::array()},
+    };
+    if (expectedSr > 0.0)
+      containerJson["sample_rate"] = expectedSr;
+    const nam::dspData conf = fillDspData(containerJson);
+
+    const int rawPrewarm = static_cast<int>(0.5 * expectedSr);
+    const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
+    const int legacyPerPrewarm = volum::nam_cache::RoundedPrewarmCount(prewarmSamples, kLegacyNamDefaultMaxBufferSize);
+
+    // Helper: direct LSTM warmed with exact legacy 4096-block count before ResetAndPrewarm(48000, 128).
+    auto renderLegacySubmodel = [&](float forgetBias, int legacyPrewarmPasses) {
+      std::vector<float> w = makeLstmWeights(forgetBias);
+      auto lstm = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, w, expectedSr);
+      volum::nam_cache::FeedPrewarmZeros(*lstm, legacyPrewarmPasses * legacyPerPrewarm, kLegacyNamDefaultMaxBufferSize);
+      ResamplingNAM wrapped(std::move(lstm), 48000.0);
+      wrapped.Reset(48000.0, kBlockSize);
+      return renderResampling(wrapped);
+    };
+
+    // Full mode (1.0 -> Reset): create(1) + create_dsp(1) + ContainerModel::Reset->DSP::Reset(1) = 3 passes at 4096.
+    const auto legacyFull = renderLegacySubmodel(9.5f, 3);
+    {
+      nam::dspData unfixedCopy = conf;
+      ResamplingNAM unfixed(nam::get_dsp(unfixedCopy), 48000.0);
+      unfixed.SetSlimmableSize(1.0);
+      unfixed.Reset(48000.0, kBlockSize);
+      CHECK_FALSE(SameBits(renderResampling(unfixed), legacyFull));
+    }
+    {
+      nam::dspData fixedCopy = conf;
+      auto raw = nam::get_dsp(fixedCopy);
+      auto plan = FinishLegacyLstmPrewarm(raw.get(), conf);
+      ResamplingNAM fixed(std::move(raw), 48000.0, std::move(plan));
+      fixed.SetSlimmableSize(1.0);
+      fixed.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(fixed), legacyFull));
+    }
+
+    // Lite mode (0.0 before Reset): create(1) + SetSlimmableSize(0)->ResetAndPrewarm(sr,0)(2) + Reset(1) = 4 passes.
+    const auto legacyLite = renderLegacySubmodel(9.4f, 4);
+    {
+      nam::dspData unfixedCopy = conf;
+      ResamplingNAM unfixed(nam::get_dsp(unfixedCopy), 48000.0);
+      unfixed.SetSlimmableSize(0.0);
+      unfixed.Reset(48000.0, kBlockSize);
+      CHECK_FALSE(SameBits(renderResampling(unfixed), legacyLite));
+    }
+    {
+      nam::dspData fixedCopy = conf;
+      auto raw = nam::get_dsp(fixedCopy);
+      auto plan = FinishLegacyLstmPrewarm(raw.get(), conf);
+      ResamplingNAM fixed(std::move(raw), 48000.0, std::move(plan));
+      fixed.SetSlimmableSize(0.0);
+      fixed.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(fixed), legacyLite));
+    }
+
+    // Live switch to Lite AFTER Reset: create(1) at 4096, then SetSlimmableSize(0)->ResetAndPrewarm(sr, 128).
+    const auto legacyLiveLite = renderLegacySubmodel(9.4f, 1);
+    {
+      nam::dspData fixedCopy = conf;
+      auto raw = nam::get_dsp(fixedCopy);
+      auto plan = FinishLegacyLstmPrewarm(raw.get(), conf);
+      ResamplingNAM fixed(std::move(raw), 48000.0, std::move(plan));
+      fixed.SetSlimmableSize(1.0);
+      fixed.Reset(48000.0, kBlockSize);
+      fixed.SetSlimmableSize(0.0);
+      CHECK(SameBits(renderResampling(fixed), legacyLiveLite));
+    }
+  }
+
+  // 2) WaveNet -> condition_dsp(slow-decay LSTM) (with and without SR)
+  const std::vector<float> kWaveNetWeights = {0.5f, 0.25f, 0.25f, 0.0f, 1.0f, 0.5f, 0.0f, 1.0f, 1.0f};
+  for (const double expectedSr : {48000.0, -1.0})
+  {
+    CAPTURE(expectedSr);
+    nlohmann::json wnJson = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"condition_dsp", makeLstmJson(9.5f, expectedSr)},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    if (expectedSr > 0.0)
+      wnJson["sample_rate"] = expectedSr;
+    const nam::dspData conf = fillDspData(wnJson);
+
+    // Exact legacy 4096-block reference:
+    // 1) Construct condition_dsp LSTM and warm it with ceil(prewarm_lstm/4096)*4096 zeros.
+    // 2) Construct WaveNet with that condition_dsp and run Reset(48000, 4096) (which runs prewarm() at 4096).
+    // 3) Wrap in ResamplingNAM and Reset(48000, 128).
+    auto wc = nam::wavenet::parse_config_json(wnJson["config"], expectedSr);
+    std::vector<float> lstmW = makeLstmWeights(9.5f);
+    auto legacyCond = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, lstmW, expectedSr);
+    const int rawPrewarm = static_cast<int>(0.5 * expectedSr);
+    const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
+    volum::nam_cache::FeedPrewarmZeros(
+      *legacyCond, volum::nam_cache::RoundedPrewarmCount(prewarmSamples, kLegacyNamDefaultMaxBufferSize),
+      kLegacyNamDefaultMaxBufferSize);
+    wc.condition_dsp = std::move(legacyCond);
+    auto legacyWn = wc.create(kWaveNetWeights, expectedSr);
+    legacyWn->Reset(48000.0, kLegacyNamDefaultMaxBufferSize);
+    ResamplingNAM legacyWrapped(std::move(legacyWn), 48000.0);
+    legacyWrapped.Reset(48000.0, kBlockSize);
+    const auto legacyOut = renderResampling(legacyWrapped);
+
+    {
+      nam::dspData unfixedCopy = conf;
+      ResamplingNAM unfixed(nam::get_dsp(unfixedCopy), 48000.0);
+      unfixed.Reset(48000.0, kBlockSize);
+      CHECK_FALSE(SameBits(renderResampling(unfixed), legacyOut));
+    }
+    {
+      nam::dspData fixedCopy = conf;
+      auto raw = nam::get_dsp(fixedCopy);
+      auto plan = FinishLegacyLstmPrewarm(raw.get(), conf);
+      ResamplingNAM fixed(std::move(raw), 48000.0, std::move(plan));
+      fixed.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(fixed), legacyOut));
+    }
+  }
 }

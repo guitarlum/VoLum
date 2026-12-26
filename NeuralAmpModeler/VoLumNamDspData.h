@@ -58,42 +58,49 @@ inline void FillDspDataFromNamFile(const std::filesystem::path& configFilename, 
 // to 128 to avoid retaining 13 MiB of prewarm buffers per A2 WaveNet model.
 inline constexpr int kLegacyNamDefaultMaxBufferSize = 4096;
 
+inline int RoundedPrewarmCount(int prewarmSamples, int blockSize)
+{
+  if (prewarmSamples <= 0)
+    return 0;
+  const int64_t b = std::max(blockSize, 1);
+  return static_cast<int>(((static_cast<int64_t>(prewarmSamples) + b - 1) / b) * b);
+}
+
+inline int LegacyPrewarmRemainder(int prewarmSamples, int currentDefaultMaxBufferSize = NAM_DEFAULT_MAX_BUFFER_SIZE)
+{
+  const int legacy = RoundedPrewarmCount(prewarmSamples, kLegacyNamDefaultMaxBufferSize);
+  const int actual = RoundedPrewarmCount(prewarmSamples, currentDefaultMaxBufferSize);
+  return legacy > actual ? (legacy - actual) : 0;
+}
+
+inline int LstmPrewarmSamples(double expectedSampleRate)
+{
+  const int rawPrewarm = std::isfinite(expectedSampleRate) ? static_cast<int>(0.5 * expectedSampleRate) : 0;
+  return rawPrewarm <= 0 ? 1 : rawPrewarm;
+}
+
 // nam::DSP::prewarm() rounds PrewarmSamples() up to whole mMaxBufferSize blocks,
 // and nam::lstm::LSTM retains recurrent state across Reset(). Return how many
-// additional zero samples an LSTM needs after nam::get_dsp() so its startup
-// prewarm count matches the legacy 4096-frame default.
+// additional zero samples a top-level LSTM needs after nam::get_dsp() so its
+// startup prewarm count matches the legacy 4096-frame default.
 inline int LegacyLstmPrewarmRemainder(double expectedSampleRate,
                                       int currentDefaultMaxBufferSize = NAM_DEFAULT_MAX_BUFFER_SIZE)
 {
-  const int rawPrewarm = std::isfinite(expectedSampleRate) ? static_cast<int>(0.5 * expectedSampleRate) : 0;
-  const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
-  const int64_t legacyBlock = kLegacyNamDefaultMaxBufferSize;
-  const int64_t actualBlock = std::max(currentDefaultMaxBufferSize, 1);
-  const int64_t legacyTotal = ((static_cast<int64_t>(prewarmSamples) + legacyBlock - 1) / legacyBlock) * legacyBlock;
-  const int64_t actualTotal = ((static_cast<int64_t>(prewarmSamples) + actualBlock - 1) / actualBlock) * actualBlock;
-  return legacyTotal > actualTotal ? static_cast<int>(legacyTotal - actualTotal) : 0;
+  return LegacyPrewarmRemainder(LstmPrewarmSamples(expectedSampleRate), currentDefaultMaxBufferSize);
 }
 
-// Feed any missing legacy prewarm zeros to a freshly constructed LSTM model in
-// NAM_DEFAULT_MAX_BUFFER_SIZE chunks right after nam::get_dsp(). No-op for all
-// other architectures.
-inline void FinishLegacyLstmPrewarm(nam::DSP* dsp)
+inline void FeedPrewarmZeros(nam::DSP& dsp, int numZeros, int chunkSize = NAM_DEFAULT_MAX_BUFFER_SIZE)
 {
-  auto* lstm = dynamic_cast<nam::lstm::LSTM*>(dsp);
-  if (!lstm)
+  if (numZeros <= 0)
     return;
-  const int extraSamples = LegacyLstmPrewarmRemainder(lstm->GetExpectedSampleRate());
-  if (extraSamples <= 0)
-    return;
-
-  const int inChannels = lstm->NumInputChannels();
-  const int outChannels = lstm->NumOutputChannels();
-  const int chunkSize = std::max(NAM_DEFAULT_MAX_BUFFER_SIZE, 1);
+  const int inChannels = dsp.NumInputChannels();
+  const int outChannels = dsp.NumOutputChannels();
+  const int step = std::max(chunkSize, 1);
 
   std::vector<std::vector<NAM_SAMPLE>> inputBuffers(
-    static_cast<size_t>(inChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(chunkSize), 0));
+    static_cast<size_t>(inChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(step), 0));
   std::vector<std::vector<NAM_SAMPLE>> outputBuffers(
-    static_cast<size_t>(outChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(chunkSize), 0));
+    static_cast<size_t>(outChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(step), 0));
   std::vector<NAM_SAMPLE*> inputPtrs(static_cast<size_t>(inChannels));
   std::vector<NAM_SAMPLE*> outputPtrs(static_cast<size_t>(outChannels));
   for (int ch = 0; ch < inChannels; ++ch)
@@ -101,13 +108,314 @@ inline void FinishLegacyLstmPrewarm(nam::DSP* dsp)
   for (int ch = 0; ch < outChannels; ++ch)
     outputPtrs[static_cast<size_t>(ch)] = outputBuffers[static_cast<size_t>(ch)].data();
 
-  int remaining = extraSamples;
+  int remaining = numZeros;
   while (remaining > 0)
   {
-    const int n = std::min(remaining, chunkSize);
-    lstm->process(inputPtrs.data(), outputPtrs.data(), n);
+    const int n = std::min(remaining, step);
+    dsp.process(inputPtrs.data(), outputPtrs.data(), n);
     remaining -= n;
   }
+}
+
+namespace detail
+{
+struct ModelPrewarmInfo
+{
+  bool containsLstm = false;
+  int prewarmSamples = 0; // mirrors DSP::PrewarmSamples()
+  int creationExtraZeros = 0; // missing zeros from nam::get_dsp()
+  int prewarmExtraZeros = 0; // missing zeros per subsequent prewarm() at DEFAULT
+};
+
+// Mirrors WaveNet::WaveNet() + LayerArray::get_receptive_field() + Head::receptive_field()
+// in NeuralAmpModelerCore/NAM/wavenet/model.cpp.
+inline int WaveNetPrewarmSamplesFromConfig(const nlohmann::json& modelCfg, int condPrewarmSamples)
+{
+  int prewarm = condPrewarmSamples;
+  if (modelCfg.contains("layers") && modelCfg["layers"].is_array())
+  {
+    for (const auto& lc : modelCfg["layers"])
+    {
+      if (!lc.contains("dilations") || !lc["dilations"].is_array())
+        continue;
+      const auto& dilations = lc["dilations"];
+      const bool hasKernelSizes = lc.contains("kernel_sizes") && lc["kernel_sizes"].is_array();
+      const int singleKernelSize = hasKernelSizes ? 0 : lc.value("kernel_size", 1);
+      for (size_t i = 0; i < dilations.size(); ++i)
+      {
+        const int d = dilations[i].get<int>();
+        const int k = hasKernelSizes ? lc["kernel_sizes"][i].get<int>() : singleKernelSize;
+        prewarm += d * (k - 1);
+      }
+      int headKernelSize = 1;
+      if (lc.contains("head") && lc["head"].is_object())
+        headKernelSize = lc["head"].value("kernel_size", 1);
+      prewarm += headKernelSize - 1;
+    }
+  }
+  if (modelCfg.contains("head") && modelCfg["head"].is_object())
+  {
+    const auto& hj = modelCfg["head"];
+    if (hj.contains("kernel_sizes") && hj["kernel_sizes"].is_array())
+    {
+      for (const auto& ks : hj["kernel_sizes"])
+        prewarm += ks.get<int>() - 1;
+    }
+  }
+  return prewarm;
+}
+
+inline bool IsSlimmableWavenetConfig(const std::string& architecture, const nlohmann::json& config)
+{
+  if (architecture == "SlimmableWavenet")
+    return true;
+  if (architecture != "WaveNet" || !config.is_object() || !config.contains("layers") || !config["layers"].is_array())
+    return false;
+  for (const auto& lc : config["layers"])
+  {
+    if (lc.contains("slimmable") && lc["slimmable"].is_object()
+        && lc["slimmable"].value("method", "") == "slice_channels_uniform")
+      return true;
+  }
+  return false;
+}
+
+inline ModelPrewarmInfo InspectModelPrewarm(const std::string& architecture, const nlohmann::json& config,
+                                            double expectedSampleRate, int currentDefaultMaxBufferSize);
+
+inline ModelPrewarmInfo InspectModelJson(const nlohmann::json& modelJson, int currentDefaultMaxBufferSize)
+{
+  if (!modelJson.is_object() || !modelJson.contains("architecture") || !modelJson.contains("config"))
+    return {};
+  const std::string arch = modelJson["architecture"].get<std::string>();
+  const double sr = nam::get_sample_rate_from_nam_file(modelJson);
+  return InspectModelPrewarm(arch, modelJson["config"], sr, currentDefaultMaxBufferSize);
+}
+
+inline ModelPrewarmInfo InspectModelPrewarm(const std::string& architecture, const nlohmann::json& config,
+                                            double expectedSampleRate, int currentDefaultMaxBufferSize)
+{
+  if (architecture == "LSTM")
+  {
+    const int prewarm = LstmPrewarmSamples(expectedSampleRate);
+    const int rem = LegacyPrewarmRemainder(prewarm, currentDefaultMaxBufferSize);
+    return {true, prewarm, rem, rem};
+  }
+  if (architecture == "WaveNet" || architecture == "SlimmableWavenet")
+  {
+    const nlohmann::json& modelCfg = (architecture == "SlimmableWavenet" && config.is_object()
+                                      && config.contains("model") && config["model"].is_object())
+                                       ? config["model"]
+                                       : config;
+    if (!modelCfg.is_object() || !modelCfg.contains("condition_dsp") || !modelCfg["condition_dsp"].is_object())
+      return {};
+    const ModelPrewarmInfo cond = InspectModelJson(modelCfg["condition_dsp"], currentDefaultMaxBufferSize);
+    if (!cond.containsLstm)
+      return {};
+    const int wnPrewarm = WaveNetPrewarmSamplesFromConfig(modelCfg, cond.prewarmSamples);
+    const int wnRem = LegacyPrewarmRemainder(wnPrewarm, currentDefaultMaxBufferSize);
+    return {true, wnPrewarm, cond.creationExtraZeros + wnRem, wnRem};
+  }
+  if (architecture == "SlimmableContainer")
+  {
+    if (!config.is_object() || !config.contains("submodels") || !config["submodels"].is_array()
+        || config["submodels"].empty())
+      return {};
+    bool anyLstm = false;
+    ModelPrewarmInfo lastInfo{};
+    for (const auto& entry : config["submodels"])
+    {
+      if (!entry.is_object() || !entry.contains("model"))
+        continue;
+      lastInfo = InspectModelJson(entry["model"], currentDefaultMaxBufferSize);
+      if (lastInfo.containsLstm)
+        anyLstm = true;
+    }
+    if (!anyLstm)
+      return {};
+    // ContainerModel::PrewarmSamples() returns 0; create_dsp calls container->prewarm()
+    // which prewarms the default active (last) submodel a second time at DEFAULT.
+    return {true, 0, lastInfo.creationExtraZeros + lastInfo.prewarmExtraZeros, lastInfo.prewarmExtraZeros};
+  }
+  return {};
+}
+} // namespace detail
+
+// Tracks remaining legacy 4096-block prewarm work for models containing an LSTM
+// inside SlimmableContainer or SlimmableWavenet across SetSlimmableSize / Reset.
+// Inactive (zero cost) for all non-LSTM models.
+struct LegacyLstmPrewarmPlan
+{
+  struct SubmodelState
+  {
+    double maxValue = 1.0;
+    int prewarmExtraZeros = 0;
+    int pendingExtraZeros = 0;
+    bool primed = false;
+  };
+
+  bool active = false;
+  bool isContainer = false;
+  bool isSlimmableWavenet = false;
+  int slimmableWavenetCondExtraZeros = 0;
+  double slimmableWavenetLastVal = 1.0;
+  bool slimmableWavenetPendingCondExtra = false;
+  std::vector<SubmodelState> submodels;
+  size_t activeIndex = 0;
+
+  void OnSetSlimmableSize(nam::DSP& dsp, double val, int currentEncapsulatedBlockSize)
+  {
+    if (!active)
+      return;
+    if (isContainer && !submodels.empty())
+    {
+      size_t targetIndex = submodels.size() - 1;
+      for (size_t i = 0; i < submodels.size(); ++i)
+      {
+        if (val < submodels[i].maxValue)
+        {
+          targetIndex = i;
+          break;
+        }
+      }
+      if (targetIndex == activeIndex)
+        return;
+      auto& sub = submodels[targetIndex];
+      if (currentEncapsulatedBlockSize <= 0)
+      {
+        // ContainerModel::SetSlimmableSize ran ResetAndPrewarm(sr, 0), which
+        // executed two prewarm() passes at NAM_DEFAULT_MAX_BUFFER_SIZE.
+        sub.pendingExtraZeros += 2 * sub.prewarmExtraZeros;
+        sub.primed = false;
+      }
+      else
+      {
+        // ContainerModel::SetSlimmableSize ran ResetAndPrewarm(sr, hostBlock).
+        sub.primed = true;
+      }
+      const int chunk = currentEncapsulatedBlockSize > 0 ? currentEncapsulatedBlockSize : NAM_DEFAULT_MAX_BUFFER_SIZE;
+      FeedPrewarmZeros(dsp, sub.pendingExtraZeros, chunk);
+      sub.pendingExtraZeros = 0;
+      activeIndex = targetIndex;
+    }
+    else if (isSlimmableWavenet && slimmableWavenetCondExtraZeros > 0 && val != slimmableWavenetLastVal)
+    {
+      slimmableWavenetLastVal = val;
+      if (currentEncapsulatedBlockSize > 0)
+        FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, currentEncapsulatedBlockSize);
+      else
+        slimmableWavenetPendingCondExtra = true;
+    }
+  }
+
+  void BeforeReset(nam::DSP& dsp)
+  {
+    if (!active || !isContainer || activeIndex >= submodels.size())
+      return;
+    auto& sub = submodels[activeIndex];
+    if (!sub.primed)
+    {
+      // ContainerModel::Reset calls DSP::Reset -> ContainerModel::prewarm()
+      // BEFORE sub->Reset(sr, hostBlock), so that prewarm still uses
+      // NAM_DEFAULT_MAX_BUFFER_SIZE.
+      FeedPrewarmZeros(dsp, sub.prewarmExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
+      sub.primed = true;
+    }
+  }
+
+  void AfterReset(nam::DSP& dsp, int encapsulatedBlockSize)
+  {
+    if (!active || !isSlimmableWavenet || !slimmableWavenetPendingCondExtra)
+      return;
+    slimmableWavenetPendingCondExtra = false;
+    FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, encapsulatedBlockSize);
+  }
+};
+
+// Feed construction-time missing legacy 4096-block prewarm zeros to a freshly
+// constructed model (top-level LSTM, WaveNet/SlimmableWavenet with LSTM
+// condition_dsp, or SlimmableContainer with any LSTM submodel) and return the
+// plan needed for subsequent SetSlimmableSize / Reset transitions.
+// No-op (returns inactive plan) for all non-LSTM models.
+inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::dspData& conf)
+{
+  LegacyLstmPrewarmPlan plan;
+  if (!dsp)
+    return plan;
+
+  if (conf.architecture == "SlimmableContainer")
+  {
+    if (!conf.config.is_object() || !conf.config.contains("submodels") || !conf.config["submodels"].is_array()
+        || conf.config["submodels"].empty())
+      return plan;
+    bool anyLstm = false;
+    plan.submodels.reserve(conf.config["submodels"].size());
+    for (const auto& entry : conf.config["submodels"])
+    {
+      LegacyLstmPrewarmPlan::SubmodelState st;
+      st.maxValue = entry.at("max_value").get<double>();
+      if (entry.contains("model"))
+      {
+        const auto info = detail::InspectModelJson(entry["model"], NAM_DEFAULT_MAX_BUFFER_SIZE);
+        if (info.containsLstm)
+        {
+          anyLstm = true;
+          st.prewarmExtraZeros = info.prewarmExtraZeros;
+          st.pendingExtraZeros = info.creationExtraZeros;
+        }
+      }
+      plan.submodels.push_back(st);
+    }
+    if (!anyLstm)
+    {
+      plan.submodels.clear();
+      return plan;
+    }
+    plan.active = true;
+    plan.isContainer = true;
+    plan.activeIndex = plan.submodels.size() - 1;
+    // create_dsp called ContainerModel::prewarm() on the default active (last) submodel.
+    auto& activeSub = plan.submodels[plan.activeIndex];
+    activeSub.pendingExtraZeros += activeSub.prewarmExtraZeros;
+    FeedPrewarmZeros(*dsp, activeSub.pendingExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
+    activeSub.pendingExtraZeros = 0;
+    return plan;
+  }
+
+  const auto info =
+    detail::InspectModelPrewarm(conf.architecture, conf.config, conf.expected_sample_rate, NAM_DEFAULT_MAX_BUFFER_SIZE);
+  if (!info.containsLstm)
+    return plan;
+
+  FeedPrewarmZeros(*dsp, info.creationExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
+
+  if (detail::IsSlimmableWavenetConfig(conf.architecture, conf.config))
+  {
+    const nlohmann::json& modelCfg =
+      (conf.architecture == "SlimmableWavenet" && conf.config.contains("model") && conf.config["model"].is_object())
+        ? conf.config["model"]
+        : conf.config;
+    if (modelCfg.contains("condition_dsp") && modelCfg["condition_dsp"].is_object())
+    {
+      const auto cond = detail::InspectModelJson(modelCfg["condition_dsp"], NAM_DEFAULT_MAX_BUFFER_SIZE);
+      if (cond.containsLstm && cond.creationExtraZeros > 0)
+      {
+        plan.active = true;
+        plan.isSlimmableWavenet = true;
+        plan.slimmableWavenetCondExtraZeros = cond.creationExtraZeros;
+      }
+    }
+  }
+  return plan;
+}
+
+// Convenience overload for top-level nam::lstm::LSTM callers without dspData.
+inline void FinishLegacyLstmPrewarm(nam::DSP* dsp)
+{
+  auto* lstm = dynamic_cast<nam::lstm::LSTM*>(dsp);
+  if (!lstm)
+    return;
+  FeedPrewarmZeros(*lstm, LegacyLstmPrewarmRemainder(lstm->GetExpectedSampleRate()), NAM_DEFAULT_MAX_BUFFER_SIZE);
 }
 
 struct PrefetchCandidate
