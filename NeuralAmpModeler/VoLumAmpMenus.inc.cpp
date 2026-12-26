@@ -490,7 +490,7 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
 
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
   const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
-  const bool showPanKnobs = dualActive && mVolumExpandedSection == EVoLumSection::AMP;
+  const bool showPanKnobs = dualActive;
   // Polarity and PAN both belong to the SUPPORT lane only once it has an amp - a
   // factory amp or a custom support partner. An ungated PAN knob sat on the empty
   // lane's title strip, directly over the "Choose support amp" call to action, and

@@ -42,6 +42,7 @@ public:
   // request poll. A pending capture keeps the full window dirty until it lands.
   bool IsDirty() override
   {
+    ++mTicks;
     if (mPending.empty())
     {
       const auto now = std::chrono::steady_clock::now();
@@ -59,6 +60,13 @@ public:
 
   void Draw(iplug::igraphics::IGraphics& g) override
   {
+    // Count paints, not regions. A full-screen capture itself contributes
+    // exactly one paint; two captures with a delta of one prove idle silence.
+    if (mLastPaintTick != mTicks)
+    {
+      ++mPaints;
+      mLastPaintTick = mTicks;
+    }
     if (mPending.empty())
       return;
     auto* vg = static_cast<NVGcontext*>(g.GetDrawContext());
@@ -98,6 +106,7 @@ public:
     std::filesystem::rename(tmp, mDir / file, ec);
     if (ec)
       return;
+    std::ofstream(mDir / (file + ".stats")) << "ticks=" << mTicks << " paints=" << mPaints << '\n';
     std::ofstream done(mDir / "done.txt", std::ios::trunc);
     done << file << ' ' << w << ' ' << h << '\n';
   }
@@ -120,6 +129,7 @@ private:
   }
 
   std::filesystem::path mDir;
+  std::uint64_t mTicks = 0, mLastPaintTick = 0, mPaints = 0;
   std::string mPending;
   std::chrono::steady_clock::time_point mNextPoll{};
 };

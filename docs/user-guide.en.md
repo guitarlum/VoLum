@@ -30,8 +30,8 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 
 1. **Connect your guitar.** In the standalone app, open Settings (the gear, top right), stay on **SIGNAL** and click **Audio & MIDI devices...**. Pick your audio interface, one mono input for the guitar, and your outputs. In a DAW, put VoLum on a track that records your guitar.
 2. **Play.** VoLum opens on PLAY with five Sounds ready on programs 0 to 4. Click one, or step through them with the arrow keys or a MIDI foot controller.
-3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp in the left list, then a channel and a cab.
-4. **Add pedals and effects.** Click **PRE** for pedals in front of the amp, **POST** for chorus, delay, reverb and tremolo.
+3. **Tweak your sound.** Click the switch at the top right, or press **P**, to open BUILD. The first time, a **Tweak your sound** note points at it. Pick an amp on the scale at the top, then a channel and a cab.
+4. **Add pedals and effects.** Click the switch at the top of a pedal strip. Drag a value below it to adjust the sound.
 5. **Save the tone.** Press **Ctrl+S**, type a name and press Enter. Back in PLAY, **+ Add this sound** puts it on the next free program number.
 
 ## The BUILD Screen
@@ -40,27 +40,27 @@ VoLum is a guitar amp collection for the stage, the studio and the practice desk
 
 BUILD is where you make a tone.
 
-1. **Amp list:** the 15 bundled amps, then your own amps under **CUSTOM**.
+1. **Amp scale:** 15 bundled amps grouped by sound. **All amps** lists full names; **Custom** opens your own collection.
 2. **Amp panel:** the amp you are editing. With Dual Amp on, it splits into **MAIN** and **SUPPORT**.
-3. **Channel and cab row.**
-4. **Knob row:** the knobs of the amp, pedal or effect you selected.
-5. **PRE | AMP | POST strip:** opens one section at a time (or press `1`, `2`, `3`).
+3. **CH and cabs:** choose a channel above the amp knobs and a cab or IR below them.
+4. **Mixer:** all eight pedals stay in signal order below the amp. A lit switch means the pedal is on.
+5. **PRE → AMP → POST:** press `1`, `2`, `3` to move keyboard focus without hiding other controls.
 6. **Master bay (bottom right):** global **MASTER** volume fader (+6 to −40 dB / OFF) over twin live stereo OUT meters, with a **MUTE** button that remembers the fader position (silences the guitar rig while keeping the metronome audible). Double-click snaps back to `0.0 dB` unity; drag with `Shift` or `Ctrl` for fine steps. It is global and never saved inside presets, so switching amps or presets keeps your listening level.
 7. **Toolbar (top right):** PLAY/BUILD switch, tuner, metronome and Settings.
 
-The preset name sits in the middle of the header, with `<` and `>` to step through presets.
+The preset name sits in the middle of the header, with `<` and `>` to step through presets. To save a copy, click **Save as** and type a new name.
 
-**Knobs:** drag or use the mouse wheel. Double-click resets a knob. Pedal and effect knobs stay editable while the pedal is off.
+**Knobs and underlined values:** drag up or down or use the mouse wheel. Double-click to reset. Click once and press `Enter` to type an exact value. You can edit a pedal while it is off.
 
 ### Each Amp Remembers Its Rig
 
 VoLum remembers cab, channel, knobs, PRE pedals, POST effects and Dual Amp separately for every amp. Switch back to an amp and everything is where you left it.
 
-To keep the same pedals or effects while you try different amps, click the **lock** in the PRE or POST header. A **Store** arrow appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
+Click **Keep FX** to carry both PRE and POST across amp changes, or use either section's **lock** separately. A **Store** arrow appears when the locked pedals differ from what this amp has saved; click it to save them to this amp. Unlock to return to the amp's own pedals. Switching to PLAY keeps what you hear: VoLum stores the locked section to the current amp and unlocks.
 
 ## Amps And Cabs
 
-Pick an amp in the left list, or press `Up` / `Down`. A rough guide:
+Click an amp or drag along the scale. Pause to audition an amp, then release on your choice. Use the wheel over the scale or `Up` / `Down` to step through the amps. **A/B** swaps the last two amps you tried. A rough guide:
 
 - **Clean, blues and boutique:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat.
 - **Vintage and classic-rock crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
@@ -79,7 +79,7 @@ All bundled amps, cabs and PRE pedals are NAM A2 captures. If your computer stru
 
 ![VoLum PRE section](user-guide-pre.png)
 
-PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Click **PRE** (or press `1`), click a pedal card, switch it on with its LED (or `Space`; `B` in a plug-in), and set it up in the knob row.
+PRE pedals sit in front of the amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Use each strip's switch and values directly. For keyboard control, click the artwork or press `1` and use `Tab` to select a pedal, then `Space` (`B` in a plug-in) to toggle it.
 
 ### Pitch
 
@@ -100,7 +100,7 @@ Pick **TRANSPOSE** or **OCTAVER** (the default).
 
 ![VoLum PRE pedal capture menu](user-guide-pre-pedal.png)
 
-**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click an empty card to pick a capture; on a filled card, click once to select it and again to change it. Your own pedals appear under **CUSTOM**.
+**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click **+ Capture** or the current capture name to pick a pedal. Your own pedals appear under **CUSTOM**.
 
 Good starting points: Nuke, Bender, Myth or Mash for clean amps, Revival Drive at the edge of breakup, Klon, TS, TS+ or Fatbee for mid and high gain.
 
@@ -110,7 +110,7 @@ The knobs are **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** and **LEVEL**.
 
 ![VoLum POST section](user-guide-post.png)
 
-POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Click **POST** (or press `3`), click an effect card, switch it on with its LED (or `Space`; `B` in a plug-in), then pick a mode and set the knobs. Each mode remembers its own knob settings.
+POST effects sit after the amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Click the mode below the artwork and drag the values beneath it. Each mode remembers its own settings. `3` moves keyboard focus to POST.
 
 ### Chorus
 
@@ -129,8 +129,8 @@ The knobs are **RATE**, **DEPTH**, **TONE**, **WIDTH** (0% is mono) and **MIX**.
 
 Pick **DIGITAL**, **ANALOG** or **REVERSE**. The knobs are **TIME**, **FEEDBACK**, **MIX**, **TONE**, plus **GRIT**, **WEAR** or **BLOOM** for the mode's character.
 
-- **PING-PONG** (Digital and Analog) bounces the repeats between left and right. They sound a little quieter than the plain delay.
-- **TEMPO SYNC** turns **TIME** into a note **DIVISION**: 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
+- **P-P** (Ping-Pong, Digital and Analog only) bounces the repeats between left and right. They sound a little quieter than the plain delay.
+- **Sync** turns **Time** into a note division (**Div**): 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
 
 ### Reverb
 
@@ -158,7 +158,7 @@ Delay and Tremolo share one tempo. In a DAW they follow the song; in the standal
 
 Dual Amp plays two amps at once: **MAIN** and **SUPPORT**.
 
-1. Open the AMP section (`2`).
+1. For keyboard control, focus the amp with `2`.
 2. Click the **Dual Amp** button ("Switch to Dual Amp"), or press `Space` (`B` in a plug-in).
 3. Click the SUPPORT side (**Choose support amp**) and pick the second amp. **(none)** empties it again.
 4. Click MAIN or SUPPORT (or press `Tab`) to choose which amp you edit.
@@ -197,7 +197,7 @@ Every bundled amp comes with one or two read-only Factory presets, 21 in all. Yo
 
 ### Save A Preset
 
-Press **Ctrl+S**:
+Click **Save as** in BUILD or press **Ctrl+S**:
 
 - On a Factory preset or an unnamed rig, the name box suggests **New Preset**, and **Save** creates a new User preset. Factory presets are never overwritten.
 - On one of your User presets, the button reads **Update** and overwrites it. Type a different name and it becomes **Save**, which creates a new preset.
@@ -310,12 +310,12 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 
 ![VoLum custom amp builder](user-guide-custom-amp.png)
 
-1. Click **+** in the **CUSTOM** part of the amp list.
+1. Click **+** beside **Custom** on the right of the amp scale.
 2. Name the amp, choose one of the thirteen animated fractal faces in the scrollable **ART** gallery, and click **+ Add .nam files**.
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
 4. Click **Save amp**.
 
-Use the pen and bin icons in the amp list to edit or delete a custom amp.
+Open **Custom** and use the pen and bin icons to edit or delete an amp. Scroll with the wheel or drag the scrollbar. **Factory** returns to the amp scale.
 
 ### Custom IRs
 
@@ -496,7 +496,7 @@ Keys work when no text box is open.
 
 | Key | Action |
 | --- | --- |
-| `1` / `2` / `3` | Open PRE / AMP / POST |
+| `1` / `2` / `3` | Focus PRE / AMP / POST |
 | `Up` / `Down` | Previous / next amp |
 | `Left` / `Right` | AMP: previous / next channel. PRE and POST: previous / next pedal |
 | `Tab` / `Shift+Tab` | Next / previous pedal; in Dual Amp, MAIN / SUPPORT |

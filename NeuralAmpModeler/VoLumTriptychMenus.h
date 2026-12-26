@@ -102,16 +102,7 @@ public:
       }
 
       const bool selected = item.captureIdx == mSelectedIdx;
-      if (selected)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_SEL_BG, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-        g.DrawRoundRect(VoLumColors::ITEM_SEL_BORDER, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-      }
-      else if (i == mHovered)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_HOVER, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-        g.DrawRoundRect(IColor(20, 200, 162, 78), row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-      }
+      DrawVoLumSelection(g, row.GetVPadded(-1.f), selected, i == mHovered, VoLumSelectionStyle::ListTeal);
       if (item.action != PreMenuAction::None)
       {
         // Import/Manage affordance: teal, left-aligned, no selection dot.
@@ -124,19 +115,20 @@ public:
           GroupColor(item.group).WithOpacity(0.32f), IRECT(row.L, row.T + 4.f, row.L + 4.f, row.B - 4.f), 2.f);
       if (selected)
         g.FillCircle(VoLumColors::TEAL, row.L + 8.f, row.MH(), 3.f);
-      g.DrawText(selected ? text : dimText, item.label.c_str(), IRECT(row.L + 20.f, row.T, row.R, row.B));
+      const auto& font = selected ? text : dimText;
+      const IRECT ink(row.L + 20.f, row.T, row.R - 3.f, row.B);
+      g.DrawText(font, FitTextToWidth(g, font, item.label.c_str(), ink.W()).c_str(), ink);
     }
     g.PathClipRegion();
 
     if (scrollable)
     {
       IRECT track(mRECT.R - sbW - 1.f, mRECT.T + 4.f, mRECT.R - 2.f, mRECT.B - 4.f);
-      g.FillRect(IColor(40, 200, 162, 78), track);
       const float maxScroll = contentH - mRECT.H();
       const float thumbH = std::max(18.f, track.H() * (mRECT.H() / contentH));
       const float t = (maxScroll > 0.f) ? (mScroll / maxScroll) : 0.f;
       const float thumbY = track.T + (track.H() - thumbH) * t;
-      g.FillRect(VoLumColors::GOLD_DIM, IRECT(track.L, thumbY, track.R, thumbY + thumbH));
+      DrawVoLumScrollbar(g, track, IRECT(track.L, thumbY, track.R, thumbY + thumbH));
     }
   }
 

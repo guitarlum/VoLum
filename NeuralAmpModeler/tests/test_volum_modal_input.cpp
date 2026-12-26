@@ -109,8 +109,8 @@ TEST_CASE("P and a mode switch cannot leave a dropdown open over PLAY")
   // P was blocked by the preset menu only, and the mode switch hid only that menu,
   // so the Custom IR dropdown stayed up over PLAY and changed the hidden cab.
   const std::string list = Between(Source("NeuralAmpModeler.h"), "inline constexpr int kVoLumDropdownTags[] = {", "};");
-  for (const char* tag :
-       {"kCtrlTagVoLumPresetMenu", "kCtrlTagVoLumIrMenu", "kCtrlTagVoLumPreCaptureMenu", "kCtrlTagVoLumSupportAmpMenu"})
+  for (const char* tag : {"kCtrlTagVoLumPresetMenu", "kCtrlTagVoLumIrMenu", "kCtrlTagVoLumPreCaptureMenu",
+                          "kCtrlTagVoLumSupportAmpMenu", "kCtrlTagVoLumDialMenu"})
   {
     INFO(tag);
     CHECK(Contains(list, tag));

@@ -142,6 +142,7 @@ public:
   {
     (void)mod;
     const auto pressed = mSecondPress.Press();
+    ClearVoLumKnobSelection(this);
 
     volum::dualamp::LaneState state;
     state.dualActive = mDualAmpActive;
@@ -158,7 +159,12 @@ public:
 
     using volum::dualamp::ClickAction;
     if (decision.action == ClickAction::None)
+    {
+      // The amp remains visible while the keyboard is on a mixer strip.
+      if (!mDualAmpActive && mFocusCallback)
+        mFocusCallback(false);
       return;
+    }
 
     if (decision.action == ClickAction::ToggleDual)
     {
@@ -168,7 +174,7 @@ public:
       return;
     }
 
-    if (decision.nextSupportFocused != mSupportFocused)
+    if (decision.nextSupportFocused != mSupportFocused || decision.action == ClickAction::FocusMain)
     {
       mSupportFocused = decision.nextSupportFocused;
       if (mFocusCallback)
@@ -269,12 +275,8 @@ public:
 private:
   /* ---------- geometry helpers ---------- */
 
-  static constexpr float kChipW = 24.f;
-  static constexpr float kChipH = 16.f;
-  // Sized to share the amp-name title strip's vertical center with the label. 24 px straddles
-  // the 22 px strip (1 px above, 1 px below) so the knob reads as visually centered with the
-  // label text rather than floating in the art area above it.
-  static constexpr float kPanKnobSize = 24.f;
+  static constexpr float kChipW = 82.f;
+  static constexpr float kChipH = 22.f;
 
   // A lane holds an amp when it points at a factory entry or renders a custom
   // partner. Drives both the empty-lane art and the click protocol, so the two
@@ -298,15 +300,7 @@ private:
 
   static IRECT PanKnobSlotInLane(const IRECT& lane)
   {
-    // The amp-name title strip lives at IRECT(lane.L + 8, lane.B - 30, lane.R - 8, lane.B - 8)
-    // (see DrawLane). Center the knob's vertical midpoint on the strip's vertical midpoint so
-    // it visually shares a baseline with the amp-name label. Right edge inset 8 px from the
-    // lane edge.
-    const float rightInset = 8.f;
-    const float stripCenterY = lane.B - 19.f; // (lane.B - 30 + lane.B - 8) / 2
-    const float right = lane.R - rightInset;
-    const float top = stripCenterY - kPanKnobSize * 0.5f;
-    return IRECT(right - kPanKnobSize, top, right, top + kPanKnobSize);
+    return IRECT(lane.MW() - 50.f, lane.B - 58.f, lane.MW() + 50.f, lane.B - 31.f);
   }
 
   static IRECT PolarityToggleSlotInLane(const IRECT& lane)
@@ -326,16 +320,17 @@ private:
     const IRECT chip = DualChipRect();
     const bool active = mDualAmpActive;
     const IColor border = (active || mDualChipHovered) ? accent : VoLumColors::GOLD_DIM;
-    const IColor fill = active ? IColor(mDualChipHovered ? 95 : 70, accent.R, accent.G, accent.B)
-                               : (mDualChipHovered ? IColor(34, accent.R, accent.G, accent.B) : IColor(0, 0, 0, 0));
-    g.FillRect(fill, chip);
+    g.FillRect(VoLumColors::HERO_BG.WithOpacity(.88f), chip);
+    DrawVoLumSelection(g, chip, active, mDualChipHovered, VoLumSelectionStyle::Brass);
     g.DrawRect(border, chip, nullptr, mDualChipHovered ? 1.4f : 1.f);
     const float cy = chip.MH();
     const float h = 8.f;
     const float w = 4.f;
-    const float gx = chip.MW();
+    const float gx = chip.L + 12.f;
     g.DrawRect(border, IRECT(gx - w - 1.f, cy - h / 2.f, gx - 1.f, cy + h / 2.f));
     g.DrawRect(border, IRECT(gx + 1.f, cy - h / 2.f, gx + 1.f + w, cy + h / 2.f));
+    g.DrawText(IText(12.f, SelectionInkColor(VoLumSelectionStyle::Brass, active), "Josefin-Bold"), "Dual Amp",
+               chip.GetReducedFromLeft(17.f));
   }
 
   // Empty-state placeholder for an unselected support amp: large "+" plus a hint, no fractal.
@@ -368,7 +363,7 @@ private:
     DrawCornerAccent(g, mRECT.L + m, mRECT.B - m, cs, false, true, VoLumColors::HERO_CORNER);
     DrawCornerAccent(g, mRECT.R - m, mRECT.B - m, cs, true, true, VoLumColors::HERO_CORNER);
 
-    const IRECT artRect = mRECT.GetPadded(-6.f, -6.f, -6.f, -6.f);
+    const IRECT artRect = mRECT.GetPadded(-6.f, -6.f, -6.f, -33.f);
     if (!g.CheckLayer(mMonoArtLayer) || mCachedMonoAmpIdx != mAmpIdx)
     {
       g.StartLayer(this, artRect);
@@ -396,7 +391,7 @@ private:
     DrawCornerAccent(g, r.R - 6.f, r.B - 6.f, 12.f, true, true, focused ? accent : VoLumColors::HERO_CORNER);
 
     // Fractal (or empty-state placeholder) clipped above the title strip.
-    const IRECT artRect = r.GetPadded(-10.f, -28.f, -10.f, -38.f);
+    const IRECT artRect = r.GetPadded(-10.f, -28.f, -10.f, empty ? -38.f : -59.f);
     const bool mainLane = std::strcmp(role, "MAIN") == 0;
     ILayerPtr& layer = mainLane ? mMainArtLayer : mSupportArtLayer;
     int& cachedAmpIdx = mainLane ? mCachedMainAmpIdx : mCachedSupportAmpIdx;
@@ -425,10 +420,9 @@ private:
     g.FillRect(IColor(190, 12, 12, 18), titleStrip);
     g.DrawText(IText(10.f, accent, "Josefin-Bold", EAlign::Near, EVAlign::Middle), role,
                IRECT(r.L + 12.f, r.T + 8.f, r.R - 12.f, r.T + 24.f));
-    // The PAN knob sits on the right of this strip. Fit and draw the name in
-    // the space to its left so a long name is not painted under the knob.
-    const IRECT nameR(titleStrip.L, titleStrip.T, titleStrip.R - kPanKnobSize - 4.f, titleStrip.B);
-    const IText nameText(12.f, VoLumColors::TEXT_BRIGHT, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    // The pan rail has its own row, leaving the full lane width for long names.
+    const IRECT nameR = titleStrip;
+    const IText nameText(13.f, accent, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
     const std::string fitted = FitTextToWidth(g, nameText, name, nameR.W() - 6.f);
     g.DrawText(nameText, fitted.c_str(), nameR);
   }
@@ -465,7 +459,7 @@ private:
     const float mid = mRECT.MW();
     const IRECT left(mRECT.L, mRECT.T, mid - gap / 2.f, mRECT.B);
     const IRECT right(mid + gap / 2.f, mRECT.T, mRECT.R, mRECT.B);
-    DrawLane(g, left, mAmpIdx, "MAIN", mName.c_str(), !mSupportFocused, VoLumColors::AMBER,
+    DrawLane(g, left, mAmpIdx, "MAIN", mName.c_str(), !mSupportFocused, VoLumColors::GOLD,
              /*drawChip=*/true, /*empty=*/false);
     const bool hasFactorySupport = mSupportAmpIdx >= 0 && mSupportAmpIdx < volum::kAmpCount;
     const bool hasSupport = HasSupportAmp();

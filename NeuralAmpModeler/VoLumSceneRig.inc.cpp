@@ -198,7 +198,7 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   const int captureCount = std::max(1, _VolumGetPreCaptureCount());
   std::vector<VoLumPreCaptureMenuItem> items;
   items.reserve(static_cast<size_t>(captureCount + 4));
-  items.push_back({_VolumGetPreCaptureLabel(0), 0, false, volum::PrePedalCaptureGroup::None});
+  items.push_back({"(none) - Empty slot", 0, false, volum::PrePedalCaptureGroup::None});
   volum::PrePedalCaptureGroup lastGroup = volum::PrePedalCaptureGroup::None;
   for (int i = 1; i < captureCount; ++i)
   {
@@ -230,7 +230,7 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   // Unclamped so a custom-pedal selection (index >= kCustomPedalIndexBase) marks
   // the right row instead of a factory row.
   const int selected = GetParam(captureParam)->Int();
-  const float menuW = std::max(anchorRect.W() * 0.88f, 180.f);
+  const float menuW = std::max(anchorRect.W(), 216.f);
   const float fullH = VoLumPreCaptureMenuControl::MenuHeight(items);
   // Cap the menu to the window: drop below the anchor when it fits, otherwise
   // grow upward, and finally cap to the usable window height so a long imported
@@ -238,19 +238,30 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   const IRECT uiBounds = GetUI()->GetBounds();
   const float top = anchorRect.B + 6.f;
   const float spaceBelow = uiBounds.B - 6.f - top;
-  const float maxOnScreen = uiBounds.H() - 12.f;
+  // The preset bar is above this menu in the control stack.
+  const float topLimit = uiBounds.T + volum::kHeaderPlateH + 6.f;
+  const float maxOnScreen = uiBounds.B - 6.f - topLimit;
   float menuT, menuH;
   if (fullH <= spaceBelow)
   {
     menuT = top;
     menuH = fullH;
   }
+  else if (fullH <= anchorRect.T - topLimit - 6.f)
+  {
+    menuH = fullH;
+    menuT = anchorRect.T - 6.f - menuH;
+  }
   else
   {
     menuH = std::min(fullH, maxOnScreen);
-    menuT = std::max(uiBounds.T + 6.f, uiBounds.B - 6.f - menuH);
+    menuT = std::max(topLimit, uiBounds.B - 6.f - menuH);
   }
-  const IRECT menuRect(anchorRect.L, menuT, anchorRect.L + menuW, menuT + menuH);
+  // With a long library the menu can span the whole window. Leave the
+  // capture button reachable for a second press to dismiss the picker.
+  const bool overlaps = menuT < anchorRect.B && menuT + menuH > anchorRect.T;
+  const float left = overlaps ? anchorRect.R + 5.f : anchorRect.L;
+  const IRECT menuRect(left, menuT, left + menuW, menuT + menuH);
 
   menu->SetTargetAndDrawRECTs(menuRect);
   menu->SetItems(slot, items, selected);
@@ -317,7 +328,7 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
     return;
   auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage)->As<VoLumHeroImageControl>();
   auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText)->As<VoLumSubRowTextControl>();
-  if (nameCtrl && mVolumExpandedSection == EVoLumSection::AMP)
+  if (nameCtrl)
     nameCtrl->SetName(volum::kAmps[ampIdx].displayName, true);
   if (heroCtrl)
   {
@@ -341,16 +352,9 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
 
   if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
   {
-    auto* trip = tripCtrl->As<VoLumTriptychControl>();
-    const bool preActive =
-      GetParam(kPreCompActive)->Bool() || GetParam(kPreNam1Active)->Bool() || GetParam(kPreNam2Active)->Bool();
-    trip->SetState(preActive, GetParam(kDelayActive)->Value() || GetParam(kReverbActive)->Value(), ampIdx,
-                   volum::kAmps[ampIdx].displayName,
-                   _VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), "NAM 1"),
-                   _VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), "NAM 2"));
     mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
     mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
-    trip->SetDirty(false);
+    tripCtrl->SetDirty(false);
   }
 }
 
@@ -387,8 +391,7 @@ void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
     hero->SetName(names[(size_t)customIdx].c_str());
   }
   if (auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
-    if (mVolumExpandedSection == EVoLumSection::AMP)
-      nameCtrl->As<VoLumSubRowTextControl>()->SetName(names[(size_t)customIdx].c_str(), true);
+    nameCtrl->As<VoLumSubRowTextControl>()->SetName(names[(size_t)customIdx].c_str(), true);
   _VolumRefreshPresetBar(); // this custom amp's preset bank
   if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
     al->As<VoLumAmpListControl>()->SetCustomSelected(customIdx);

@@ -1,0 +1,167 @@
+#pragma once
+
+// BUILD geometry and navigation in logical pixels. Catalogue indices are stable;
+// the tuning scale is a presentation permutation, never a new preset index.
+#include "VoLumKeyboardModel.h"
+#include "VoLumTriptychLayout.h"
+
+#include <algorithm>
+#include <array>
+
+namespace volum::dial
+{
+using triptych_layout::Card;
+using triptych_layout::Rect;
+using triptych_layout::Row;
+using triptych_layout::Strip;
+using Focus = EVoLumEffectFocus;
+
+struct Station
+{
+  int amp;
+  const char* name;
+  const char* voice;
+};
+
+inline constexpr std::array<Station, 15> kStations{{{12, "Sebago", "Glassy pedal platform"},
+                                                    {14, "Sunset", "Warm blues, soft breakup"},
+                                                    {1, "Mini Cat", "Chime at the edge"},
+                                                    {0, "Ampete", "American or British"},
+                                                    {11, "ORS100", "Loose vintage growl"},
+                                                    {10, "OD120", "Woolly overdrive"},
+                                                    {8, "JMP", "Open British grind"},
+                                                    {7, "2204", "Barking mids"},
+                                                    {9, "JVM", "Compressed roar"},
+                                                    {5, "TriAmp", "Bright, wide rhythm"},
+                                                    {2, "XL 2", "Singing upper mids"},
+                                                    {4, "Fryette", "Dry, percussive bite"},
+                                                    {13, "SLO100", "Liquid lead sustain"},
+                                                    {3, "Herbert", "Heavy lows, tight attack"},
+                                                    {6, "Prom.", "Modern saturation"}}};
+inline constexpr int kCount = static_cast<int>(kStations.size());
+inline int Position(int amp)
+{
+  for (int i = 0; i < kCount; ++i)
+    if (kStations[i].amp == amp)
+      return i;
+  return -1;
+}
+inline int Step(int amp, int custom, int customCount, int direction)
+{
+  const int n = kCount + customCount;
+  const int current = custom >= 0 && custom < customCount ? kCount + custom : Position(amp);
+  const int pos = (current + direction + n) % n;
+  return pos < kCount ? kStations[pos].amp : pos;
+}
+inline Rect StationRect(int i)
+{
+  const float l = 19.f + 50.f * i;
+  return {l, 75.f, l + 50.f, 141.f};
+}
+inline int StationAt(float x, float y)
+{
+  if (x < StationRect(0).L || x >= StationRect(kCount - 1).R || y < 75.f || y >= 141.f)
+    return -1;
+  return static_cast<int>((x - 19.f) / 50.f);
+}
+
+// A fast pass over intermediate stations costs no model loads. Pausing auditions
+// the last crossed station, releasing commits it even before the dwell expires.
+struct Sweep
+{
+  int pending = -1;
+  double due = 0.;
+  void Cross(int station, double nowMs)
+  {
+    if (station >= 0 && pending != station)
+    {
+      pending = station;
+      due = nowMs + 85.;
+    }
+  }
+  int Take(double nowMs, bool release)
+  {
+    if (!release && nowMs < due)
+      return -1;
+    const int result = pending;
+    pending = -1;
+    return result;
+  }
+};
+inline constexpr int kColumns = 4;
+inline constexpr float kShelfTop = 82.f, kShelfBottom = 142.f, kRowHeight = 30.f;
+inline float ShelfHeight(int count)
+{
+  return ((count + kColumns - 1) / kColumns) * kRowHeight;
+}
+inline Rect ShelfCell(int index, float scroll)
+{
+  const float x = 19.f + (index % kColumns) * 214.f;
+  const float y = kShelfTop + (index / kColumns) * kRowHeight - scroll;
+  return {x, y, x + 210.f, y + 28.f};
+}
+inline int ShelfAt(float x, float y, float scroll, int count)
+{
+  if (x < 19.f || x >= 875.f || y < kShelfTop || y >= kShelfBottom)
+    return -1;
+  const int row = static_cast<int>((y - kShelfTop + scroll) / kRowHeight);
+  const int i = row * kColumns + static_cast<int>((x - 19.f) / 214.f);
+  const auto cell = ShelfCell(i, scroll);
+  return i < count && x < cell.R && y < cell.B ? i : -1;
+}
+
+inline constexpr std::array<Focus, 8> kOrder = {Focus::PITCH,  Focus::COMP,  Focus::PRE_NAM1, Focus::PRE_NAM2,
+                                                Focus::CHORUS, Focus::DELAY, Focus::REVERB,   Focus::TREMOLO};
+inline constexpr std::array<int, 8> kPower = {kPrePitchActive, kPreCompActive, kPreNam1Active, kPreNam2Active,
+                                              kChorusActive,   kDelayActive,   kReverbActive,  kTremoloActive};
+inline constexpr std::array<const char*, 8> kNames = {
+  "Pitch", "Comp", "NAM 1", "NAM 2", "Chorus", "Delay", "Reverb", "Tremolo"};
+inline int Index(Focus focus)
+{
+  for (int i = 0; i < 8; ++i)
+    if (kOrder[i] == focus)
+      return i;
+  return -1;
+}
+inline Focus FocusForParam(int param)
+{
+  using namespace keyboard;
+  const auto has = [param](const auto& params) {
+    return std::find(params.begin(), params.end(), param) != params.end();
+  };
+  if (has(kPitchTransposeParams) || has(kPitchOctaverParams))
+    return Focus::PITCH;
+  if (has(kCompParams))
+    return Focus::COMP;
+  if (has(kPreNam1Params))
+    return Focus::PRE_NAM1;
+  if (has(kPreNam2Params))
+    return Focus::PRE_NAM2;
+  if (has(kChorusParams))
+    return Focus::CHORUS;
+  if (has(kDelayParams))
+    return Focus::DELAY;
+  if (has(kOktaverbParams))
+    return Focus::REVERB;
+  if (has(kTremoloHarmonicParams))
+    return Focus::TREMOLO;
+  return Focus::AMP;
+}
+inline Focus Adjacent(Focus focus, int step)
+{
+  const int i = Index(focus);
+  if (i < 0)
+    return Focus::AMP;
+  return kOrder[(i / 4) * 4 + (i + 4 + step) % 4];
+}
+inline bool KeepBoth(bool pre, bool post)
+{
+  return !(pre && post);
+}
+inline int ChannelAt(float x, int count)
+{
+  if (count < 1 || count > 6 || x < 420.f || x >= 420.f + count * 28.f)
+    return -1;
+  return static_cast<int>((x - 420.f) / 28.f);
+}
+} // namespace volum::dial

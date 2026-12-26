@@ -50,6 +50,7 @@
 #include "VoLumControls.h"
 #include "VoLumMasterFaderControl.h"
 #include "VoLumCustomUi.h"
+#include "VoLumAttachMixer.h"
 #include "VoLumCustomNamImport.h"
 #include "VoLumPlaySurface.h"
 #include "VoLumPackOverlay.h"
@@ -196,6 +197,23 @@ public:
 
   // Parent OnRescale would try to rescale a null bitmap — skip it for this transparent knob.
   void OnRescale() override {}
+
+  void OnResize() override
+  {
+    SetTargetRECT(mRECT);
+    mWidgetBounds = mRECT.GetCentredInside(26.f, 26.f);
+    SetDirty(false);
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    const int pan = static_cast<int>(std::round((GetValue() * 2. - 1.) * 100.));
+    const std::string value = pan == 0 ? "C" : (pan < 0 ? "L" : "R") + std::to_string(std::abs(pan));
+    const IText text(11.5f, GetColor(kX1), "Josefin-Bold");
+    g.DrawText(text, "PAN", mRECT.GetFromLeft(35.f));
+    g.DrawText(text, value.c_str(), mRECT.GetFromRight(35.f));
+    DrawWidget(g);
+  }
 
   void DrawWidget(IGraphics& g) override
   {
@@ -1002,6 +1020,16 @@ void NeuralAmpModeler::OnIdle()
   mLatencyRequests.Service(
     [this] { return _ReportedLatencySamples(); }, [this](int latency) { _ApplyReportedLatency(latency); });
   _VolumReanchorCustomMain();
+  if (auto* ui = GetUI())
+  {
+    // The shared text control hides its bounds on commit/cancel but leaves its
+    // cursor timer alive. Stop it only after editing, including outside clicks.
+    if (auto* entry = ui->GetTextEntryControl(); entry && !entry->EditInProgress())
+      entry->SetAnimation(nullptr);
+    if (mVolumUiMode == volum::UiMode::Build)
+      if (auto* scale = ui->GetControlWithTag(kCtrlTagVoLumAmpList))
+        scale->As<VoLumAmpListControl>()->CommitSweep();
+  }
   if (mVolumUiMode == volum::UiMode::Play)
   {
     _VolumRefreshPlaySurface();
@@ -1098,6 +1126,16 @@ void NeuralAmpModeler::OnIdle()
           VOLUM_LOG("model", "MAIN load FAILED: capture file missing " + fileToLoad);
           mVolumIsLoading.store(false);
           fileToLoad.clear();
+        }
+        else if (auto* ui = GetUI(); ui && mVolumUiMode == volum::UiMode::Build)
+        {
+          if (auto* scale = ui->GetControlWithTag(kCtrlTagVoLumAmpList);
+              scale && !scale->As<VoLumAmpListControl>()->CanPreview(volum::content::PathFromUtf8(fileToLoad)))
+          {
+            mVolumMainLoadError = "LOAD FAILED - invalid custom capture";
+            VOLUM_LOG("model", "BUILD preview rejected invalid capture " + fileToLoad);
+            fileToLoad.clear();
+          }
         }
       }
 

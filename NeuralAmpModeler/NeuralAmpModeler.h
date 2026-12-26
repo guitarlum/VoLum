@@ -149,13 +149,15 @@ enum ECtrlTags
   kCtrlTagVoLumNameDialog,
   kCtrlTagVoLumMasterFader,
   kCtrlTagVoLumPlayMasterFader,
+  kCtrlTagVoLumDialMenu,
+  kCtrlTagVoLumDialActions,
   kNumCtrlTags
 };
 
 // Every anchored dropdown. Whatever opens, closes or checks "a dropdown" walks
 // this list; a copy that missed one left the IR menu clickable over PLAY.
-inline constexpr int kVoLumDropdownTags[] = {
-  kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu, kCtrlTagVoLumSupportAmpMenu};
+inline constexpr int kVoLumDropdownTags[] = {kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu,
+                                             kCtrlTagVoLumSupportAmpMenu, kCtrlTagVoLumDialMenu};
 
 enum EMsgTags
 {
@@ -640,19 +642,6 @@ private:
   std::array<int, 10> mVolumLastKeyboardKnobByTarget = {
     iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter,
     iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter};
-  // Reverb sub-mode pill is currently shown for Oktaverb only.
-  // Delay AGE knob label and knob/value controls swap per mode (GRIT/WEAR/AGE/BLOOM) and
-  // pick up a per-mode tooltip explaining what the knob actually does in that mode.
-  // All pointers are non-owning views into the IGraphics tree; nullptr until UI is attached.
-  class VoLumSubModePillControl* mVolumReverbSubModePill = nullptr;
-  class VoLumKnobLabelControl* mVolumDelayAgeLabel = nullptr;
-  iplug::igraphics::IControl* mVolumDelayAgeKnob = nullptr;
-  iplug::igraphics::IControl* mVolumDelayAgeValue = nullptr;
-  // Tremolo tempo-sync DIVISION stepper (shown in the RATE slot when Sync is on).
-  // Non-owning view; refreshed from kTremoloDivision in _UpdateVoLumLayout.
-  class VoLumChannelStepControl* mVolumTremoloDivStep = nullptr;
-  // Delay tempo-sync DIVISION stepper (shown in the TIME slot when Sync is on).
-  class VoLumChannelStepControl* mVolumDelayDivStep = nullptr;
   std::vector<std::string> mVolumChannelFiles;
   std::vector<std::string> mVolumChannelLabels;
   std::vector<std::string> mVolumSupportChannelFiles;

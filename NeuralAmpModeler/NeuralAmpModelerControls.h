@@ -227,7 +227,7 @@ public:
     const bool increase = steps > 0;
     const int count = increase ? steps : -steps;
     for (int i = 0; i < count; ++i)
-      Nudge(increase, mod.S);
+      Nudge(increase, mod.S || mod.C);
   }
 
   void OnRescale() override { mBitmap = GetUI()->GetScaledBitmap(mBitmap); }

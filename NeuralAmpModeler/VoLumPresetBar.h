@@ -124,27 +124,18 @@ public:
     // No caret / no "PRESET" caption: only the two cycle arrows reserve side
     // space. Empty -> "No Preset". Clean -> name. Dirty -> "<name> (unsaved)".
     const IRECT mid = mRECT.GetReducedFromLeft(22.f).GetReducedFromRight(22.f);
-    std::string label;
-    IColor col;
-    if (mEmpty || mName.empty())
-    {
-      label = mDirtyEdit ? "No Preset  (unsaved)" : "No Preset";
-      col = mDirtyEdit ? VoLumColors::AMBER : VoLumColors::CREAM_DIM;
-    }
-    else if (mDirtyEdit)
-    {
-      label = mName + "  (unsaved)";
-      col = VoLumColors::AMBER;
-    }
-    else
-    {
-      label = mName;
-      col = VoLumColors::TEXT_BRIGHT;
-    }
-    // Clip to the centre area so a long name can never spill over the arrows.
+    const bool empty = mEmpty || mName.empty();
+    const IColor col = mDirtyEdit ? VoLumColors::AMBER : empty ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT;
+    const IText text(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
     const IRECT nameR = mid.GetPadded(-2.f, 0.f, -2.f, 0.f);
+    const char* suffix = mDirtyEdit ? "  (unsaved)" : "";
+    IRECT measured;
+    if (mDirtyEdit)
+      g.MeasureText(text, suffix, measured);
+    const std::string label =
+      FitTextToWidth(g, text, empty ? "No Preset" : mName.c_str(), nameR.W() - measured.W() - 2.f) + suffix;
     g.PathClipRegion(nameR);
-    g.DrawText(IText(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label.c_str(), nameR);
+    g.DrawText(text, label.c_str(), nameR);
     g.PathClipRegion();
   }
 

@@ -1,666 +1,398 @@
 #pragma once
 
-// VoLum left-sidebar amp picker (VoLumAmpListControl).
-//
-// Vertically scrollable list of the bundled amp profiles with cached SVG icons,
-// hover lift, and click-to-select dispatch back to the plugin. Below the
-// factory amps it renders a CUSTOM section (1.2.0): an "+ CUSTOM" affordance
-// when empty, or a "CUSTOM" header with a + button plus one row per custom amp
-// (each with edit/delete affordances). Selecting a custom amp dispatches via a
-// separate callback so the factory load path stays untouched.
-//
-// Source-string lock for the layer-cache idiom (`if (!g.CheckLayer(mIconLayers[i]))`)
-// lives in test_volum_ui_regressions.cpp and reads this file.
-
-#include "VoLumAmpListScroll.h"
+// Station scale and custom shelf share the same amp selection callbacks. The
+// shelf scrolls independently; changing banks never changes the sounding rig.
+#include "VoLumDialTone.h"
+#include "VoLumCapturePreview.h"
 #include "VoLumColorHelpers.h"
 #include "VoLumCustomContentApi.h"
 #include "VoLumFractalArt.h"
 #include "VoLumSecondPress.h"
-
-#include <algorithm>
-#include <array>
-#include <cstdlib>
+#include <chrono>
 #include <functional>
-#include <string>
 #include <vector>
 
 class VoLumAmpListControl : public IControl
 {
 public:
-  using SelectionCallback = std::function<void(int ampIdx)>;
-  using CustomSelectCallback = std::function<void(int customIdx)>;
-  using CustomActionCallback = std::function<void(int customIdx)>;
-  using AddCallback = std::function<void()>;
-
-  VoLumAmpListControl(const IRECT& bounds, int numAmps, const char** ampNames, const char** ampAbbrs,
-                      SelectionCallback cb)
+  using SelectionCallback = std::function<void(int)>;
+  using Action = std::function<void()>;
+  VoLumAmpListControl(const IRECT& bounds, SelectionCallback select, Action library)
   : IControl(bounds)
-  , mNumAmps(numAmps)
-  , mCallback(cb)
+  , mCallback(std::move(select))
+  , mLibrary(std::move(library))
   {
-    for (int i = 0; i < numAmps; i++)
-    {
-      mAmpNames.push_back(ampNames[i]);
-      mAmpAbbrs.push_back(ampAbbrs[i]);
-    }
+    static_assert(volum::dial::kCount == volum::kAmpCount, "Every amp needs a station");
   }
 
   void SetCustomAmps(const std::vector<std::string>& names, const std::vector<int>& arts = {})
   {
     mCustomNames = names;
     mCustomArts = arts;
-    mCustomArts.resize(mCustomNames.size(), 0); // keep lockstep even if arts omitted
+    mCustomArts.resize(names.size(), 0);
+    Scroll(mScrollOffset);
     SetDirty(false);
   }
-
-  void SetCustomCallbacks(CustomSelectCallback sel, AddCallback add, CustomActionCallback edit,
-                          CustomActionCallback del)
+  void SetCustomCallbacks(SelectionCallback sel, Action add, SelectionCallback edit, SelectionCallback del)
   {
     mCustomSelectCb = std::move(sel);
     mCustomAddCb = std::move(add);
     mCustomEditCb = std::move(edit);
     mCustomDeleteCb = std::move(del);
   }
-
-  // -1 => a factory amp is the active selection.
   void SetCustomSelected(int idx)
   {
+    mSweep = {};
     mCustomSelected = idx;
-    ScrollToRevealCustom(idx);
+    if (idx >= 0)
+    {
+      const auto row = volum::dial::ShelfCell(idx, mScrollOffset);
+      if (row.T < volum::dial::kShelfTop)
+        Scroll(mScrollOffset + row.T - volum::dial::kShelfTop);
+      if (row.B > volum::dial::kShelfBottom)
+        Scroll(mScrollOffset + row.B - volum::dial::kShelfBottom + 2.f);
+    }
     SetDirty(false);
   }
-
+  void SetSelected(int idx)
+  {
+    // A restored project or MIDI recall supersedes any pending pointer dwell.
+    mSweep = {};
+    mSelected = idx;
+    mCustomSelected = -1;
+    SetDirty(false);
+  }
+  int GetSelected() const { return mSelected; }
   int GetCustomSelected() const { return mCustomSelected; }
-  int GetCustomCount() const { return (int)mCustomNames.size(); }
+  int GetCustomCount() const { return static_cast<int>(mCustomNames.size()); }
+  bool CanPreview(const std::filesystem::path& file) { return mPreview.Readable(file); }
 
+  void Select(int code)
+  {
+    using namespace volum::dial;
+    const int current = mCustomSelected < 0 ? mSelected : kCount + mCustomSelected;
+    if (code < 0 || code >= kCount + GetCustomCount())
+      return;
+    ClearVoLumKnobSelection(this);
+    if (code != current)
+    {
+      mPrevious = mSelected;
+      mPreviousCustom = mCustomSelected < 0 ? "" : volum::custom::CustomAmpIdAt(mCustomSelected);
+      if (code < kCount)
+        mCallback(code);
+      else
+        mCustomSelectCb(code - kCount);
+    }
+    mShelf = false;
+    SetDirty(false);
+    if (auto* ui = GetUI())
+      if (auto* bar = ui->GetControlWithTag(kCtrlTagVoLumDialActions))
+        bar->SetDirty(false);
+  }
+  void Step(int dir)
+  {
+    const int next = volum::dial::Step(mSelected, mCustomSelected, GetCustomCount(), dir);
+    Select(next);
+    mShelf = next >= volum::dial::kCount;
+  }
+  int Previous() const
+  {
+    const int i = mPreviousCustom.empty() ? -1 : volum::custom::CustomAmpIndexById(mPreviousCustom);
+    return i >= 0 ? volum::dial::kCount + i : mPrevious;
+  }
+  std::string PreviousName() const
+  {
+    const int p = Previous(), idx = p - volum::dial::kCount;
+    if (idx >= 0 && idx < GetCustomCount())
+      return mCustomNames[idx];
+    const int station = volum::dial::Position(p);
+    return station < 0 ? "" : volum::dial::kStations[station].name;
+  }
+  void CommitSweep(bool release = false)
+  {
+    if (mSweep.pending < 0)
+      return;
+    const int pos = mSweep.Take(Now(), release);
+    if (pos >= 0)
+      Select(volum::dial::kStations[pos].amp);
+  }
   void Draw(IGraphics& g) override
   {
-    const float itemH = ItemHeight();
-    const float iconSize = 22.f;
-    const float pad = 8.f;
-    const float contentH = ContentHeight();
-    const bool scrollable = Scrollable();
-    const float scrollbarW = scrollable ? kScrollbarW : 0.f;
-    const float rowR = RowRight();
-
-    ClampScroll();
-
-    if ((int)mIconLayers.size() != mNumAmps)
-      mIconLayers.resize(mNumAmps);
-
-    // First pass: ensure all visible icon layers are built. StartLayer/EndLayer
-    // mutates the clip region, so do this before clipping the row drawing pass.
-    for (int i = 0; i < mNumAmps; i++)
-    {
-      const float top = mRECT.T + i * itemH - mScrollOffset;
-      const float bot = top + itemH;
-      if (bot < mRECT.T - 1.f || top > mRECT.B + 1.f)
-        continue;
-
-      IRECT row(mRECT.L, top, rowR, bot);
-      IRECT paddedRow = row.GetPadded(-2.f, -0.5f, -2.f, -0.5f);
-      IRECT iconArea(paddedRow.L + pad, paddedRow.MH() - iconSize / 2.f, paddedRow.L + pad + iconSize,
-                     paddedRow.MH() + iconSize / 2.f);
-
-      if (!g.CheckLayer(mIconLayers[i]))
-      {
-        g.StartLayer(this, iconArea);
-        IColor thmBright(200, 120, 210, 220);
-        IColor thmDim(100, 100, 180, 200);
-        DrawMiniFractal(g, iconArea, i, thmBright, thmDim);
-        mIconLayers[i] = g.EndLayer();
-      }
-    }
-
-    // Build the 4 custom-amp art thumbnails once (cached, blitted per custom row)
-    // while the clip region is still full, like the factory icons above.
-    if (!mCustomNames.empty())
-    {
-      const IRECT artBuildR(mRECT.L, mRECT.T, mRECT.L + 22.f, mRECT.T + 22.f);
-      for (int a = 0; a < (int)mCustomArtLayers.size(); a++)
-        if (!g.CheckLayer(mCustomArtLayers[a]))
-        {
-          g.StartLayer(this, artBuildR);
-          DrawCustomAmpArt(g, artBuildR, a);
-          mCustomArtLayers[a] = g.EndLayer();
-        }
-    }
-
-    g.PathClipRegion(mRECT);
-
-    // Factory amp rows
-    for (int i = 0; i < mNumAmps; i++)
-    {
-      const float top = mRECT.T + i * itemH - mScrollOffset;
-      const float bot = top + itemH;
-      if (bot < mRECT.T - 1.f || top > mRECT.B + 1.f)
-        continue;
-
-      IRECT row(mRECT.L, top, rowR, bot);
-      IRECT paddedRow = row.GetPadded(-2.f, -0.5f, -2.f, -0.5f);
-
-      const bool selected = (i == mSelected) && (mCustomSelected < 0);
-      if (selected)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_SEL_BG, paddedRow, 4.f);
-        g.DrawRoundRect(VoLumColors::ITEM_SEL_BORDER, paddedRow, 4.f);
-        g.FillRect(VoLumColors::GOLD, IRECT(paddedRow.L, paddedRow.T + 3.f, paddedRow.L + 2.5f, paddedRow.B - 3.f));
-      }
-      else if (i == mHovered && mHoveredDomain == EDomain::Factory)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_HOVER, paddedRow, 4.f);
-      }
-
-      IRECT iconArea(paddedRow.L + pad, paddedRow.MH() - iconSize / 2.f, paddedRow.L + pad + iconSize,
-                     paddedRow.MH() + iconSize / 2.f);
-
-      g.DrawRect(IColor(selected ? 80 : 58, 120, 195, 210), iconArea);
-      // Blit the cached thumbnail at the row's CURRENT position. Use
-      // DrawFittedLayer (not DrawFittedBitmap): it translates to iconArea.L/T so
-      // the thumbnail still tracks the scroll, AND it scales by the layer's
-      // LOGICAL bounds rather than the cached bitmap's pixel width. The pixel
-      // width changes when the layer is rebuilt at a new draw scale on window
-      // resize, which made DrawFittedBitmap render the icon at its original
-      // (small) size while the rest of the UI scaled up. (item: thumbnails
-      // don't scale on resize.)
-      if (mIconLayers[i] && g.CheckLayer(mIconLayers[i]))
-        g.DrawFittedLayer(mIconLayers[i], iconArea, nullptr);
-
-      // Keep the name inside the selection highlight (paddedRow) and clear of
-      // the scrollbar gutter. The sidebar is narrow, so auto-shrink long names
-      // a point or two (down to a floor) instead of hard-clipping mid-word;
-      // clip is only a final guard.
-      // Josefin-Bold reserves a tall descender slot, so EVAlign::Middle parks
-      // the (mostly descenderless) amp names ~1px high of the icon's optical
-      // center. Nudge the label box down to line the text up with the art.
-      IRECT nameArea =
-        paddedRow.GetReducedFromLeft(pad + iconSize + 8.f).GetReducedFromRight(6.f).GetVShifted(kLabelVNudge);
-      IColor nameCol = selected ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED;
-      float nameFont = 13.f;
-      for (; nameFont > 10.5f; nameFont -= 0.5f)
-      {
-        IText measureTxt(nameFont, nameCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-        IRECT measured;
-        g.MeasureText(measureTxt, mAmpNames[i].c_str(), measured);
-        if (measured.W() <= nameArea.W())
-          break;
-      }
-      IText nameText(nameFont, nameCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-      g.PathClipRegion(nameArea);
-      g.DrawText(nameText, mAmpNames[i].c_str(), nameArea);
-      g.PathClipRegion(mRECT); // restore the list clip for following rows
-    }
-
-    DrawCustomSection(g, itemH, rowR);
-
-    g.PathClipRegion();
-
-    if (scrollable)
-      DrawScrollbar(g, contentH, scrollbarW);
+    FillVGradient(g, mRECT, VoLumColors::PANEL_TOP, VoLumColors::PANEL_BOT);
+    g.DrawRect(VoLumColors::FRAME, mRECT);
+    DrawCornerAccent(g, mRECT.L + 4, mRECT.T + 4, 7, false, false);
+    DrawCornerAccent(g, mRECT.R - 4, mRECT.B - 4, 7, true, true);
+    if (mShelf)
+      DrawShelf(g);
+    else
+      DrawScale(g);
   }
-
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
-  {
-    (void)mod;
-    const auto pressed = mSecondPress.Press();
-    ClearVoLumKnobSelection(this);
-
-    // Scrollbar first: a forgiving grab zone covers the gutter + visible bar so
-    // the thin bar is easy to hit. Dragging the thumb scrolls; clicking the
-    // track jumps the thumb to the cursor.
-    const float contentH = ContentHeight();
-    if (Scrollable() && x >= RowRight())
-    {
-      IRECT track, thumb;
-      ScrollbarGeometry(contentH, track, thumb);
-      if (y >= thumb.T && y <= thumb.B)
-        mDragGrabDY = y - thumb.T; // grab the thumb where clicked
-      else
-        mDragGrabDY = thumb.H() * 0.5f; // track click -> center thumb on cursor
-      mDraggingScrollbar = true;
-      ScrollThumbTo(y, track, thumb.H(), contentH);
-      SetDirty(false);
-      return;
-    }
-
-    const Hit hit = HitTest(x, y);
-    switch (hit.zone)
-    {
-      case EZone::Factory:
-        mSelected = hit.idx;
-        mCustomSelected = -1;
-        if (mCallback)
-          mCallback(hit.idx);
-        ScrollToRevealFactory(hit.idx);
-        SetDirty(false);
-        break;
-      case EZone::CustomAdd:
-        if (mCustomAddCb)
-          mCustomAddCb();
-        break;
-      case EZone::CustomEdit:
-        if (mCustomEditCb)
-          mCustomEditCb(hit.idx);
-        break;
-      case EZone::CustomDelete:
-        if (mCustomDeleteCb)
-          mCustomDeleteCb(hit.idx);
-        break;
-      case EZone::CustomRow:
-        mCustomSelected = hit.idx;
-        if (mCustomSelectCb)
-          mCustomSelectCb(hit.idx);
-        SetDirty(false);
-        break;
-      default: break;
-    }
-  }
-
-  // Only the scrollbar repeats. A second press on a row would reload the amp the
-  // first press just picked, or pick its neighbour once the reveal scroll moved it.
-  // iPlug releases capture after a double-click, so no mouse-up ends a drag here.
-  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
-  {
-    if (!mSecondPress.Take() || !Scrollable() || x < RowRight())
-      return;
-    OnMouseDown(x, y, mod);
-    mDraggingScrollbar = false;
-  }
-
-  void OnMouseDrag(float x, float y, float dX, float dY, const IMouseMod& mod) override
-  {
-    (void)x;
-    (void)dX;
-    (void)dY;
-    (void)mod;
-    if (!mDraggingScrollbar)
-      return;
-    const float contentH = ContentHeight();
-    IRECT track, thumb;
-    ScrollbarGeometry(contentH, track, thumb);
-    ScrollThumbTo(y, track, thumb.H(), contentH);
-    SetDirty(false);
-  }
-
-  void OnMouseUp(float x, float y, const IMouseMod& mod) override
-  {
-    (void)x;
-    (void)y;
-    (void)mod;
-    mDraggingScrollbar = false;
-  }
-
-  void OnMouseOver(float x, float y, const IMouseMod& mod) override
-  {
-    (void)mod;
-    const Hit hit = HitTest(x, y);
-    int idx = -1;
-    EDomain dom = EDomain::None;
-    if (hit.zone == EZone::Factory)
-    {
-      idx = hit.idx;
-      dom = EDomain::Factory;
-    }
-    else if (hit.zone == EZone::CustomRow || hit.zone == EZone::CustomEdit || hit.zone == EZone::CustomDelete)
-    {
-      idx = hit.idx;
-      dom = EDomain::Custom;
-    }
-    const char* tip = "";
-    if (hit.zone == EZone::CustomEdit)
-      tip = "Edit custom amp";
-    else if (hit.zone == EZone::CustomDelete)
-      tip = "Delete custom amp";
-    else if (hit.zone == EZone::CustomAdd)
-      tip = "Create a custom amp";
-    if (mCurTip != tip)
-    {
-      mCurTip = tip;
-      SetTooltip(tip);
-    }
-    if (idx != mHovered || dom != mHoveredDomain || hit.zone != mHoveredZone)
-    {
-      mHovered = idx;
-      mHoveredDomain = dom;
-      mHoveredZone = hit.zone;
-      SetDirty(false);
-    }
-  }
-
-  void OnMouseOut() override
-  {
-    mHovered = -1;
-    mHoveredDomain = EDomain::None;
-    mHoveredZone = EZone::None;
-    if (!mCurTip.empty())
-    {
-      mCurTip.clear();
-      SetTooltip("");
-    }
-    SetDirty(false);
-  }
-
   void OnRescale() override
   {
-    // The backing pixel scale changed (window resize / DPI). Drop the cached
-    // thumbnail layers so they re-render crisp at the new scale on the next Draw
-    // instead of being blitted at the old resolution (looked like they "didn't
-    // scale" with the rest of the UI).
     for (auto& l : mIconLayers)
       l = nullptr;
     for (auto& l : mCustomArtLayers)
       l = nullptr;
   }
-
-  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
-    (void)mod;
-    const float contentH = ContentHeight();
-    if (contentH <= mRECT.H())
-      return;
-
-    // d is wheel-delta/120. Two input shapes need different handling:
-    //  - Precision touchpads stream many fractional events (|d| < 1) as the
-    //    finger moves. Map those 1:1 to pixels with NO animation so the list
-    //    tracks the gesture exactly - any easing on top just feels laggy.
-    //  - A classic mouse wheel / coarse-detent trackpad sends |d| >= 1 per
-    //    notch. Glide toward a target so a single notch travels ~2 rows
-    //    smoothly instead of snapping.
-    const float maxScroll = std::max(0.f, contentH - mRECT.H());
-    if (std::abs(d) < 1.f)
+    const auto pressed = mSecondPress.Press();
+    using namespace volum::dial;
+    ClearVoLumKnobSelection(this);
+    if (!mShelf)
     {
-      mScrollTarget = std::clamp(mScrollTarget - d * ItemHeight(), 0.f, maxScroll);
-      mScrollOffset = mScrollTarget; // 1:1, no easing
+      const int s = StationAt(x, y);
+      if (s >= 0)
+      {
+        mScrubbing = true;
+        Select(kStations[s].amp);
+      }
+      else if (x >= 777.f)
+      {
+        if (y < 100.f)
+          mLibrary();
+        else if (x >= 851.f)
+          mCustomAddCb();
+        else
+        {
+          mShelf = true;
+          SetDirty(false);
+        }
+      }
+      return;
+    }
+    if (y < kShelfTop)
+    {
+      if (x < 140.f)
+      {
+        mShelf = false;
+        SetDirty(false);
+      }
+      else if (x >= 769.f)
+        mCustomAddCb();
+      return;
+    }
+    if (x >= 875.f && Scrollable())
+    {
+      IRECT track, thumb;
+      ScrollbarGeometry(track, thumb);
+      mDraggingScrollbar = true;
+      mDragGrabDY = thumb.Contains(x, y) ? y - thumb.T : thumb.H() / 2.f;
+      DragThumb(y);
+      return;
+    }
+    const int i = ShelfAt(x, y, mScrollOffset, GetCustomCount());
+    if (i < 0)
+      return;
+    const auto c = ShelfCell(i, mScrollOffset);
+    if (x >= c.R - 24)
+      mCustomDeleteCb(i);
+    else if (x >= c.R - 48)
+      mCustomEditCb(i);
+    else
+      Select(kCount + i);
+  }
+  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
+  {
+    if (mSecondPress.Take())
+      OnMouseDown(x, y, mod);
+  }
+  void OnMouseDrag(float x, float y, float, float, const IMouseMod&) override
+  {
+    if (mDraggingScrollbar)
+    {
+      DragThumb(y);
+      return;
+    }
+    if (!mScrubbing)
+      return;
+    const int i = volum::dial::StationAt(x, y);
+    if (i >= 0 && mSweep.pending != i)
+    {
+      mSweep.Cross(i, Now());
+      mHover = i;
       SetDirty(false);
     }
-    else
-    {
-      mScrollTarget = std::clamp(mScrollTarget - d * ItemHeight() * 2.0f, 0.f, maxScroll);
-      StartScrollAnim();
-    }
-
-    OnMouseOver(x, y, mod);
   }
-
-  void SetSelected(int idx)
+  void OnMouseUp(float, float, const IMouseMod&) override
   {
-    mSelected = idx;
-    mCustomSelected = -1;
-    ScrollToRevealFactory(idx);
-    SetDirty(false);
+    mScrubbing = false;
+    CommitSweep(true);
+    if (mDraggingScrollbar)
+    {
+      mDraggingScrollbar = false;
+      SetDirty(false);
+    }
   }
-
-  int GetSelected() const { return mSelected; }
+  void OnMouseWheel(float, float, const IMouseMod&, float d) override
+  {
+    if (mShelf)
+      Scroll(mScrollOffset - d * volum::dial::kRowHeight);
+    else if (const int steps = mWheel.OnDelta(d))
+      Step(steps > 0 ? -1 : 1);
+  }
+  void OnMouseOver(float x, float y, const IMouseMod&) override
+  {
+    using namespace volum::dial;
+    const int i = mShelf ? ShelfAt(x, y, mScrollOffset, GetCustomCount()) : StationAt(x, y);
+    std::string tip;
+    if (i >= 0)
+    {
+      if (mShelf)
+      {
+        const float right = ShelfCell(i, mScrollOffset).R;
+        tip = (x >= right - 24 ? "Delete " : x >= right - 48 ? "Edit " : "") + mCustomNames[i];
+      }
+      else
+      {
+        const auto& s = kStations[i];
+        tip = std::string(volum::kAmps[s.amp].displayName) + " - " + s.voice + " | Drag to audition";
+      }
+    }
+    else if (!mShelf && x >= 851.f && y >= 100.f)
+      tip = "Add custom amp";
+    if (tip != mTip)
+    {
+      mTip = tip;
+      SetTooltip(mTip.c_str());
+    }
+    if (i != mHover)
+    {
+      mHover = i;
+      SetDirty(false);
+    }
+  }
+  void OnMouseOut() override
+  {
+    if (mHover != -1)
+    {
+      mHover = -1;
+      SetDirty(false);
+    }
+  }
 
 private:
-  static constexpr float kMinItemH = 30.f;
-  static constexpr float kHeaderH = 26.f;
-  static constexpr float kLabelVNudge = 1.f; // px down so Josefin-Bold labels optically center on the art
-
-  static constexpr float kScrollbarW = volum::amplist::kScrollbarW; // visible bar width when scrollable
-  static constexpr float kScrollGutter = volum::amplist::kScrollGutter; // empty gap between labels and bar
-
-  bool Scrollable() const { return volum::amplist::Scrollable(ContentHeight(), mRECT.H()); }
-
-  // Right edge of the row content (labels/icons stop here). Leaves a gutter
-  // before the scrollbar so labels never crowd the bar.
-  float RowRight() const { return volum::amplist::RowRightX(mRECT.R, ContentHeight(), mRECT.H()); }
-
-  // Visible scrollbar track + thumb, shared by drawing and drag hit-testing so
-  // they can never disagree. Vertical math lives in the pure helper; the control
-  // only assembles the horizontal extents.
-  void ScrollbarGeometry(float contentH, IRECT& track, IRECT& thumb) const
+  static double Now()
   {
-    const float trackX = mRECT.R - kScrollbarW + 1.f;
-    const auto m = volum::amplist::ComputeScroll(mRECT.T, mRECT.B, mRECT.H(), contentH, mScrollOffset);
-    track = IRECT(trackX, m.trackTop, mRECT.R - 1.f, m.trackTop + m.trackH);
-    thumb = IRECT(track.L, m.thumbY, track.R, m.thumbY + m.thumbH);
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
   }
-
-  // Map a cursor y (minus the grab offset within the thumb) to a scroll offset.
-  void ScrollThumbTo(float y, const IRECT& track, float thumbH, float contentH)
+  void DrawScale(IGraphics& g)
   {
-    const float maxScroll = std::max(0.f, contentH - mRECT.H());
-    mScrollOffset = volum::amplist::ThumbYToScroll(y - mDragGrabDY, track.T, track.H(), thumbH, maxScroll);
-    mScrollTarget = mScrollOffset;
-    ClampScroll();
-  }
-
-  enum class EDomain
-  {
-    None,
-    Factory,
-    Custom
-  };
-  enum class EZone
-  {
-    None,
-    Factory,
-    CustomHeader,
-    CustomAdd,
-    CustomRow,
-    CustomEdit,
-    CustomDelete
-  };
-
-  struct Hit
-  {
-    EZone zone = EZone::None;
-    int idx = -1;
-  };
-
-  float ItemHeight() const
-  {
-    if (mNumAmps <= 0)
-      return mRECT.H();
-    // Fit the factory amps plus the (always present) custom header into the
-    // visible height; custom rows beyond that are what trigger scrolling.
-    const float fitH = (mRECT.H() - kHeaderH) / (float)mNumAmps;
-    return std::max(kMinItemH, fitH);
-  }
-
-  float FactoryBlockH() const { return ItemHeight() * mNumAmps; }
-
-  float ContentHeight() const
-  {
-    const float custom = mCustomNames.empty() ? 0.f : (ItemHeight() * (float)mCustomNames.size());
-    return FactoryBlockH() + kHeaderH + custom;
-  }
-
-  void ClampScroll()
-  {
-    const float maxScroll = std::max(0.f, ContentHeight() - mRECT.H());
-    mScrollOffset = std::clamp(mScrollOffset, 0.f, maxScroll);
-    mScrollTarget = std::clamp(mScrollTarget, 0.f, maxScroll);
-  }
-
-  // Ease the rendered offset toward mScrollTarget each frame for fluent scrolling.
-  void StartScrollAnim()
-  {
-    // Snappy catch-up: ~0.45/frame settles a notch in ~6-7 frames (~110ms),
-    // smooth but without the perceived lag of a long, slow glide.
-    SetAnimation(
-      [this](IControl* pCaller) {
-        mScrollOffset += (mScrollTarget - mScrollOffset) * 0.45f;
-        if (std::abs(mScrollTarget - mScrollOffset) < 0.4f)
-        {
-          mScrollOffset = mScrollTarget;
-          pCaller->OnEndAnimation();
-        }
-        SetDirty(false);
-      },
-      350);
-  }
-
-  void ScrollToRevealCustom(int customIdx)
-  {
-    if (customIdx < 0 || customIdx >= (int)mCustomNames.size())
-      return;
-    const float itemTop = CustomRowsTopContent() + customIdx * ItemHeight();
-    const float itemBot = itemTop + ItemHeight();
-    if (itemTop < mScrollOffset)
-      mScrollOffset = itemTop;
-    else if (itemBot > mScrollOffset + mRECT.H())
-      mScrollOffset = itemBot - mRECT.H();
-    mScrollTarget = mScrollOffset;
-    ClampScroll();
-  }
-
-  void ScrollToRevealFactory(int idx)
-  {
-    if (idx < 0 || idx >= mNumAmps)
-      return;
-    const float itemH = ItemHeight();
-    const float itemTop = idx * itemH;
-    const float itemBot = itemTop + itemH;
-    if (itemTop < mScrollOffset)
-      mScrollOffset = itemTop;
-    else if (itemBot > mScrollOffset + mRECT.H())
-      mScrollOffset = itemBot - mRECT.H();
-    mScrollTarget = mScrollOffset; // keep the eased target in sync with jumps
-    ClampScroll();
-  }
-
-  // Content-space top (relative to mRECT.T, before scroll) of each section.
-  float HeaderTopContent() const { return FactoryBlockH(); }
-  float CustomRowsTopContent() const { return FactoryBlockH() + kHeaderH; }
-
-  Hit HitTest(float x, float y)
-  {
-    const float rel = (y - mRECT.T) + mScrollOffset; // content space
-    const float itemH = ItemHeight();
-
-    if (rel < FactoryBlockH())
-    {
-      int idx = (int)(rel / itemH);
-      if (idx >= 0 && idx < mNumAmps)
-        return {EZone::Factory, idx};
-      return {EZone::None, -1};
-    }
-
-    const float headerTop = HeaderTopContent();
-    if (rel < headerTop + kHeaderH)
-    {
-      // Header row. Empty => whole row adds. Non-empty => only the + button adds.
-      if (mCustomNames.empty())
-        return {EZone::CustomAdd, -1};
-      const float plusL = RowRight() - 26.f;
-      if (x >= plusL)
-        return {EZone::CustomAdd, -1};
-      return {EZone::CustomHeader, -1};
-    }
-
-    const int cidx = (int)((rel - CustomRowsTopContent()) / itemH);
-    if (cidx >= 0 && cidx < (int)mCustomNames.size())
-    {
-      const float binL = RowRight() - 24.f;
-      const float penL = binL - 22.f;
-      if (x >= binL)
-        return {EZone::CustomDelete, cidx};
-      if (x >= penL)
-        return {EZone::CustomEdit, cidx};
-      return {EZone::CustomRow, cidx};
-    }
-    return {EZone::None, -1};
-  }
-
-  void DrawCustomSection(IGraphics& g, float itemH, float rowR)
-  {
-    // Header
-    const float headerTop = mRECT.T + HeaderTopContent() - mScrollOffset;
-    const IRECT header(mRECT.L, headerTop, rowR, headerTop + kHeaderH);
-    if (header.B >= mRECT.T - 1.f && header.T <= mRECT.B + 1.f)
-    {
-      g.DrawLine(VoLumColors::FRAME, header.L + 4.f, header.T, header.R - 4.f, header.T, nullptr, 1.f);
-      // Same affordance whether or not the list has entries: a dim "CUSTOM"
-      // label plus a teal + glyph on the right. Previously the empty state used
-      // bare "+ CUSTOM" text, which read as pale/unfinished next to a populated
-      // list. (Empty still adds on a whole-row click via HitTest.)
-      const bool addHovered = (mHoveredZone == EZone::CustomAdd);
-      const IRECT plus(header.R - 26.f, header.T, header.R - 6.f, header.B);
-      if (addHovered)
+    using namespace volum::dial;
+    const auto band = [&](int first, int last, const char* label) {
+      const float l = StationRect(first).L + 4, r = StationRect(last).R - 4;
+      const IText font(11, VoLumColors::GOLD, "Josefin-Bold");
+      IRECT measured;
+      g.MeasureText(font, label, measured);
+      const float half = measured.W() / 2 + 6, mid = (l + r) / 2;
+      if (l < mid - half)
       {
-        // Empty -> the whole header row is the add target; populated -> only the
-        // + button. Match the row hover-fill so every clickable zone reacts.
-        const IRECT hoverR =
-          mCustomNames.empty() ? header.GetPadded(-2.f, -1.f, -2.f, -1.f) : plus.GetPadded(-2.f, -3.f, -1.f, -3.f);
-        g.FillRoundRect(VoLumColors::ITEM_HOVER, hoverR, 4.f);
+        g.DrawLine(VoLumColors::FRAME, l, 65, mid - half, 65);
+        g.DrawLine(VoLumColors::FRAME, mid + half, 65, r, 65);
       }
-      g.DrawText(IText(10.f, addHovered ? VoLumColors::CREAM : VoLumColors::CREAM_DIM, "Josefin-Bold", EAlign::Near,
-                       EVAlign::Middle),
-                 "CUSTOM", header.GetPadded(-8.f, 0.f, -8.f, 0.f));
-      DrawPlusGlyph(g, plus, addHovered ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEAL);
-    }
-
-    // Custom rows
-    for (int c = 0; c < (int)mCustomNames.size(); c++)
+      g.DrawText(font, label, IRECT(l, 56, r, 74));
+    };
+    band(0, 2, "CLEAN");
+    band(3, 3, "BOTH");
+    band(4, 7, "CRUNCH");
+    band(8, 14, "HIGH GAIN");
+    for (int i = 0; i < kCount; ++i)
     {
-      const float top = mRECT.T + CustomRowsTopContent() + c * itemH - mScrollOffset;
-      const float bot = top + itemH;
-      if (bot < mRECT.T - 1.f || top > mRECT.B + 1.f)
-        continue;
-
-      IRECT row(mRECT.L, top, rowR, bot);
-      IRECT paddedRow = row.GetPadded(-2.f, -0.5f, -2.f, -0.5f);
-
-      const bool selected = (c == mCustomSelected);
-      const bool hovered = (mHoveredDomain == EDomain::Custom && c == mHovered);
-      if (selected)
+      const auto& s = kStations[i];
+      const auto r = StationRect(i).As<IRECT>();
+      const IRECT iconArea(r.L + 7, 77, r.R - 7, 113);
+      const bool selected = mCustomSelected < 0 && s.amp == mSelected;
+      const auto style = VoLumSelectionStyle::Brass;
+      DrawVoLumSelection(g, r.GetPadded(-1), selected, mHover == i, style);
+      if (!g.CheckLayer(mIconLayers[i]))
       {
-        g.FillRoundRect(VoLumColors::ITEM_SEL_BG, paddedRow, 4.f);
-        g.DrawRoundRect(VoLumColors::ITEM_SEL_BORDER, paddedRow, 4.f);
-        g.FillRect(VoLumColors::GOLD, IRECT(paddedRow.L, paddedRow.T + 3.f, paddedRow.L + 2.5f, paddedRow.B - 3.f));
+        g.StartLayer(this, iconArea);
+        DrawSidebarMiniFractal(g, iconArea, FractalCaseForAmp(s.amp), VoLumColors::TEAL, VoLumColors::GOLD_DIM);
+        mIconLayers[i] = g.EndLayer();
       }
-      else if (hovered)
+      if (mIconLayers[i])
+        g.DrawFittedLayer(mIconLayers[i], iconArea, nullptr);
+      const IText name(11.5f, SelectionInkColor(style, selected), "Josefin-Bold");
+      g.DrawText(name, s.name, IRECT(r.L, 112, r.R, 131));
+      for (int j = -4; j <= 5; ++j)
       {
-        g.FillRoundRect(VoLumColors::ITEM_HOVER, paddedRow, 4.f);
-      }
-
-      // Assigned procedural art thumbnail (cached), matching the factory rows.
-      const float isz = 20.f;
-      const IRECT iconArea(
-        paddedRow.L + 7.f, paddedRow.MH() - isz / 2.f, paddedRow.L + 7.f + isz, paddedRow.MH() + isz / 2.f);
-      const int nArts = volum::custom::kNumCustomArts;
-      const int art = (c < (int)mCustomArts.size()) ? (((mCustomArts[c] % nArts) + nArts) % nArts) : 0;
-      // DrawFittedLayer (not DrawFittedBitmap) so the art scales with the UI on
-      // window resize - see the factory-row note above.
-      if (mCustomArtLayers[art] && g.CheckLayer(mCustomArtLayers[art]))
-        g.DrawFittedLayer(mCustomArtLayers[art], iconArea, nullptr);
-
-      // Clip the name so a long custom-amp name can never reach the pen/trash.
-      // Same optical-center nudge as the factory rows (see kLabelVNudge).
-      IRECT nameArea = paddedRow.GetReducedFromLeft(38.f)
-                         .GetReducedFromRight(hovered || selected ? 48.f : 6.f)
-                         .GetVShifted(kLabelVNudge);
-      g.PathClipRegion(nameArea);
-      g.DrawText(IText(13.f, selected ? VoLumColors::TEXT_BRIGHT : VoLumColors::TEXT_MED, "Josefin-Bold", EAlign::Near,
-                       EVAlign::Middle),
-                 mCustomNames[c].c_str(), nameArea);
-      g.PathClipRegion(mRECT); // restore the list clip for the next rows/scrollbar
-
-      if (hovered || selected)
-      {
-        const IRECT bin(paddedRow.R - 22.f, paddedRow.T, paddedRow.R - 2.f, paddedRow.B);
-        const IRECT pen(bin.L - 22.f, paddedRow.T, bin.L - 2.f, paddedRow.B);
-        // Brighten the specific icon the cursor is over so the hover target is
-        // obvious (tooltip alone was too subtle).
-        const bool penHot = hovered && mHoveredZone == EZone::CustomEdit;
-        const bool binHot = hovered && mHoveredZone == EZone::CustomDelete;
-        DrawPenGlyph(g, pen, penHot ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
-        DrawBinGlyph(g, bin, binHot ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
+        const float x = r.MW() + j * 5;
+        g.DrawLine(j == 0 && selected ? VoLumColors::GOLD : VoLumColors::GOLD_DIM.WithOpacity(.63f), x,
+                   j == 0 ? 131 : 136, x, 140, nullptr, j == 0 && selected ? 2.5f : 1.f);
       }
     }
+    g.DrawLine(VoLumColors::FRAME, 774, 62, 774, 138);
+    g.DrawText(IText(13, VoLumColors::GOLD, "Josefin-Bold"), "All amps", IRECT(778, 63, 883, 97));
+    g.DrawText(IText(13, VoLumColors::TEAL, "Josefin-Bold"), "Custom", IRECT(778, 101, 851, 135));
+    DrawPlusGlyph(g, IRECT(851, 101, 882, 135), VoLumColors::TEAL);
   }
-
-  void DrawScrollbar(IGraphics& g, float contentH, float scrollbarW)
+  float ContentHeight() const { return volum::dial::ShelfHeight(GetCustomCount()); }
+  bool Scrollable() const { return volum::amplist::Scrollable(ContentHeight(), 60.f); }
+  void Scroll(float offset)
   {
-    (void)scrollbarW;
+    mScrollOffset = std::clamp(offset, 0.f, std::max(0.f, ContentHeight() - 60.f));
+    SetDirty(false);
+  }
+  void ScrollbarGeometry(IRECT& track, IRECT& thumb) const
+  {
+    const auto metrics = volum::amplist::ComputeScroll(82, 142, 60, ContentHeight(), mScrollOffset);
+    const float x = volum::dial::ShelfCell(3, 0).R + volum::amplist::kScrollGutter;
+    track = IRECT(x, metrics.trackTop, x + 5, metrics.trackTop + metrics.trackH);
+    thumb = IRECT(x, metrics.thumbY, x + 5, metrics.thumbY + metrics.thumbH);
+  }
+  void DragThumb(float y)
+  {
     IRECT track, thumb;
-    ScrollbarGeometry(contentH, track, thumb);
-    DrawVoLumScrollbar(g, track, thumb, mDraggingScrollbar);
+    ScrollbarGeometry(track, thumb);
+    Scroll(volum::amplist::ThumbYToScroll(y - mDragGrabDY, track.T, track.H(), thumb.H(), ContentHeight() - 60.f));
   }
-
+  void DrawShelf(IGraphics& g)
+  {
+    using namespace volum::dial;
+    const IText title(13, VoLumColors::GOLD, "Josefin-Bold");
+    g.DrawText(title, "<  Factory", IRECT(18, 55, 115, 81));
+    const auto count = std::string("CUSTOM   /   ") + std::to_string(GetCustomCount());
+    g.DrawText(title, count.c_str(), IRECT(310, 55, 590, 81));
+    g.DrawText(IText(13, VoLumColors::TEAL, "Josefin-Bold"), "+  Add amp", IRECT(769, 55, 883, 81));
+    const int start = static_cast<int>(mScrollOffset / kRowHeight) * kColumns;
+    const int end = std::min(GetCustomCount(), start + 3 * kColumns);
+    if (end == 0)
+      g.DrawText(title, "Add your first .nam capture", IRECT(30, 84, 870, 140));
+    for (int i = start; i < end; ++i)
+    {
+      const int art = std::clamp(mCustomArts[i], 0, (int)mCustomArtLayers.size() - 1);
+      if (!g.CheckLayer(mCustomArtLayers[art]))
+      {
+        const IRECT box(20, 85, 42, 107);
+        g.StartLayer(this, box);
+        DrawCustomAmpArt(g, box, art);
+        mCustomArtLayers[art] = g.EndLayer();
+      }
+    }
+    g.PathClipRegion(IRECT(16, kShelfTop, 875, kShelfBottom));
+    for (int i = start; i < end; ++i)
+    {
+      const auto cell = ShelfCell(i, mScrollOffset).As<IRECT>();
+      const int art = std::clamp(mCustomArts[i], 0, (int)mCustomArtLayers.size() - 1);
+      const auto style = VoLumSelectionStyle::ListTeal;
+      DrawVoLumSelection(g, cell, mCustomSelected == i, i == mHover, style);
+      const IRECT iconArea(cell.L + 3, cell.T + 3, cell.L + 25, cell.B - 3);
+      if (mCustomArtLayers[art])
+        g.DrawFittedLayer(mCustomArtLayers[art], iconArea, nullptr);
+      const IText font(12, SelectionInkColor(style, mCustomSelected == i), "Josefin-Bold", EAlign::Near);
+      const IRECT name(cell.L + 30, cell.T, cell.R - 50, cell.B);
+      g.DrawText(font, FitTextToWidth(g, font, mCustomNames[i].c_str(), name.W()).c_str(), name);
+      DrawPenGlyph(g, cell.GetFromRight(48).GetFromLeft(24), VoLumColors::CREAM_DIM);
+      DrawBinGlyph(g, cell.GetFromRight(24), VoLumColors::CREAM_DIM);
+    }
+    g.PathClipRegion();
+    if (Scrollable())
+    {
+      IRECT track, thumb;
+      ScrollbarGeometry(track, thumb);
+      DrawVoLumScrollbar(g, track, thumb, mDraggingScrollbar);
+    }
+  }
   static void DrawPlusGlyph(IGraphics& g, const IRECT& r, const IColor& col)
   {
     const float cx = r.MW(), cy = r.MH(), s = 6.f;
@@ -693,34 +425,18 @@ private:
     g.DrawLine(col, cx - 2.f, cy - 6.f, cx + 2.f, cy - 6.f, nullptr, 1.3f); // handle
   }
 
-  void DrawMiniFractal(IGraphics& g, const IRECT& r, int ampIdx, const IColor& bright, const IColor& dim)
-  {
-    DrawSidebarMiniFractal(g, r, FractalCaseForAmp(ampIdx), bright, dim);
-  }
-
-  int mNumAmps = 0;
-  int mSelected = 0;
-  int mHovered = -1;
-  EDomain mHoveredDomain = EDomain::None;
-  EZone mHoveredZone = EZone::None; // exact zone under the cursor (for pen/trash icon highlight)
-  std::string mCurTip; // last tooltip pushed via SetTooltip (de-dupe)
-  float mScrollOffset = 0.f;
-  float mScrollTarget = 0.f;
-  bool mDraggingScrollbar = false; // thumb drag in progress
-  float mDragGrabDY = 0.f; // cursor offset within thumb at grab time
-  volum::ui::SecondPressGate mSecondPress;
-  std::vector<std::string> mAmpNames;
-  std::vector<std::string> mAmpAbbrs;
-  SelectionCallback mCallback;
-  std::vector<ILayerPtr> mIconLayers;
-
-  // Custom section (1.2.0)
+  SelectionCallback mCallback, mCustomSelectCb, mCustomEditCb, mCustomDeleteCb;
+  Action mLibrary, mCustomAddCb;
+  int mSelected = 0, mCustomSelected = -1, mHover = -1, mPrevious = -1;
+  bool mShelf = false, mDraggingScrollbar = false, mScrubbing = false;
+  float mScrollOffset = 0, mDragGrabDY = 0;
+  std::string mTip, mPreviousCustom;
   std::vector<std::string> mCustomNames;
-  std::vector<int> mCustomArts; // assigned fractal-art id per custom amp
-  std::array<ILayerPtr, volum::custom::kNumCustomArts> mCustomArtLayers; // cached art thumbnails
-  int mCustomSelected = -1;
-  CustomSelectCallback mCustomSelectCb;
-  AddCallback mCustomAddCb;
-  CustomActionCallback mCustomEditCb;
-  CustomActionCallback mCustomDeleteCb;
+  std::vector<int> mCustomArts;
+  std::array<ILayerPtr, volum::dial::kCount> mIconLayers;
+  std::array<ILayerPtr, volum::custom::kNumCustomArts> mCustomArtLayers;
+  volum::dial::Sweep mSweep;
+  volum::ui::CapturePreview mPreview;
+  volum::keyboard::WheelAccumulator mWheel;
+  volum::ui::SecondPressGate mSecondPress;
 };

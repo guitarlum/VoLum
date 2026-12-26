@@ -112,50 +112,16 @@ bool NeuralAmpModeler::_CycleVoLumKeyboardTarget(int direction)
   _ClearVoLumKnobSelection();
   const bool previousFocus = mVolumDualAmpFocusedSupport;
 
-  auto wrap = [](int value, int count) { return (value + count) % count; };
-
-  switch (mVolumExpandedSection)
+  if (mVolumExpandedSection == EVoLumSection::AMP)
   {
-    case EVoLumSection::PRE:
-    {
-      constexpr EVoLumEffectFocus targets[4] = {
-        EVoLumEffectFocus::PITCH,
-        EVoLumEffectFocus::COMP,
-        EVoLumEffectFocus::PRE_NAM1,
-        EVoLumEffectFocus::PRE_NAM2,
-      };
-      int current = 0;
-      for (int i = 0; i < 4; ++i)
-        if (targets[i] == mVolumFocusedEffect)
-          current = i;
-      mVolumFocusedEffect = targets[wrap(current + direction, 4)];
-      mVolumDualAmpFocusedSupport = false;
-      break;
-    }
-    case EVoLumSection::AMP:
-    {
-      mVolumFocusedEffect = EVoLumEffectFocus::AMP;
-      mVolumDualAmpFocusedSupport = GetParam(kDualAmpActive)->Bool() ? !mVolumDualAmpFocusedSupport : false;
-      break;
-    }
-    case EVoLumSection::POST:
-    {
-      constexpr EVoLumEffectFocus targets[4] = {
-        EVoLumEffectFocus::CHORUS,
-        EVoLumEffectFocus::DELAY,
-        EVoLumEffectFocus::REVERB,
-        EVoLumEffectFocus::TREMOLO,
-      };
-      int current = 0;
-      for (int i = 0; i < 4; ++i)
-        if (targets[i] == mVolumFocusedEffect)
-          current = i;
-      mVolumFocusedEffect = targets[wrap(current + direction, 4)];
-      mVolumDualAmpFocusedSupport = false;
-      break;
-    }
+    mVolumFocusedEffect = EVoLumEffectFocus::AMP;
+    mVolumDualAmpFocusedSupport = GetParam(kDualAmpActive)->Bool() && !mVolumDualAmpFocusedSupport;
   }
-
+  else
+  {
+    mVolumFocusedEffect = volum::dial::Adjacent(mVolumFocusedEffect, direction);
+    mVolumDualAmpFocusedSupport = false;
+  }
   // Tab in AMP flips lane focus. PRE/POST force MAIN. Either way the shared cab
   // row is a derived consequence of the committed flag, not of whoever wrote it.
   const auto commit = volum::dualamp::CommitFocus(previousFocus, mVolumDualAmpFocusedSupport, _VolumHasSupportAmp());
@@ -447,6 +413,20 @@ bool NeuralAmpModeler::_SelectAdjacentVoLumKnob(int currentParamIdx, int directi
 
 void NeuralAmpModeler::_SelectVoLumKnob(int paramIdx)
 {
+  const auto focus = volum::dial::FocusForParam(paramIdx);
+  const bool pan = paramIdx == kMainAmpPan || paramIdx == kSupportAmpPan;
+  const bool laneChange = pan && mVolumDualAmpFocusedSupport != (paramIdx == kSupportAmpPan);
+  if (focus != mVolumFocusedEffect || laneChange)
+  {
+    mVolumFocusedEffect = focus;
+    mVolumExpandedSection = volum::SectionForEffectFocus(focus);
+    if (laneChange)
+    {
+      mVolumDualAmpFocusedSupport = paramIdx == kSupportAmpPan;
+      _VolumApplyFocusedLaneCabs();
+    }
+    _UpdateVoLumLayout();
+  }
   mVolumSelectedKnobParamIdx = paramIdx;
   mVolumSelectedKnobHintText.clear();
   _RememberVoLumKeyboardKnob(paramIdx);
@@ -590,7 +570,7 @@ void NeuralAmpModeler::_SyncVoLumExactEntry()
         return;
       }
 
-      if (exact->IsHidden())
+      if (exact->IsHidden() || exact->IsEditing())
         return;
 
       if (auto* pControl = pGfx->GetControlWithParamIdx(mVolumSelectedKnobParamIdx))

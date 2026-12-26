@@ -163,7 +163,8 @@ public:
                         nullptr, isHovered ? 1.35f : 1.f);
         IColor cabTextCol = ButtonText(isOn, isHovered);
         IText btnTextCab(14.f, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        g.DrawText(btnTextCab, labels[i].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
+        g.DrawText(btnTextCab, FitTextToWidth(g, btnTextCab, labels[i].c_str(), btn.W() - 6.f).c_str(),
+                   IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
       }
       mBtnRects[i] = btn;
       x += btnW + gap;
@@ -204,8 +205,9 @@ public:
         const IColor txt = mIrCabActive ? VoLumColors::BTN_IR_ON_TEXT : ButtonText(false, isHovered);
         DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), txt);
         std::string label = mIrCabActive && !mIrName.empty() ? TruncatedIr() : "Custom IR";
-        g.DrawText(IText(mIrCabActive ? 11.f : 12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-                   label.c_str(), IRECT(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B));
+        const IText font(mIrCabActive ? 11.f : 12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        const IRECT ink(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B);
+        g.DrawText(font, FitTextToWidth(g, font, label.c_str(), ink.W()).c_str(), ink);
         mIrBtnRect = btn;
       }
     }

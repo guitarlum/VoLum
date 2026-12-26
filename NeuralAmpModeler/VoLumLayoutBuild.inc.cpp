@@ -42,17 +42,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
 
   const auto b = pGraphics->GetBounds();
 
-  // VoLum: Variant F UI layout (sidebar, triptych, hero, knob row)
-  // Sidebar trimmed (amp-list names never used the full width); the reclaimed
-  // space becomes margin so the widened triptych is not cramped against it.
-  const float sidebarW = 178.f;
-  const float mainL = b.L + sidebarW;
-  const float mainR = b.R;
-  const float mainW = mainR - mainL;
-  const float mainCX = mainL + mainW / 2.f;
+  const float mainL = b.L, mainR = b.R;
   const auto header = volum::LayoutHeaderChrome(mainL, mainR, b.T);
-
-  pGraphics->AttachControl(new VoLumBackgroundControl(b, sidebarW));
+  pGraphics->AttachControl(new VoLumBackgroundControl(b));
   const auto framePerf = volum::frameperf::AttachBeginIfRequested(pGraphics);
   pGraphics->AttachControl(new VoLumKnobSelectionClearControl(IRECT(mainL, b.T, mainR, b.B), [this]() {
     _ClearVoLumKnobSelection();
@@ -62,30 +54,41 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
           menu->Hide(true);
   }));
 
-  // Sidebar: logo
-  const IRECT logoArea(b.L, b.T + 8.f, b.L + sidebarW, b.T + 48.f);
-  pGraphics->AttachControl(new VoLumLogoControl(logoArea));
-
-  // Sidebar: amp list (names + abbreviations from catalog)
-  static const char* ampNames[volum::kAmpCount];
-  static const char* ampAbbrs[volum::kAmpCount] = {
-    "A1", "BC", "BX", "DH", "FD", "HK", "LP", "M4", "MJ", "MV", "O1", "O2", "ST", "SL", "TC"};
-  for (int i = 0; i < volum::kAmpCount; i++)
-    ampNames[i] = volum::kAmps[i].displayName;
-
-  const IRECT ampListArea(b.L + 6.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);
-  pGraphics->AttachControl(new VoLumAmpListControl(ampListArea, volum::kAmpCount, ampNames, ampAbbrs,
-                                                   [this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); }),
-                           kCtrlTagVoLumAmpList);
-
-  // F6: populate the sidebar CUSTOM section (custom amps render as real list
-  // entries below the factory amps) and wire its +/edit/delete affordances.
+  pGraphics->AttachControl(
+    new VoLumBuildHeaderPlateControl(IRECT(header.plateL, header.plateT, header.plateR, header.plateB)),
+    kCtrlTagVoLumHeaderPlate);
+  pGraphics->AttachControl(new VoLumLogoControl(IRECT(10, 3, 96, 43)));
+  auto* scale = new VoLumAmpListControl(
+    IRECT(10, 53, 890, 147), [this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); },
+    [this]() {
+      auto* ui = GetUI();
+      if (!ui)
+        return;
+      auto* menu = ui->GetControlWithTag(kCtrlTagVoLumDialMenu)->As<VoLumListMenuControl>();
+      auto* scale = ui->GetControlWithTag(kCtrlTagVoLumAmpList)->As<VoLumAmpListControl>();
+      std::vector<VoLumListMenuControl::Row> rows;
+      for (int i = 0; i < volum::kAmpCount; ++i)
+        rows.push_back({volum::kAmps[i].displayName, i});
+      const auto& custom = volum::custom::MockCustomAmps();
+      if (!custom.empty())
+        rows.push_back({"CUSTOM", -1, false, false, false, false, true});
+      for (int i = 0; i < int(custom.size()); ++i)
+        rows.push_back({custom[i], i + volum::kAmpCount, false, false, false, true});
+      menu->SetRows(rows, mVolumCustomMainIdx < 0 ? mVolumAmpIdx : mVolumCustomMainIdx + volum::kAmpCount);
+      menu->SetSelectionStyle(VoLumSelectionStyle::ListTeal);
+      menu->SetMenuRect(IRECT(616, 96, 884, 96 + std::min(490.f, VoLumListMenuControl::MenuHeight(rows.size()))));
+      menu->SetCallback([scale](int code) { scale->Select(code); });
+      menu->Hide(false);
+    });
+  pGraphics->AttachControl(scale, kCtrlTagVoLumAmpList);
+  pGraphics->AttachControl(
+    new VoLumDialActionsControl(scale, [this]() { _VolumPromptSaveAs(); }), kCtrlTagVoLumDialActions);
   if (auto* ampListCtrl = pGraphics->GetControlWithTag(kCtrlTagVoLumAmpList))
   {
     auto* ampList = ampListCtrl->As<VoLumAmpListControl>();
     ampList->SetCustomAmps(volum::custom::MockCustomAmps(), volum::custom::MockCustomAmpArts());
     ampList->SetCustomCallbacks(
-      // select a custom amp (mock): drive the hero/preset strip only
+      // The shelf and keyboard select through the same scene transaction.
       [this](int customIdx) { _VolumSelectCustomAmp(customIdx); },
       // + add a custom amp -> open the free-form builder
       [this]() {
@@ -171,33 +174,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
           doDelete();
       });
   }
-
-  // Vertically center the detail content in the right panel
-  const float speakerH = 48.f;
-  const float heroW = 434.f;
-  const float heroH = 166.f;
-  // Amp name block: title + gold rule + diamond; needs enough H so the rule is not clipped.
-  const float nameH = 54.f;
-  const float gapAfterAmpName = 12.f;
-  const float ampToKnobHairlineH = 2.f;
-  const float gapAfterHairline = 16.f;
-  const float knobDiam = 58.f;
-  const float labelH = 20.f;
-  const float valueH = 18.f;
-  const float toggleH = 34.f;
-  const float footerGap = 10.f;
-  const float footerH = 24.f;
-  const float hintH = 16.f;
-
-  // Status row, then a 16 px hint line that is empty pad until a target is
-  // focused. No overlay, and not the old 44 px card.
-  const float contentH = speakerH + 6.f + heroH + 4.f + nameH + gapAfterAmpName + ampToKnobHairlineH + gapAfterHairline
-                         + labelH + knobDiam + valueH + 2.f + 10.f + toggleH + footerGap + footerH + hintH;
-  const float contentTop = b.T + (b.H() - contentH) / 2.f;
-
-  // Speaker mode row
-  float yPos = std::max(contentTop, header.cabBandT);
-  const IRECT speakerArea(mainL, yPos, mainR, yPos + speakerH);
+  const IRECT speakerArea(388, 288, 888, 323);
   pGraphics->AttachControl(
     new VoLumSpeakerRowControl(
       speakerArea,
@@ -311,27 +288,10 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       menu->SetRows(rows, selectedIr);
       menu->Hide(false);
     });
-
-  yPos += speakerH + 6.f;
-
-  // Triptych (PRE | AMP | POST)
-  const auto triptychBounds = volum::triptych_layout::BoundsForCenter(mainCX, yPos);
-  const IRECT triptychArea = triptychBounds.As<IRECT>();
-
-  auto* triptych = new VoLumTriptychControl(triptychArea, [this](EVoLumSection sec, EVoLumEffectFocus focus) {
-    mVolumExpandedSection = sec;
-    mVolumFocusedEffect = focus;
-    _UpdateVoLumLayout();
-    _UpdateVoLumKeyboardFocusHint();
-  });
+  auto* triptych =
+    new VoLumTriptychControl(IRECT(9, 329, 799, 570), [this](EVoLumSection sec) { _SwitchVoLumKeyboardSection(sec); });
   pGraphics->AttachControl(triptych, kCtrlTagVoLumTriptych);
-
-  // Re-attach VoLumHeroImageControl so the procedural art can actually draw
-  // The triptych provides a space for it, but the hero control holds the fractal caching logic.
-  // It should be centered within the AMP-expanded area of the triptych.
-  // When AMP is expanded, the center of the expanded section is exactly at `mainCX`
-  const float newHeroW = volum::triptych_layout::kAmpExpandedW;
-  const IRECT heroArea(mainCX - newHeroW / 2.f, yPos, mainCX + newHeroW / 2.f, triptychArea.B);
+  const IRECT heroArea(10, 155, 376, 325);
   auto* hero = new VoLumHeroImageControl(
     heroArea,
     [this](bool supportFocused) {
@@ -339,6 +299,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       // Before the cab row is reconciled, not after: focusing a SUPPORT lane with no
       // amp would otherwise point the row at a lane that does not exist.
       _VolumClampSupportFocus();
+      mVolumExpandedSection = EVoLumSection::AMP;
       mVolumFocusedEffect = EVoLumEffectFocus::AMP;
       _VolumApplyFocusedLaneCabs();
       _UpdateVoLumLayout();
@@ -393,142 +354,45 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
                              }),
                            -1, "SUPPORT_POLARITY_TOGGLE");
 
-  const auto preCards = volum::triptych_layout::ComputePreCards(
-    volum::triptych_layout::ComputeFrames(triptychBounds, EVoLumSection::PRE).pre);
-  const auto postCards = volum::triptych_layout::ComputePostCards(
-    volum::triptych_layout::ComputeFrames(triptychBounds, EVoLumSection::POST).post);
-
   auto onPedalClick = [this](VoLumPedalCardControl* card, bool isBypassClick) {
+    const auto eff = card->GetEffect();
     if (isBypassClick)
     {
-      int paramIdx = -1;
-      switch (card->GetEffect())
-      {
-        case EVoLumEffectFocus::PITCH: paramIdx = kPrePitchActive; break;
-        case EVoLumEffectFocus::COMP: paramIdx = kPreCompActive; break;
-        case EVoLumEffectFocus::PRE_NAM1: paramIdx = kPreNam1Active; break;
-        case EVoLumEffectFocus::PRE_NAM2: paramIdx = kPreNam2Active; break;
-        case EVoLumEffectFocus::CHORUS: paramIdx = kChorusActive; break;
-        case EVoLumEffectFocus::DELAY: paramIdx = kDelayActive; break;
-        case EVoLumEffectFocus::REVERB: paramIdx = kReverbActive; break;
-        case EVoLumEffectFocus::TREMOLO: paramIdx = kTremoloActive; break;
-        default: break;
-      }
-      if (paramIdx >= 0)
-      {
-        const double next = GetParam(paramIdx)->Value() > 0.5 ? 0.0 : 1.0;
-        BeginInformHostOfParamChangeFromUI(paramIdx);
-        SendParameterValueFromUI(paramIdx, next);
-        EndInformHostOfParamChangeFromUI(paramIdx);
-      }
-      return;
+      const int paramIdx = volum::dial::kPower[volum::dial::Index(eff)];
+      const double normalized = GetParam(paramIdx)->Bool() ? 0. : 1.;
+      BeginInformHostOfParamChangeFromUI(paramIdx);
+      SendParameterValueFromUI(paramIdx, normalized);
+      EndInformHostOfParamChangeFromUI(paramIdx);
+      if (auto* gfx = GetUI())
+        gfx->ForControlWithParam(paramIdx, [normalized, paramIdx](IControl* pControl) {
+          for (int v = 0; v < pControl->NVals(); ++v)
+            if (pControl->GetParamIdx(v) == paramIdx)
+              pControl->SetValueFromDelegate(normalized, v);
+        });
     }
-    const EVoLumEffectFocus eff = card->GetEffect();
-    mVolumFocusedEffect = eff;
+    else
+    {
+      mVolumFocusedEffect = eff;
+      mVolumExpandedSection = volum::SectionForEffectFocus(eff);
+      _UpdateVoLumKeyboardFocusHint();
+    }
     _UpdateVoLumLayout();
-    _UpdateVoLumKeyboardFocusHint();
   };
-
-  auto* chorusCard = new VoLumPedalCardControl(postCards.chorus.As<IRECT>(), EVoLumEffectFocus::CHORUS, onPedalClick);
-  auto* delayCard = new VoLumPedalCardControl(postCards.delay.As<IRECT>(), EVoLumEffectFocus::DELAY, onPedalClick);
-  auto* reverbCard = new VoLumPedalCardControl(postCards.reverb.As<IRECT>(), EVoLumEffectFocus::REVERB, onPedalClick);
-  auto* tremoloCard =
-    new VoLumPedalCardControl(postCards.tremolo.As<IRECT>(), EVoLumEffectFocus::TREMOLO, onPedalClick);
-  auto* chainLink = new VoLumChainConnectorControl(postCards.connector1.As<IRECT>());
-  auto* chainLink2 = new VoLumChainConnectorControl(postCards.connector2.As<IRECT>());
-  auto* chainLink3 = new VoLumChainConnectorControl(postCards.connector3.As<IRECT>());
-  auto* pitchCard = new VoLumPedalCardControl(preCards.pitch.As<IRECT>(), EVoLumEffectFocus::PITCH, onPedalClick);
-  auto* compCard = new VoLumPedalCardControl(preCards.comp.As<IRECT>(), EVoLumEffectFocus::COMP, onPedalClick);
-  auto* preNam1Card = new VoLumPedalCardControl(preCards.nam1.As<IRECT>(), EVoLumEffectFocus::PRE_NAM1, onPedalClick);
-  auto* preNam2Card = new VoLumPedalCardControl(preCards.nam2.As<IRECT>(), EVoLumEffectFocus::PRE_NAM2, onPedalClick);
-  auto* preChainLink1 = new VoLumChainConnectorControl(preCards.connector1.As<IRECT>());
-  auto* preChainLink2 = new VoLumChainConnectorControl(preCards.connector2.As<IRECT>());
-  auto* preChainLink3 = new VoLumChainConnectorControl(preCards.connector3.As<IRECT>());
-
-  pGraphics->AttachControl(pitchCard, kCtrlTagVoLumPitchCard)->Hide(true);
-  pGraphics->AttachControl(preChainLink1, kCtrlTagVoLumPreChainConnector1)->Hide(true);
-  pGraphics->AttachControl(compCard, kCtrlTagVoLumCompCard)->Hide(true);
-  pGraphics->AttachControl(preChainLink2, kCtrlTagVoLumPreChainConnector2)->Hide(true);
-  pGraphics->AttachControl(preNam1Card, kCtrlTagVoLumPreNam1Card)->Hide(true);
-  pGraphics->AttachControl(preChainLink3, kCtrlTagVoLumPreChainConnector3)->Hide(true);
-  pGraphics->AttachControl(preNam2Card, kCtrlTagVoLumPreNam2Card)->Hide(true);
-  pGraphics->AttachControl(chorusCard, kCtrlTagVoLumChorusCard)->Hide(true);
-  pGraphics->AttachControl(chainLink, kCtrlTagVoLumChainConnector)->Hide(true);
-  pGraphics->AttachControl(delayCard, kCtrlTagVoLumDelayCard)->Hide(true);
-  pGraphics->AttachControl(chainLink2, kCtrlTagVoLumChainConnector2)->Hide(true);
-  pGraphics->AttachControl(reverbCard, kCtrlTagVoLumReverbCard)->Hide(true);
-  pGraphics->AttachControl(chainLink3, kCtrlTagVoLumChainConnector3)->Hide(true);
-  pGraphics->AttachControl(tremoloCard, kCtrlTagVoLumTremoloCard)->Hide(true);
-
-  yPos += volum::triptych_layout::kTriptychH + 4.f;
-
-  // Sub-row text (Replaces Amp Name / Focus Header)
-  const IRECT subRowArea(mainL, yPos, mainR, yPos + 54.f);
-  pGraphics->AttachControl(new VoLumSubRowTextControl(subRowArea), kCtrlTagVoLumSubRowText);
-  yPos += 54.f + 12.f; // Name + rule + gap
-
-  // ---- Knobs: [Channel] | [Input, Gate] | [Bass, Mid, Treble] | [Output] ----
-  const float colW = 64.f;
-  const float divW = 12.f;
-  const float knobRowTop = yPos;
-  const float knobT = knobRowTop + 20.f; // labelH
-  const float totalW = 7 * colW + 3 * divW + 20.f;
-  const float rowLeft = mainCX - totalW / 2.f;
-
-  auto knobX = [&](int slot) -> float {
-    float x = rowLeft;
-    int dividers = 0;
-    if (slot > 0)
-      dividers++;
-    if (slot > 2)
-      dividers++;
-    if (slot > 5)
-      dividers++;
-    return x + slot * colW + dividers * divW;
-  };
-
-  auto drawDivider = [&](float afterSlotRight, const char* group) {
-    float dx = afterSlotRight + divW / 2.f - 1.f;
-    auto ctrl = new VoLumDividerControl(IRECT(dx, knobT + 4.f, dx + 2.f, knobT + knobDiam - 4.f));
-    pGraphics->AttachControl(ctrl, -1, group);
-  };
-
-  auto drawKnobCol = [&](int slot, const char* label, int paramId, const char* suffix, const char* group,
-                         bool center_offset = false, int centerSlots = 3, int centerStart = 2, float centerOffset = 0.f,
-                         float centerColW = 80.f, const char* tooltip = nullptr, float knobDiamOverride = 0.f) {
-    float customColW = center_offset ? centerColW : colW;
-    float cx = center_offset ? (mainCX + centerOffset - (centerSlots * customColW) / 2.f
-                                + (slot - centerStart) * customColW + (customColW / 2.f))
-                             : knobX(slot) + (colW / 2.f);
-    // Optional smaller knob (e.g. dense 6-knob pitch rows); vertically centered
-    // against the standard knob band so the value baseline stays aligned.
-    const float effDiam = knobDiamOverride > 0.f ? knobDiamOverride : knobDiam;
-    float kL = cx - (effDiam / 2.f);
-    float kT = knobT + (knobDiam - effDiam) / 2.f;
-
-    // Use a wider label rect (-40.f to +40.f = 80px wide) to prevent "FEEDBACK" clipping
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(IRECT(cx - 40.f, knobRowTop, cx + 40.f, knobRowTop + 20.f), label), -1, group);
-    auto* knob = new VoLumDialKnobControl(
-      IRECT(kL, kT, kL + effDiam, kT + effDiam), paramId, "", volumKnobStyle, knobBackgroundBitmap);
+  volum::dial::AttachMixer(pGraphics, volumKnobStyle, onPedalClick);
+  pGraphics->AttachControl(new VoLumSubRowTextControl(IRECT(24, 292, 362, 320)), kCtrlTagVoLumSubRowText);
+  const auto drawKnobCol = [&](int slot, const char* label, int paramId, const char* suffix, const char* group) {
+    const float cx = 430.f + (slot - 1) * 83.f;
+    pGraphics->AttachControl(new VoLumKnobLabelControl(IRECT(cx - 40, 192, cx + 40, 211), label), -1, group);
+    auto* knob =
+      new VoLumDialKnobControl(IRECT(cx - 27, 211, cx + 27, 265), paramId, "", volumKnobStyle, knobBackgroundBitmap);
     pGraphics->AttachControl(knob, -1, group);
-    if (tooltip)
-      knob->SetTooltip(tooltip);
     knob->SetSelectedForKeyboard(mVolumSelectedKnobParamIdx == paramId);
-    pGraphics->AttachControl(
-      new VoLumParamValueControl(
-        IRECT(cx - 30.f, knobT + knobDiam + 2.f, cx + 30.f, knobT + knobDiam + 2.f + valueH), paramId, suffix),
-      -1, group);
+    pGraphics->AttachControl(new VoLumParamValueControl(IRECT(cx - 38, 267, cx + 38, 286), paramId, suffix), -1, group);
   };
-
-  // AMP KNOBS
+  pGraphics->AttachControl(new VoLumKnobLabelControl(IRECT(390, 159, 420, 189), "CH"));
+  const IRECT channelRect(420, 161, 588, 188);
   {
-    float cx = knobX(0);
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(IRECT(cx, knobRowTop, cx + colW, knobRowTop + 20.f), "CHANNEL", true), -1, "AMP_KNOBS");
-    float stepH = 28.f;
-    float stepTop = knobT + (knobDiam - stepH) / 2.f;
-    auto* channelStep = new VoLumChannelStepControl(IRECT(cx, stepTop, cx + colW, stepTop + stepH), [this](int newIdx) {
+    auto* channelStep = new VoLumChannelStepControl(channelRect, [this](int newIdx) {
       // When a custom MAIN amp is focused, the stepper lists the amp-WIDE gain
       // stages (channel-first). Selecting a channel snaps the cab to one that
       // carries it (No Cab last resort) and stages the .nam via the shared path.
@@ -556,424 +420,56 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     channelStep->SetChannels(mVolumChannelLabels, mVolumChannelIdx);
     pGraphics->AttachControl(channelStep, kCtrlTagVoLumChannelStep, "AMP_KNOBS");
   }
-  drawDivider(knobX(0) + colW, "AMP_KNOBS");
-  drawKnobCol(1, "INPUT", kInputLevel, "dB", "AMP_KNOBS", false);
-  drawKnobCol(2, "GATE", kNoiseGateThreshold, "dB", "AMP_KNOBS", false);
-  drawDivider(knobX(2) + colW, "AMP_KNOBS");
-  drawKnobCol(3, "BASS", kToneBass, "", "AMP_KNOBS", false);
-  drawKnobCol(4, "MID", kToneMid, "", "AMP_KNOBS", false);
-  drawKnobCol(5, "TREBLE", kToneTreble, "", "AMP_KNOBS", false);
-  drawDivider(knobX(5) + colW, "AMP_KNOBS");
-  drawKnobCol(6, "OUTPUT", kOutputLevel, "dB", "AMP_KNOBS", false);
-
-  // SUPPORT AMP KNOBS â€” identical layout to AMP_KNOBS, just bound to support params.
-  // Visibility is toggled on lane focus so the user sees one row at a time in the same slots.
+  drawKnobCol(1, "INPUT", kInputLevel, "dB", "AMP_KNOBS");
+  drawKnobCol(2, "GATE", kNoiseGateThreshold, "dB", "AMP_KNOBS");
+  drawKnobCol(3, "BASS", kToneBass, "", "AMP_KNOBS");
+  drawKnobCol(4, "MID", kToneMid, "", "AMP_KNOBS");
+  drawKnobCol(5, "TREBLE", kToneTreble, "", "AMP_KNOBS");
+  drawKnobCol(6, "OUTPUT", kOutputLevel, "dB", "AMP_KNOBS");
   {
-    float cx = knobX(0);
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(IRECT(cx, knobRowTop, cx + colW, knobRowTop + 20.f), "CHANNEL", true), -1,
-      "SUPPORT_AMP_KNOBS");
-    float stepH = 28.f;
-    float stepTop = knobT + (knobDiam - stepH) / 2.f;
-    auto* supChannelStep =
-      new VoLumChannelStepControl(IRECT(cx, stepTop, cx + colW, stepTop + stepH), [this](int newIdx) {
-        // Custom SUPPORT partner: the stepper lists the amp-WIDE gain stages
-        // (channel-first). Selecting a channel snaps the cab to one that carries
-        // it and stages the .nam via the shared path. The custom support loader
-        // resolves from mVolumCustomSupportChannel, set inside _VolumApplyCustomMainCabs.
-        if (mVolumCustomSupportIdx >= 0)
+    auto* supChannelStep = new VoLumChannelStepControl(channelRect, [this](int newIdx) {
+      // Custom SUPPORT partner: the stepper lists the amp-WIDE gain stages
+      // (channel-first). Selecting a channel snaps the cab to one that carries
+      // it and stages the .nam via the shared path. The custom support loader
+      // resolves from mVolumCustomSupportChannel, set inside _VolumApplyCustomMainCabs.
+      if (mVolumCustomSupportIdx >= 0)
+      {
+        const auto amp = volum::custom::CustomAmpAt(mVolumCustomSupportIdx);
+        const auto chans = volum::custom::AssignedChannels(amp);
+        if (newIdx >= 0 && newIdx < (int)chans.size())
         {
-          const auto amp = volum::custom::CustomAmpAt(mVolumCustomSupportIdx);
-          const auto chans = volum::custom::AssignedChannels(amp);
-          if (newIdx >= 0 && newIdx < (int)chans.size())
-          {
-            const int chosen = chans[(size_t)newIdx];
-            if (!_VolumActiveScene().supportActiveIrId.empty() && !volum::custom::ChannelHasDirect(amp, chosen))
-              _VolumClearIR(true, /*deferToCabSwap=*/true); // the new channel's capture is about to load
-            mVolumCustomSupportChannel = chosen; // resolver keeps this channel
-          }
-          _VolumApplyCustomMainCabs(mVolumCustomSupportIdx, true);
-          mVolumSupportNeedsLoad.store(true);
-          mVolumSettingsDirty = true;
-          _VolumMarkPresetDirty();
-          return;
+          const int chosen = chans[(size_t)newIdx];
+          if (!_VolumActiveScene().supportActiveIrId.empty() && !volum::custom::ChannelHasDirect(amp, chosen))
+            _VolumClearIR(true, /*deferToCabSwap=*/true); // the new channel's capture is about to load
+          mVolumCustomSupportChannel = chosen; // resolver keeps this channel
         }
-        GetParam(kSupportChannelIdx)->Set(newIdx);
-        SendParameterValueFromDelegate(kSupportChannelIdx, GetParam(kSupportChannelIdx)->GetNormalized(), true);
+        _VolumApplyCustomMainCabs(mVolumCustomSupportIdx, true);
         mVolumSupportNeedsLoad.store(true);
         mVolumSettingsDirty = true;
         _VolumMarkPresetDirty();
-      });
+        return;
+      }
+      GetParam(kSupportChannelIdx)->Set(newIdx);
+      SendParameterValueFromDelegate(kSupportChannelIdx, GetParam(kSupportChannelIdx)->GetNormalized(), true);
+      mVolumSupportNeedsLoad.store(true);
+      mVolumSettingsDirty = true;
+      _VolumMarkPresetDirty();
+    });
     supChannelStep->SetChannels(mVolumSupportChannelLabels, GetParam(kSupportChannelIdx)->Int());
     pGraphics->AttachControl(supChannelStep, kCtrlTagVoLumSupportChannelStep, "SUPPORT_AMP_KNOBS");
   }
-  drawDivider(knobX(0) + colW, "SUPPORT_AMP_KNOBS");
-  drawKnobCol(1, "INPUT", kSupportInputLevel, "dB", "SUPPORT_AMP_KNOBS", false);
-  drawKnobCol(2, "GATE", kSupportNoiseGateThreshold, "dB", "SUPPORT_AMP_KNOBS", false);
-  drawDivider(knobX(2) + colW, "SUPPORT_AMP_KNOBS");
-  drawKnobCol(3, "BASS", kSupportToneBass, "", "SUPPORT_AMP_KNOBS", false);
-  drawKnobCol(4, "MID", kSupportToneMid, "", "SUPPORT_AMP_KNOBS", false);
-  drawKnobCol(5, "TREBLE", kSupportToneTreble, "", "SUPPORT_AMP_KNOBS", false);
-  drawDivider(knobX(5) + colW, "SUPPORT_AMP_KNOBS");
-  drawKnobCol(6, "OUTPUT", kSupportOutputLevel, "dB", "SUPPORT_AMP_KNOBS", false);
-
-  // REVERB KNOBS (Centered)
-  const float effectKnobOffset = -38.f;
-  const float effectColW = 70.f;
-  drawKnobCol(1, "MIX", kReverbMix, "%", "REVERB_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(2, "DECAY", kReverbDecay, "s", "REVERB_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(3, "TONE", kReverbTone, "", "REVERB_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(4, "PRE-DLY", kReverbPreDelay, "ms", "REVERB_PREDELAY", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(5, "INTENSITY", kReverbShimmer, "%", "REVERB_SHIMMER", true, 5, 1, effectKnobOffset, effectColW);
-  IRECT reverbPickerRect(mainCX + 140.f, knobT + 2.f, mainCX + 230.f, knobT + knobDiam + valueH - 2.f);
+  drawKnobCol(1, "INPUT", kSupportInputLevel, "dB", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(2, "GATE", kSupportNoiseGateThreshold, "dB", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(3, "BASS", kSupportToneBass, "", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(4, "MID", kSupportToneMid, "", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(5, "TREBLE", kSupportToneTreble, "", "SUPPORT_AMP_KNOBS");
+  drawKnobCol(6, "OUTPUT", kSupportOutputLevel, "dB", "SUPPORT_AMP_KNOBS");
   pGraphics->AttachControl(
-    new VoLumModePickerControl(reverbPickerRect, kReverbMode, {"HALL", "PLATE", "OKTAVERB"}), -1, "REVERB_KNOBS");
-
-  // Reverb sub-mode pill is currently used by Oktaverb only. Keep the reusable pill UI,
-  // including the slimmer row and hover feedback, but do not expose placeholder modes.
-  const float subPillW = 256.f;
-  // Slimmer than the AMP-row toggleH (34) â€” the row carries text-only pill labels and a
-  // single slide-switch, so a tighter 28 px height keeps it from feeling visually heavy.
-  const float subPillH = 28.f;
-  const float subPillY = knobT + knobDiam + valueH + 18.f;
-  IRECT reverbSubPillRect(mainCX - subPillW / 2.f, subPillY, mainCX + subPillW / 2.f, subPillY + subPillH);
-  auto* reverbSubPill = new VoLumSubModePillControl(reverbSubPillRect, kReverbSubMode, {"HALO", "SHIMMER", "BLOOM"});
-  pGraphics->AttachControl(reverbSubPill, -1, "REVERB_SUBTOGGLE");
-  mVolumReverbSubModePill = reverbSubPill;
-
-  float revSwX = mainCX - 242.f;
-  pGraphics->AttachControl(new VoLumPowerSwitchControl(
-                             IRECT(revSwX - 14.f, knobT - 4.f, revSwX + 14.f, knobT + knobDiam + 2.f), kReverbActive),
-                           -1, "REVERB_POWER");
-
-  // DELAY KNOBS (Centered) - 5 slots: TIME, FEEDBACK, MIX, TONE, AGE.
-  // TIME (slot 1) swaps to a tempo DIVISION stepper when Sync is engaged, so it
-  // lives in its own group like the Tremolo RATE knob.
-  drawKnobCol(1, "TIME", kDelayTime, "ms", "DELAY_TIME", true, 5, 1, effectKnobOffset, effectColW,
-              "Delay time in ms. With TEMPO SYNC on it becomes a musical DIVISION locked to the song tempo.");
-  drawKnobCol(2, "FEEDBACK", kDelayFeedback, "%", "DELAY_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(3, "MIX", kDelayMix, "%", "DELAY_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  drawKnobCol(4, "TONE", kDelayTone, "", "DELAY_KNOBS", true, 5, 1, effectKnobOffset, effectColW);
-  // AGE slot is built manually so we can capture pointers to the label, knob and value
-  // controls. The slot's label and tooltip swap per delay mode (GRIT/WEAR/AGE/BLOOM)
-  // because the underlying parameter does meaningfully different things in each mode
-  // (Digital: bit-crush+noise, Analog: BBD wear, Reverse: fade-shape softness).
-  {
-    const int slot = 5;
-    const float customColW = effectColW;
-    const float cx = mainCX + effectKnobOffset - (5 * customColW) / 2.f + (slot - 1) * customColW + (customColW / 2.f);
-    const float kL = cx - (knobDiam / 2.f);
-    auto* ageLabel = new VoLumKnobLabelControl(IRECT(cx - 40.f, knobRowTop, cx + 40.f, knobRowTop + 20.f), "AGE");
-    pGraphics->AttachControl(ageLabel, -1, "DELAY_KNOBS");
-    auto* ageKnob = new VoLumDialKnobControl(
-      IRECT(kL, knobT, kL + knobDiam, knobT + knobDiam), kDelayAge, "", volumKnobStyle, knobBackgroundBitmap);
-    pGraphics->AttachControl(ageKnob, -1, "DELAY_KNOBS");
-    ageKnob->SetSelectedForKeyboard(mVolumSelectedKnobParamIdx == kDelayAge);
-    auto* ageValue = new VoLumParamValueControl(
-      IRECT(cx - 30.f, knobT + knobDiam + 2.f, cx + 30.f, knobT + knobDiam + 2.f + valueH), kDelayAge, "");
-    pGraphics->AttachControl(ageValue, -1, "DELAY_KNOBS");
-    mVolumDelayAgeLabel = ageLabel;
-    mVolumDelayAgeKnob = ageKnob;
-    mVolumDelayAgeValue = ageValue;
-  }
-  IRECT delayPickerRect(mainCX + 140.f, knobT + 2.f, mainCX + 230.f, knobT + knobDiam + valueH - 2.f);
+    new VoLumBuildInputControl(IRECT(9, 577, 144, 597), meterBackgroundBitmap, volumStyle), kCtrlTagInputMeter);
   pGraphics->AttachControl(
-    new VoLumModePickerControl(delayPickerRect, kDelayMode, {"DIGITAL", "ANALOG", "REVERSE"}), -1, "DELAY_KNOBS");
-
-  // Delay PingPong toggle sits below the knob block.
-  // Layout: [toggle][PING-PONG label]
-  // The slide-switch needs the standard 34 px height to render the bitmap handle without
-  // clipping, while the pill itself stays slim at 28 px. We therefore center the toggle
-  // vertically on the pill's center so the two sit on a shared visual baseline despite the
-  // height mismatch. Visibility is mode-dependent (PingPong hides on Reverse).
-  const float pillRowY = knobT + knobDiam + valueH + 18.f;
-  const float pillRowH = 28.f; // matches subPillH; slim pill height
-  const float ppSwitchW = 60.f;
-  const float ppSwitchH = 34.f; // standard slide-switch height; less than this clips bitmap
-  const float ppSwitchY = pillRowY - (ppSwitchH - pillRowH) * 0.5f;
-  const float ppSwitchX = mainCX - 220.f;
-  const float ppLabelW = 90.f;
-  pGraphics->AttachControl(
-    new NAMSwitchControl(IRECT(ppSwitchX, ppSwitchY, ppSwitchX + ppSwitchW, ppSwitchY + ppSwitchH), kDelayPingPong, "",
-                         volumToggleStyle, switchHandleBitmap),
-    -1, "DELAY_PINGPONG");
-  pGraphics->AttachControl(
-    new VoLumKnobLabelControl(
-      IRECT(ppSwitchX + ppSwitchW + 4.f, ppSwitchY, ppSwitchX + ppSwitchW + 4.f + ppLabelW, ppSwitchY + ppSwitchH),
-      "PING-PONG"),
-    -1, "DELAY_PINGPONG");
-
-  // DIVISION stepper occupies the TIME slot (slot 1) when Sync is engaged.
-  {
-    const float divCx = mainCX + effectKnobOffset - (5 * effectColW) / 2.f + (1 - 1) * effectColW + (effectColW / 2.f);
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(IRECT(divCx - 40.f, knobRowTop, divCx + 40.f, knobRowTop + 20.f), "DIVISION"), -1,
-      "DELAY_DIV");
-    const float divStepH = 28.f;
-    const float divStepTop = knobT + (knobDiam - divStepH) / 2.f;
-    auto* divStep = new VoLumChannelStepControl(
-      IRECT(divCx - 34.f, divStepTop, divCx + 34.f, divStepTop + divStepH), [this](int newIdx) {
-        GetParam(kDelayDivision)->Set(static_cast<double>(newIdx));
-        SendParameterValueFromDelegate(kDelayDivision, GetParam(kDelayDivision)->GetNormalized(), true);
-        OnParamChange(kDelayDivision);
-        _VolumMarkPresetDirty();
-      });
-    divStep->SetChannels(
-      {"1/2", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16"}, GetParam(kDelayDivision)->Int());
-    pGraphics->AttachControl(divStep, -1, "DELAY_DIV");
-    mVolumDelayDivStep = divStep;
-  }
-
-  // TEMPO SYNC toggle on the pill row, right of the PING-PONG toggle (which can
-  // hide on Reverse); sync stays available in every delay mode.
-  {
-    const float dSwitchX = mainCX + 40.f;
-    pGraphics->AttachControl(
-      new NAMSwitchControl(IRECT(dSwitchX, ppSwitchY, dSwitchX + ppSwitchW, ppSwitchY + ppSwitchH), kDelaySync, "",
-                           volumToggleStyle, switchHandleBitmap),
-      -1, "DELAY_SYNC");
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(
-        IRECT(dSwitchX + ppSwitchW + 4.f, ppSwitchY, dSwitchX + ppSwitchW + 4.f + ppLabelW, ppSwitchY + ppSwitchH),
-        "TEMPO SYNC"),
-      -1, "DELAY_SYNC");
-  }
-
-  float dlySwX = mainCX - 242.f;
-  pGraphics->AttachControl(
-    new VoLumPowerSwitchControl(IRECT(dlySwX - 14.f, knobT - 4.f, dlySwX + 14.f, knobT + knobDiam + 2.f), kDelayActive),
-    -1, "DELAY_POWER");
-
-  // TREMOLO KNOBS (Centered) - RATE / DEPTH / SHAPE / MIX (+ X-OVER in Harmonic).
-  // RATE (slot 1) swaps to a tempo DIVISION stepper when Sync is engaged.
-  drawKnobCol(1, "RATE", kTremoloRate, "Hz", "TREMOLO_RATE", true, 5, 1, effectKnobOffset, effectColW,
-              "Tremolo speed in Hz. With TEMPO SYNC on it becomes a musical DIVISION locked to the song tempo.");
-  drawKnobCol(2, "DEPTH", kTremoloDepth, "%", "TREMOLO_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "How far the volume dips each cycle. 100% = full silence at the trough.");
-  drawKnobCol(3, "SHAPE", kTremoloShape, "%", "TREMOLO_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "Morphs the LFO from a smooth sine (0%) toward a hard square-wave chop (100%).");
-  drawKnobCol(4, "MIX", kTremoloMix, "%", "TREMOLO_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "Blend between dry and the tremolo'd signal. 100% = fully modulated.");
-  drawKnobCol(5, "X-OVER", kTremoloCrossover, "Hz", "TREMOLO_XOVER", true, 5, 1, effectKnobOffset, effectColW,
-              "HARMONIC mode only: the split frequency where the low and high bands pulse out of phase.");
-  IRECT tremoloPickerRect(mainCX + 140.f, knobT + 2.f, mainCX + 230.f, knobT + knobDiam + valueH - 2.f);
-  auto* tremoloModePicker =
-    new VoLumModePickerControl(tremoloPickerRect, kTremoloMode, {"OPTICAL", "BIAS", "HARMONIC"});
-  tremoloModePicker->SetTooltip(
-    "OPTICAL = asymmetric photocell throb (sag down, snap up) | BIAS = smooth symmetric "
-    "sine | HARMONIC = phasey out-of-phase band split (adds the X-OVER knob).");
-  pGraphics->AttachControl(tremoloModePicker, -1, "TREMOLO_KNOBS");
-
-  // DIVISION stepper occupies the RATE slot (slot 1) when Sync is engaged.
-  {
-    const float divCx = mainCX + effectKnobOffset - (5 * effectColW) / 2.f + (1 - 1) * effectColW + (effectColW / 2.f);
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(IRECT(divCx - 40.f, knobRowTop, divCx + 40.f, knobRowTop + 20.f), "DIVISION"), -1,
-      "TREMOLO_DIV");
-    const float divStepH = 28.f;
-    const float divStepTop = knobT + (knobDiam - divStepH) / 2.f;
-    auto* divStep = new VoLumChannelStepControl(
-      IRECT(divCx - 34.f, divStepTop, divCx + 34.f, divStepTop + divStepH), [this](int newIdx) {
-        GetParam(kTremoloDivision)->Set(static_cast<double>(newIdx));
-        SendParameterValueFromDelegate(kTremoloDivision, GetParam(kTremoloDivision)->GetNormalized(), true);
-        OnParamChange(kTremoloDivision);
-        _VolumMarkPresetDirty();
-      });
-    divStep->SetChannels(
-      {"1/2", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16"}, GetParam(kTremoloDivision)->Int());
-    pGraphics->AttachControl(divStep, -1, "TREMOLO_DIV");
-    mVolumTremoloDivStep = divStep;
-  }
-
-  // TEMPO SYNC toggle below the knob block (mirrors the delay ping-pong row).
-  {
-    const float tSwitchX = mainCX - 220.f;
-    const float tSwitchY = pillRowY - (ppSwitchH - pillRowH) * 0.5f;
-    pGraphics->AttachControl(new NAMSwitchControl(IRECT(tSwitchX, tSwitchY, tSwitchX + ppSwitchW, tSwitchY + ppSwitchH),
-                                                  kTremoloSync, "", volumToggleStyle, switchHandleBitmap),
-                             -1, "TREMOLO_SYNC");
-    pGraphics->AttachControl(
-      new VoLumKnobLabelControl(
-        IRECT(tSwitchX + ppSwitchW + 4.f, tSwitchY, tSwitchX + ppSwitchW + 4.f + ppLabelW, tSwitchY + ppSwitchH),
-        "TEMPO SYNC"),
-      -1, "TREMOLO_SYNC");
-  }
-
-  float tremSwX = mainCX - 242.f;
-  pGraphics->AttachControl(
-    new VoLumPowerSwitchControl(
-      IRECT(tremSwX - 14.f, knobT - 4.f, tremSwX + 14.f, knobT + knobDiam + 2.f), kTremoloActive),
-    -1, "TREMOLO_POWER");
-
-  // CHORUS KNOBS (Centered) - RATE / DEPTH / TONE / WIDTH / MIX. Five plain 0..1
-  // knobs, no tempo sync and no per-mode slot swap: the mode picker retunes what
-  // each knob spans instead of changing which knobs exist.
-  drawKnobCol(1, "RATE", kChorusRate, "%", "CHORUS_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "LFO speed. Each voice has its own range: CLASSIC 0.1-10 Hz, WARPED 0.2-6, CLEAR "
-              "0.1-2, ENSEMBLE 0.15-3.");
-  drawKnobCol(2, "DEPTH", kChorusDepth, "%", "CHORUS_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "Detune in cents, the same strength at any RATE (CLASSIC: the Juno delay sweep, "
-              "0-6 ms). High values go seasick; at the slowest rates the deepest settings are capped.");
-  drawKnobCol(3, "TONE", kChorusTone, "%", "CHORUS_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "Low-pass on the wet voice only (3-12 kHz). Counter-clockwise darkens the chorus "
-              "without dulling the dry amp.");
-  drawKnobCol(4, "WIDTH", kChorusWidth, "%", "CHORUS_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "How far apart the left and right modulation runs. 0% is mono-safe, 100% is the "
-              "widest image. ENSEMBLE: spreads the L/C/R voices; CLEAR: stereo cross-mix.");
-  drawKnobCol(5, "MIX", kChorusMix, "%", "CHORUS_KNOBS", true, 5, 1, effectKnobOffset, effectColW,
-              "Dry/wet blend. 0% is bit-perfect bypass; on WARPED, 100% is full vibrato with no dry left.");
-  IRECT chorusPickerRect(mainCX + 140.f, knobT + 2.f, mainCX + 230.f, knobT + knobDiam + valueH - 2.f);
-  auto* chorusModePicker =
-    new VoLumModePickerControl(chorusPickerRect, kChorusMode, {"CLASSIC", "WARPED", "CLEAR", "ENSEMBLE"});
-  chorusModePicker->SetTooltip(
-    "CLASSIC = Juno-60 stereo sweep | WARPED = tape wow and flutter (MIX 100% = vibrato) | "
-    "CLEAR = Dimension-style wide, mono-clean | ENSEMBLE = 80s tri-stereo rack chorus, L/C/R.");
-  pGraphics->AttachControl(chorusModePicker, -1, "CHORUS_KNOBS");
-
-  float chorusSwX = mainCX - 242.f;
-  pGraphics->AttachControl(
-    new VoLumPowerSwitchControl(
-      IRECT(chorusSwX - 14.f, knobT - 4.f, chorusSwX + 14.f, knobT + knobDiam + 2.f), kChorusActive),
-    -1, "CHORUS_POWER");
-
-  // PRE KNOBS
-  drawKnobCol(1, "GAIN", kPreNam1Gain, "dB", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(2, "BASS", kPreNam1Bass, "", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(3, "MID", kPreNam1Mid, "", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(4, "MID Hz", kPreNam1MidFreq, "Hz", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(5, "TREBLE", kPreNam1Treble, "", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(6, "LEVEL", kPreNam1Level, "dB", "PRE_NAM1_KNOBS", true, 6, 1, 0.f, 66.f);
-
-  drawKnobCol(1, "GAIN", kPreNam2Gain, "dB", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(2, "BASS", kPreNam2Bass, "", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(3, "MID", kPreNam2Mid, "", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(4, "MID Hz", kPreNam2MidFreq, "Hz", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(5, "TREBLE", kPreNam2Treble, "", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(6, "LEVEL", kPreNam2Level, "dB", "PRE_NAM2_KNOBS", true, 6, 1, 0.f, 66.f);
-
-  // 1176-style FET compressor: Input drives, Attack/Release, Output. Ratio fixed at 4:1; Mix locked at 1.0
-  // (kPreCompRatio and kPreCompMix retained as EParams for state compatibility but hidden from UI).
-  drawKnobCol(2, "INPUT", kPreCompAmount, "", "COMP_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(3, "ATTACK", kPreCompAttack, "ms", "COMP_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(4, "RELEASE", kPreCompRelease, "ms", "COMP_KNOBS", true, 6, 1, 0.f, 66.f);
-  drawKnobCol(5, "OUTPUT", kPreCompLevel, "dB", "COMP_KNOBS", true, 6, 1, 0.f, 66.f);
-
-  const float preSwX = mainCX - 242.f;
-  pGraphics->AttachControl(new VoLumPowerSwitchControl(
-                             IRECT(preSwX - 14.f, knobT - 4.f, preSwX + 14.f, knobT + knobDiam + 2.f), kPreCompActive),
-                           -1, "COMP_POWER");
-  pGraphics->AttachControl(new VoLumPowerSwitchControl(
-                             IRECT(preSwX - 14.f, knobT - 4.f, preSwX + 14.f, knobT + knobDiam + 2.f), kPreNam1Active),
-                           -1, "PRE_NAM1_POWER");
-  pGraphics->AttachControl(new VoLumPowerSwitchControl(
-                             IRECT(preSwX - 14.f, knobT - 4.f, preSwX + 14.f, knobT + knobDiam + 2.f), kPreNam2Active),
-                           -1, "PRE_NAM2_POWER");
-
-  // PITCH KNOBS (Transpose + Octaver). Mirrors the centered REVERB effect layout: a
-  // right-hand mode picker (TRANSPOSE / OCTAVER) swaps between two knob groups; the
-  // Octaver group adds a VINTAGE / MODERN voicing pill. The granular engine runs at a
-  // fixed ~21 ms latency (reported to the host for PDC), so there is no QUALITY knob.
-  pGraphics->AttachControl(new VoLumPowerSwitchControl(
-                             IRECT(preSwX - 14.f, knobT - 4.f, preSwX + 14.f, knobT + knobDiam + 2.f), kPrePitchActive),
-                           -1, "PITCH_POWER");
-
-  // Sparse pitch rows (3-4 knobs) sit in the centered zone left of the mode picker.
-  const float pitchColW = 78.f;
-  const float pitchKnobDiam = 60.f;
-  const float pitchKnobOffset = -42.f;
-
-  // Transpose: SEMI, MIX, LEVEL (3 knobs centered).
-  drawKnobCol(1, "SEMI", kPrePitchSemitones, "st", "PITCH_TRANSPOSE_KNOBS", true, 3, 1, pitchKnobOffset, pitchColW,
-              "Transpose the whole signal in half-steps (-12..+7). Tuned tightest for drop tuning; "
-              "pick INSTANT (mono) or POLY (chords) below.",
-              pitchKnobDiam);
-  drawKnobCol(2, "MIX", kPrePitchMix, "%", "PITCH_TRANSPOSE_KNOBS", true, 3, 1, pitchKnobOffset, pitchColW,
-              "Blend between dry and the shifted signal. 100% = fully retuned.", pitchKnobDiam);
-  drawKnobCol(3, "LEVEL", kPrePitchLevel, "dB", "PITCH_TRANSPOSE_KNOBS", true, 3, 1, pitchKnobOffset, pitchColW,
-              "Output level of the Pitch pedal (dB). 0 = unity gain.", pitchKnobDiam);
-
-  // Octaver: OCT DN, OCT UP, DRY, LEVEL (4 knobs centered).
-  drawKnobCol(1, "OCT DN", kPrePitchOctDown, "%", "PITCH_OCTAVER_KNOBS", true, 4, 1, pitchKnobOffset, pitchColW,
-              "Level of the octave-down (sub) voice. Stacks independently with OCT UP and DRY.", pitchKnobDiam);
-  drawKnobCol(2, "OCT UP", kPrePitchOctUp, "%", "PITCH_OCTAVER_KNOBS", true, 4, 1, pitchKnobOffset, pitchColW,
-              "Level of the octave-up voice. Stacks independently with OCT DN and DRY.", pitchKnobDiam);
-  drawKnobCol(3, "DRY", kPrePitchDry, "%", "PITCH_OCTAVER_KNOBS", true, 4, 1, pitchKnobOffset, pitchColW,
-              "Level of the unshifted (dry) voice. The Octaver blends three independent voices (OCT DN / OCT UP / "
-              "DRY), so there is no single wet/dry MIX like the other effects.",
-              pitchKnobDiam);
-  drawKnobCol(4, "LEVEL", kPrePitchLevel, "dB", "PITCH_OCTAVER_KNOBS", true, 4, 1, pitchKnobOffset, pitchColW,
-              "Output level of the Pitch pedal (dB). 0 = unity gain.", pitchKnobDiam);
-
-  IRECT pitchPickerRect(mainCX + 140.f, knobT + 2.f, mainCX + 230.f, knobT + knobDiam + valueH - 2.f);
-  auto* pitchModePicker = new VoLumModePickerControl(pitchPickerRect, kPrePitchMode, {"TRANSPOSE", "OCTAVER"});
-  pitchModePicker->SetTooltip(
-    "TRANSPOSE = shift the whole signal by semitones (drop tuning / capo) | OCTAVER = "
-    "Polyphonic blend of independent octave-down / octave-up / dry voices.");
-  pGraphics->AttachControl(pitchModePicker, -1, "PITCH_MODE_PICKER");
-
-  const float pitchPillW = 200.f;
-  const float pitchPillH = 28.f;
-  const float pitchPillY = knobT + knobDiam + valueH + 18.f;
-  IRECT pitchVoicingRect(mainCX - pitchPillW / 2.f, pitchPillY, mainCX + pitchPillW / 2.f, pitchPillY + pitchPillH);
-  auto* pitchVoicingPill = new VoLumSubModePillControl(pitchVoicingRect, kPrePitchVoicing, {"VINTAGE", "MODERN"});
-  pitchVoicingPill->SetTooltip(
-    "Octaver voice colour. VINTAGE = warmer octave voices (tanh drive + low-pass) | "
-    "MODERN = clean. Shapes the wet voices only, so raise OCT DN/UP to hear it.");
-  pGraphics->AttachControl(pitchVoicingPill, -1, "PITCH_VOICING");
-  // Transpose engine character (shares the voicing pill's slot; mode picks which).
-  // Two modes only: INSTANT and POLY. The underlying enum is
-  // {Drop=0, Instant=1, Poly=2} (serialization-frozen; Drop is retired from the
-  // picker and any legacy Drop preset now plays as the improved INSTANT), so the
-  // pill maps its two slots to param values {1, 2} via SetValueMap.
-  auto* pitchTransCharPill = new VoLumSubModePillControl(pitchVoicingRect, kPrePitchTransChar, {"INSTANT", "POLY"});
-  pitchTransCharPill->SetValueMap(
-    {volum::kVoLumPitchCharacterInstant, volum::kVoLumPitchCharacterPoly}, volum::kVoLumPitchCharacterCount - 1);
-  pitchTransCharPill->SetTooltip(
-    "Transpose engine. INSTANT = lowest latency (~8.6 ms), tightest attack, single "
-    "notes / lead lines - use for fast live tracking | POLY = tracks CHORDS, not just "
-    "single notes (~14 ms) - use for riffs, dyads and full chords. Both hold pitch on "
-    "low drop-tuned strings.");
-  pGraphics->AttachControl(pitchTransCharPill, -1, "PITCH_TRANSCHAR");
-
-  // I/O meters
-  const float meterW = 8.f;
-  const float meterH = knobDiam + 10.f;
-  const float meterTop = knobT - 5.f;
-  const float gapMeterToKnob = 18.f;
-  const float gapLabelToMeter = 8.f;
-  const float meterLabelStripW = 16.f;
-
-  const float inMeterR = rowLeft - gapMeterToKnob;
-  const float inMeterL = inMeterR - meterW;
-  const float inLabelR = inMeterL - gapLabelToMeter;
-  const float inLabelL = inLabelR - meterLabelStripW;
-
-  pGraphics->AttachControl(new VoLumVerticalLabelControl(IRECT(inLabelL, meterTop, inLabelR, meterTop + meterH), "IN"));
-  pGraphics->AttachControl(
-    new NAMMeterControl(IRECT(inMeterL, meterTop, inMeterR, meterTop + meterH), meterBackgroundBitmap, volumStyle),
-    kCtrlTagInputMeter);
-
-  // Toggles: slide switch + label side by side
-  const float toggleY = knobT + knobDiam + valueH + 2.f + 10.f;
-  const float switchW = 60.f;
-  const float switchH = toggleH;
-
-  // Global Master Volume Output Meter-Fader Bay (92x150), right-aligned flush
-  // with the POST triptych edge and spanning the knob + toggle vertical band.
-  // Permanently visible across AMP, Dual Amp, PRE, and POST sections.
-  pGraphics->AttachControl(
-    new VoLumMasterFaderControl(
-      volum::master_bay::BuildBayRect(triptychArea.R, knobRowTop, toggleY + toggleH).As<IRECT>(), false),
+    new VoLumMasterFaderControl(volum::master_bay::BuildBayRect(890, 356, 568).As<IRECT>(), false),
     kCtrlTagVoLumMasterFader);
-
-  // ---- Toggle row layout ----
-  //   NOISE GATE | EQ
-  //
-  // DUAL AMP toggle now lives as a chip in the hero's top-right corner, and PAN is a per-lane
-  // floor-strip rail at the bottom of each hero panel â€” see VoLumHeroImageControl.
-  float ngX = mainCX - 136.f;
-  float eqX = mainCX + 30.f;
-
+  const float ngX = 597, eqX = 765, toggleY = 158, switchW = 60, switchH = 34;
   // MAIN lane toggles (NOISE GATE / EQ bound to MAIN params)
   pGraphics->AttachControl(new NAMSwitchControl(IRECT(ngX, toggleY, ngX + switchW, toggleY + switchH), kNoiseGateActive,
                                                 "", volumToggleStyle, switchHandleBitmap),
@@ -1004,18 +500,14 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     new VoLumKnobLabelControl(IRECT(eqX + switchW + 4.f, toggleY, eqX + switchW + 46.f, toggleY + switchH), "EQ"), -1,
     "SUPPORT_LANE_TOGGLES");
 
-  const IRECT footerArea(mainL, toggleY + toggleH + footerGap, mainR, toggleY + toggleH + footerGap + footerH);
-  pGraphics->AttachControl(new VoLumFooterControl(footerArea), kCtrlTagVoLumFooter);
-  const IRECT hintArea(mainL, footerArea.B, mainR, footerArea.B + hintH);
-  pGraphics->AttachControl(new VoLumKeyboardHintControl(hintArea), kCtrlTagVoLumKeyboardHint);
+  pGraphics->AttachControl(new VoLumFooterControl(IRECT(144, 575, 494, 599)), kCtrlTagVoLumFooter);
+  pGraphics->AttachControl(new VoLumKeyboardHintControl(IRECT(494, 575, 881, 599)), kCtrlTagVoLumKeyboardHint);
+  pGraphics->AttachControl(new VoLumListMenuControl(b), kCtrlTagVoLumDialMenu)->Hide(true);
   if (!mVolumLastLoadedFile.empty())
     pGraphics->GetControlWithTag(kCtrlTagVoLumFooter)->As<VoLumFooterControl>()->SetText(mVolumLastLoadedFile.c_str());
 
   pGraphics->AttachControl(new VoLumExactEntryControl(b, kInputLevel, "INPUT"), kCtrlTagVoLumExactEntry)->Hide(true);
-  pGraphics
-    ->AttachControl(new VoLumPreCaptureMenuControl(IRECT(mainL, knobRowTop, mainL + 220.f, knobRowTop + 160.f)),
-                    kCtrlTagVoLumPreCaptureMenu)
-    ->Hide(true);
+  pGraphics->AttachControl(new VoLumPreCaptureMenuControl(b), kCtrlTagVoLumPreCaptureMenu)->Hide(true);
   // Dual-amp SUPPORT picker: scrollable list with "(none)" + factory amps.
   // Dual-amp SUPPORT picker: scrollable list with "(none)" + factory amps + a
   // "CUSTOM" group (shown only when custom amps exist). Picking a custom amp
@@ -1075,12 +567,6 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     new VoLumMasterFaderControl(volum::master_bay::PlayBayRect(b.R, b.B - 130.f, b.B - 8.f).As<IRECT>(), true),
     kCtrlTagVoLumPlayMasterFader);
 
-  // Plate first (under the ink), then the right-rail cluster and the name.
-  // The cluster sits above the PLAY surface so it stays clickable in PLAY, and
-  // below the overlays attached after this point.
-  pGraphics->AttachControl(
-    new VoLumBuildHeaderPlateControl(IRECT(header.plateL, header.plateT, header.plateR, header.plateB)),
-    kCtrlTagVoLumHeaderPlate);
   auto* modeToggle = new VoLumModeToggleControl(IRECT(header.toggleL, header.inkT, header.toggleR, header.inkB),
                                                 [this](volum::UiMode mode) { _VolumSetUiMode(mode); });
   modeToggle->SetMode(mVolumUiMode);
@@ -1481,6 +967,10 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
 
   // Keyboard: keep the original arrows, add a shallow PRE/AMP/POST focus layer.
   pGraphics->SetKeyHandlerFunc([this](const IKeyPress& key, bool isUp) {
+    if (auto* ui = GetUI())
+      if (auto* entry = ui->GetControlWithTag(kCtrlTagVoLumExactEntry))
+        if (entry->As<VoLumExactEntryControl>()->TakeCompletion() && !isUp && key.VK == kVK_RETURN)
+          return true;
     if (isUp)
       return false;
     // PLAY swallows digits, S, Space, Backspace and Enter below; a name being typed
@@ -1687,37 +1177,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
 
     if (key.VK == kVK_UP || key.VK == kVK_DOWN)
     {
-      // Navigate one combined list: factory amps [0..N-1] then custom amps
-      // [N..N+C-1], wrapping across the whole thing so arrows reach CUSTOM.
-      auto* pGfx = GetUI();
-      VoLumAmpListControl* ampList = nullptr;
-      if (pGfx)
-        if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-          ampList = al->As<VoLumAmpListControl>();
-
-      const int N = volum::kAmpCount;
-      const int C = ampList ? ampList->GetCustomCount() : 0;
-      const int total = N + C;
-      int cur = mVolumAmpIdx;
-      if (ampList && ampList->GetCustomSelected() >= 0)
-        cur = N + ampList->GetCustomSelected();
-      const int dir = (key.VK == kVK_UP) ? -1 : 1;
-      const int newPos = ((cur + dir) % total + total) % total;
-
-      _ClearVoLumKnobSelection();
-      _VolumSaveCurrentToSettings();
-
-      if (newPos >= N)
-      {
-        // Custom amp (mock: display-only; underlying factory DSP unchanged).
-        _VolumSelectCustomAmp(newPos - N);
-        return true;
-      }
-
-      const int newIdx = newPos;
-      _VolumSelectFactoryAmp(newIdx);
-      if (ampList)
-        ampList->SetSelected(newIdx); // also clears any custom selection
+      if (auto* ui = GetUI())
+        if (auto* al = ui->GetControlWithTag(kCtrlTagVoLumAmpList))
+          al->As<VoLumAmpListControl>()->Step(key.VK == kVK_UP ? -1 : 1);
       return true;
     }
     if (key.VK == kVK_LEFT || key.VK == kVK_RIGHT)

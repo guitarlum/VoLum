@@ -10,6 +10,7 @@
 // Extracted from VoLumCoreControls.h on the 1.0 hygiene split.
 
 #include "VoLumColorHelpers.h"
+#include "VoLumDialTone.h"
 #include "VoLumSecondPress.h"
 
 #include <algorithm>
@@ -54,6 +55,20 @@ public:
   void Draw(IGraphics& g) override
   {
     const int n = (int)mLabels.size();
+
+    if (n >= 1 && n <= 6)
+    {
+      const auto style = VoLumSelectionStyle::Brass;
+      for (int i = 0; i < n; ++i)
+      {
+        const IRECT box(420.f + 28 * i, mRECT.T, 447.f + 28 * i, mRECT.B);
+        g.DrawRoundRect(VoLumColors::FRAME, box.GetPadded(-1), 3);
+        DrawVoLumSelection(g, box, i == mSelected, i == mHover, style);
+        const IText text(13, SelectionInkColor(style, i == mSelected), "Josefin-Bold");
+        g.DrawText(text, FitTextToWidth(g, text, mLabels[i].c_str(), box.W() - 4).c_str(), box);
+      }
+      return;
+    }
     const float arrowW = 18.f;
 
     // Minimal Art Deco: thin gold lines flanking the channel number
@@ -94,7 +109,14 @@ public:
       return;
 
     const float hitW = 22.f;
-    if (x < mRECT.L + hitW)
+    if (n <= 6)
+    {
+      const int pos = volum::dial::ChannelAt(x, n);
+      if (pos < 0)
+        return;
+      mSelected = pos;
+    }
+    else if (x < mRECT.L + hitW)
       mSelected = (mSelected - 1 + n) % n;
     else if (x > mRECT.R - hitW)
       mSelected = (mSelected + 1) % n;
@@ -115,6 +137,12 @@ public:
   void OnMouseOver(float x, float y, const IMouseMod& mod) override
   {
     const float hitW = 22.f;
+    const int hover = volum::dial::ChannelAt(x, GetNumChannels());
+    if (hover != mHover)
+    {
+      mHover = hover;
+      SetDirty(false);
+    }
     bool left = (x < mRECT.L + hitW);
     bool right = (x > mRECT.R - hitW);
     if (left != mMouseOverLeft || right != mMouseOverRight)
@@ -127,12 +155,14 @@ public:
 
   void OnMouseOut() override
   {
+    mHover = -1;
     mMouseOverLeft = false;
     mMouseOverRight = false;
     SetDirty(false);
   }
 
 private:
+  int mHover = -1;
   int mSelected = 0;
   bool mMouseOverLeft = false;
   bool mMouseOverRight = false;
@@ -153,7 +183,11 @@ public:
   void Draw(IGraphics& g) override
   {
     if (mHintText.empty())
+    {
+      g.DrawText(IText(12.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Far),
+                 "Drag values to adjust    /    Double-click to reset", mRECT);
       return;
+    }
 
     const IRECT ink = mRECT.GetPadded(-18.f, 0.f, -18.f, 0.f);
     const IText text(10.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Center, EVAlign::Middle);

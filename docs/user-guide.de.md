@@ -30,8 +30,8 @@ VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **
 
 1. **Gitarre anschließen.** Öffne in der Standalone-App die Einstellungen (das Zahnrad oben rechts), bleib auf **SIGNAL** und klicke **Audio & MIDI devices...**. Wähle dein Audio-Interface, einen Mono-Eingang für die Gitarre und deine Ausgänge. In einer DAW legst du VoLum auf eine Spur, die deine Gitarre aufnimmt.
 2. **Spielen.** VoLum öffnet in PLAY, fünf Sounds liegen schon auf den Programmen 0 bis 4. Klicke einen an oder schalte mit den Pfeiltasten oder einem MIDI-Fußcontroller durch.
-3. **Sound anpassen.** Klicke den Schalter oben rechts oder drücke **P**, um BUILD zu öffnen. Beim ersten Mal zeigt ein Hinweis **Tweak your sound** darauf. Wähle einen Amp in der linken Liste, dann Kanal und Cab.
-4. **Pedale und Effekte hinzufügen.** Klicke **PRE** für Pedale vor dem Amp, **POST** für Chorus, Delay, Reverb und Tremolo.
+3. **Sound anpassen.** Klicke den Schalter oben rechts oder drücke **P**, um BUILD zu öffnen. Beim ersten Mal zeigt ein Hinweis **Tweak your sound** darauf. Wähle einen Amp auf der Skala oben, dann Kanal und Cab.
+4. **Pedale und Effekte hinzufügen.** Klicke den Schalter oben im Pedalstreifen. Ziehe an einem Wert darunter, um den Klang einzustellen.
 5. **Sound speichern.** Drücke **Strg+S**, gib einen Namen ein und drücke Enter. Zurück in PLAY legt **+ Add this sound** ihn auf die nächste freie Programmnummer.
 
 ## Die BUILD-Ansicht
@@ -40,27 +40,27 @@ VoLum ist eine Gitarren-Amp-Sammlung für Bühne, Studio und Übungsplatz. In **
 
 In BUILD baust du einen Sound.
 
-1. **Amp-Liste:** die 15 mitgelieferten Amps, darunter deine eigenen unter **CUSTOM**.
+1. **Amp-Skala:** 15 mitgelieferte Amps, nach Klang gruppiert. **All amps** zeigt die vollständigen Namen, **Custom** öffnet deine eigene Sammlung.
 2. **Amp-Panel:** der Amp, den du bearbeitest. Mit Dual Amp teilt es sich in **MAIN** und **SUPPORT**.
-3. **Kanal- und Cab-Reihe.**
-4. **Reglerzeile:** die Regler des gewählten Amps, Pedals oder Effekts.
-5. **PRE | AMP | POST-Leiste:** öffnet immer einen Bereich (oder drücke `1`, `2`, `3`).
+3. **CH und Cabs:** Wähle den Kanal über den Amp-Reglern und das Cab oder die IR darunter.
+4. **Mixer:** Alle acht Pedale bleiben unter dem Amp in Signalreihenfolge sichtbar. Leuchtet der Schalter, ist das Pedal an.
+5. **PRE → AMP → POST:** Mit `1`, `2`, `3` verschiebst du den Tastaturfokus, ohne andere Regler auszublenden.
 6. **Master-Feld (unten rechts):** globaler **MASTER**-Fader (+6 bis −40 dB / OFF) über zwei Live-Stereo-OUT-Metern, mit einer **MUTE**-Taste, die sich die Fader-Position merkt (schaltet das Gitarren-Rig stumm, während das Metronom hörbar bleibt). Ein Doppelklick springt zurück auf `0.0 dB` (Unity); Ziehen mit `Shift` oder `Strg` stellt fein ein. Der Master ist global und wird nie in Presets gespeichert, sodass deine Abhörlautstärke beim Amp- oder Preset-Wechsel gleich bleibt.
 7. **Toolbar (oben rechts):** PLAY/BUILD-Umschalter, Tuner, Metronom und Einstellungen.
 
-Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets.
+Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets. Für eine Kopie klickst du auf **Save as** und gibst einen neuen Namen ein.
 
-**Regler:** ziehen oder Mausrad. Doppelklick setzt einen Regler zurück. Pedal- und Effektregler bleiben auch bei ausgeschaltetem Pedal bedienbar.
+**Regler und unterstrichene Werte:** nach oben oder unten ziehen oder das Mausrad nutzen. Ein Doppelklick setzt den Wert zurück. Klicke einmal und drücke `Enter`, um einen genauen Wert einzugeben. Du kannst auch ausgeschaltete Pedale einstellen.
 
 ### Jeder Amp merkt sich sein Rig
 
 VoLum merkt sich Cab, Kanal, Regler, PRE-Pedale, POST-Effekte und Dual Amp für jeden Amp getrennt. Wechselst du zu einem Amp zurück, ist alles so, wie du es verlassen hast.
 
-Willst du beim Ausprobieren verschiedener Amps dieselben Pedale oder Effekte behalten, klicke das **Schloss** in der PRE- oder POST-Kopfzeile. Weichen die gesperrten Pedale von dem ab, was dieser Amp gespeichert hat, erscheint ein **Store**-Pfeil; ein Klick speichert sie für diesen Amp. Entsperren bringt die eigenen Pedale des Amps zurück. Der Wechsel zu PLAY behält, was du hörst: VoLum speichert den gesperrten Bereich für den aktuellen Amp und entsperrt.
+Mit **Keep FX** behältst du PRE und POST beim Amp-Wechsel bei. Über das jeweilige **Schloss** kannst du auch nur einen Bereich sperren. Weichen die gesperrten Pedale von dem ab, was dieser Amp gespeichert hat, erscheint ein **Store**-Pfeil; ein Klick speichert sie für diesen Amp. Entsperren bringt die eigenen Pedale des Amps zurück. Der Wechsel zu PLAY behält, was du hörst: VoLum speichert den gesperrten Bereich für den aktuellen Amp und entsperrt.
 
 ## Amps und Cabs
 
-Wähle einen Amp in der linken Liste oder drücke `Up` / `Down`. Zur Orientierung:
+Klicke auf einen Amp oder ziehe über die Skala. Halte kurz an, um einen Amp zu hören, und lass beim gewünschten Amp los. Mit dem Mausrad über der Skala oder `Up` / `Down` schaltest du die Amps durch. **A/B** wechselt zwischen den beiden zuletzt ausprobierten Amps. Zur Orientierung:
 
 - **Clean, Blues und Boutique:** Sebago Texas Flood (eine Pedal-Plattform im Stil des Dumble Steel String Singer), THC Sunset, Bad Cat Mini Cat.
 - **Vintage und Classic-Rock-Crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
@@ -79,7 +79,7 @@ Alle mitgelieferten Amps, Cabs und PRE-Pedale sind NAM-A2-Captures. Kommt dein R
 
 ![VoLum PRE-Bereich](user-guide-pre.png)
 
-PRE-Pedale liegen vor dem Amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Klicke **PRE** (oder drücke `1`), klicke eine Pedalkarte an, schalte sie mit ihrer LED ein (oder `Space`; `B` im Plug-in) und stell sie in der Reglerzeile ein.
+PRE-Pedale liegen vor dem Amp: **PITCH**, **COMP**, **NAM 1**, **NAM 2**. Du kannst die Schalter und Werte direkt bedienen. Für die Tastatur klickst du aufs Pedalbild oder wählst mit `1` und `Tab` ein Pedal aus. `Space` (`B` im Plug-in) schaltet es ein und aus.
 
 ### Pitch
 
@@ -100,7 +100,7 @@ Wähle **TRANSPOSE** oder **OCTAVER** (Standard).
 
 ![VoLum Menü für PRE-Pedal-Captures](user-guide-pre-pedal.png)
 
-**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Ein Klick auf eine leere Karte öffnet die Auswahl; bei einer belegten Karte wählt der erste Klick sie aus und der zweite wechselt das Pedal. Deine eigenen Pedale stehen unter **CUSTOM**.
+**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Klicke auf **+ Capture** oder auf den Namen des aktuellen Captures, um ein Pedal auszuwählen. Deine eigenen Pedale stehen unter **CUSTOM**.
 
 Gute Startpunkte: Nuke, Bender, Myth oder Mash für Clean-Amps, Revival Drive an der Grenze zur Verzerrung, Klon, TS, TS+ oder Fatbee für Mid und High Gain.
 
@@ -110,7 +110,7 @@ Die Regler sind **GAIN**, **BASS**, **MID**, **MID Hz**, **TREBLE** und **LEVEL*
 
 ![VoLum POST-Bereich](user-guide-post.png)
 
-POST-Effekte liegen hinter dem Amp: **CHORUS**, **DELAY**, **REVERB**, **TREM**. Klicke **POST** (oder drücke `3`), klicke eine Effektkarte an, schalte sie mit ihrer LED ein (oder `Space`; `B` im Plug-in), wähle dann einen Modus und stell die Regler ein. Jeder Modus merkt sich seine eigenen Reglerstellungen.
+POST-Effekte liegen hinter dem Amp: **CHORUS**, **DELAY**, **REVERB**, **TREMOLO**. Klicke auf den Modus unter dem Pedalbild und ziehe an den Werten darunter. Jeder Modus merkt sich seine eigenen Einstellungen. `3` setzt den Tastaturfokus auf POST.
 
 ### Chorus
 
@@ -129,8 +129,8 @@ Die Regler sind **RATE**, **DEPTH**, **TONE**, **WIDTH** (0 % ist mono) und **MI
 
 Wähle **DIGITAL**, **ANALOG** oder **REVERSE**. Die Regler sind **TIME**, **FEEDBACK**, **MIX**, **TONE** und dazu **GRIT**, **WEAR** oder **BLOOM** für den Charakter des Modus.
 
-- **PING-PONG** (Digital und Analog) lässt die Echos zwischen links und rechts springen. Sie klingen etwas leiser als das normale Delay.
-- **TEMPO SYNC** macht aus **TIME** einen Notenwert (**DIVISION**): 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
+- **P-P** (Ping-Pong, nur Digital und Analog) lässt die Echos zwischen links und rechts springen. Sie klingen etwas leiser als das normale Delay.
+- **Sync** macht aus **Time** einen Notenwert (**Div**): 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
 
 ### Reverb
 
@@ -158,7 +158,7 @@ Delay und Tremolo teilen sich ein Tempo. In einer DAW folgen sie dem Song, in de
 
 Dual Amp spielt zwei Amps gleichzeitig: **MAIN** und **SUPPORT**.
 
-1. Öffne den AMP-Bereich (`2`).
+1. Für die Tastatursteuerung wählst du den Amp mit `2` aus.
 2. Klicke die **Dual-Amp**-Taste ("Switch to Dual Amp") oder drücke `Space` (`B` im Plug-in).
 3. Klicke die SUPPORT-Seite an (**Choose support amp**) und wähle den zweiten Amp. **(none)** leert sie wieder.
 4. Klicke MAIN oder SUPPORT (oder drücke `Tab`), um zu wählen, welchen Amp du bearbeitest.
@@ -197,7 +197,7 @@ Jeder mitgelieferte Amp bringt ein oder zwei schreibgeschützte Werk-Presets mit
 
 ### Preset speichern
 
-Drücke **Strg+S**:
+Klicke in BUILD auf **Save as** oder drücke **Strg+S**:
 
 - Auf einem Werk-Preset oder einem unbenannten Rig schlägt das Namensfeld **New Preset** vor, und **Save** legt ein neues User-Preset an. Werk-Presets werden nie überschrieben.
 - Auf einem deiner User-Presets heißt die Taste **Update** und überschreibt es. Tippst du einen anderen Namen, wird daraus **Save**, das ein neues Preset anlegt.
@@ -310,12 +310,12 @@ VoLum lädt deine eigenen NAM-Captures und Impulsantworten. Importe werden in Vo
 
 ![VoLum Builder für eigene Amps](user-guide-custom-amp.png)
 
-1. Klicke **+** im **CUSTOM**-Teil der Amp-Liste.
+1. Klicke auf **+** neben **Custom** rechts an der Amp-Skala.
 2. Gib dem Amp einen Namen, wähle in der scrollbaren **ART**-Galerie eines der dreizehn animierten Fraktal-Motive und klicke **+ Add .nam files**.
 3. Gib jeder Datei einen Cab-Slot und einen Kanal. Dateien mit Namen wie `V30-MeinAmp-2.nam` füllen das selbst aus: vorne das Cab (`AMP`, `DI` oder `DIRECT` heißt kein Cab), hinten die Kanalnummer.
 4. Klicke **Save amp**.
 
-Mit dem Stift- und dem Papierkorb-Symbol in der Amp-Liste bearbeitest oder löschst du einen eigenen Amp.
+Öffne **Custom**, um mit Stift oder Papierkorb einen Amp zu bearbeiten oder zu löschen. Scrolle mit dem Mausrad oder ziehe den Scrollbalken. **Factory** bringt dich zurück zur Amp-Skala.
 
 ### Eigene IRs
 
@@ -496,7 +496,7 @@ Tasten wirken, solange kein Textfeld offen ist.
 
 | Taste | Aktion |
 | --- | --- |
-| `1` / `2` / `3` | PRE / AMP / POST öffnen |
+| `1` / `2` / `3` | PRE / AMP / POST auswählen |
 | `Up` / `Down` | Vorheriger / nächster Amp |
 | `Left` / `Right` | AMP: vorheriger / nächster Kanal. PRE und POST: vorheriges / nächstes Pedal |
 | `Tab` / `Shift+Tab` | Nächstes / vorheriges Pedal; mit Dual Amp MAIN / SUPPORT |

@@ -62,6 +62,7 @@ public:
 
   void SetCallback(SelectCallback cb) { mCb = std::move(cb); }
   void SetHeaderCallback(HeaderCallback cb) { mHeaderCb = std::move(cb); }
+  void SetSelectionStyle(VoLumSelectionStyle style) { mStyle = style; }
 
   void SetRows(const std::vector<Row>& rows, int selectedCode)
   {
@@ -127,27 +128,19 @@ public:
         g.DrawLine(VoLumColors::FRAME, row.L, row.T, row.R, row.T, nullptr, 1.f);
 
       const bool selected = (r.code == mSelectedCode) && !r.action && !r.dim;
-      if (selected)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_SEL_BG, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-        g.DrawRoundRect(VoLumColors::ITEM_SEL_BORDER, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-      }
-      else if (i == mHovered && !r.dim)
-      {
-        g.FillRoundRect(VoLumColors::ITEM_HOVER, row.GetPadded(0.f, -2.f, 0.f, -2.f), 2.f);
-      }
+      DrawVoLumSelection(g, row.GetVPadded(-1.f), selected, i == mHovered && !r.dim, mStyle, 2.f);
       // Grouped items (CUSTOM) get a teal left accent bar, mirroring the PRE-pedal
       // dropdown so factory vs custom read the same in both menus.
       if (r.group && !r.dim)
         g.FillRoundRect(VoLumColors::TEAL.WithOpacity(0.55f), IRECT(row.L, row.T + 4.f, row.L + 4.f, row.B - 4.f), 2.f);
-      if (selected)
+      if (selected && mStyle == VoLumSelectionStyle::ListTeal)
         g.FillCircle(VoLumColors::TEAL, row.L + 8.f, row.MH(), 3.f);
-      const IColor col = r.dim
-                           ? VoLumColors::CREAM_DIM
-                           : (r.action ? VoLumColors::TEAL : (selected ? VoLumColors::CREAM : VoLumColors::CREAM_DIM));
+      const IColor col =
+        r.dim ? VoLumColors::CREAM_DIM : (r.action ? VoLumColors::TEAL : SelectionInkColor(mStyle, selected));
       const float textL = row.L + (selected ? 18.f : (r.group ? 14.f : 12.f));
-      g.DrawText(IText(12.f, col, "Josefin-Bold", EAlign::Near, EVAlign::Middle), r.label.c_str(),
-                 IRECT(textL, row.T, row.R, row.B));
+      const IText text(12.f, col, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+      const IRECT ink(textL, row.T, row.R - 4.f, row.B);
+      g.DrawText(text, FitTextToWidth(g, text, r.label.c_str(), ink.W()).c_str(), ink);
       if (r.dividerBelow)
         g.DrawLine(VoLumColors::FRAME, row.L, row.B, row.R, row.B, nullptr, 1.f);
     }
@@ -251,6 +244,7 @@ private:
   }
 
   IRECT mMenuRect;
+  VoLumSelectionStyle mStyle = VoLumSelectionStyle::ListTeal;
   std::vector<Row> mRows;
   int mSelectedCode = kNone;
   int mHovered = -1;

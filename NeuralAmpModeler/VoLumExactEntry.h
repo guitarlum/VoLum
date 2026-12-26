@@ -118,6 +118,7 @@ public:
 
   void OnTextEntryCompletion(const char* str, int /*valIdx*/) override
   {
+    mCompleted = true;
     mEditing = false;
     Hide(true);
 
@@ -198,6 +199,21 @@ public:
 
   bool IsEditing() const { return mEditing; }
 
+  // The text control commits before it reports whether it handled Return.
+  // If the same key bubbles to the window, don't open another editor. Expire
+  // on the next graphics tick too, since a mouse click can also end an edit.
+  bool TakeCompletion()
+  {
+    const bool completed = mCompleted;
+    mCompleted = false;
+    return completed;
+  }
+  bool IsDirty() override
+  {
+    mCompleted = false;
+    return IControl::IsDirty();
+  }
+
   void CancelEntry()
   {
     if (auto* ui = GetUI())
@@ -266,6 +282,7 @@ private:
   std::string mLabel;
   std::string mRangeText;
   bool mEditing = false;
+  bool mCompleted = false;
   volum::ui::SecondPressGate mSecondPress;
 };
 
