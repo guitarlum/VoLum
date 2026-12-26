@@ -148,7 +148,10 @@ public:
     // Stolen some code from the resampler; it'd be nice to have these exposed as methods? :)
     const double mUpRatio = sampleRate / GetEncapsulatedSampleRate();
     const auto maxEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
-    mEncapsulated->ResetAndPrewarm(sampleRate, maxEncapsulatedBlockSize);
+    // VoLum: DSP::Reset (and ContainerModel/SlimmableWavenet::Reset) already
+    // calls prewarm() once at maxEncapsulatedBlockSize; calling ResetAndPrewarm
+    // ran a second full prewarm immediately after.
+    mEncapsulated->Reset(sampleRate, maxEncapsulatedBlockSize);
     mMaxEncapsulatedBlockSize = maxEncapsulatedBlockSize;
     ResetConstantRun();
   };

@@ -42,6 +42,7 @@
 #include "VoLumProcessIO.h"
 #include "VoLumOutputMode.h"
 #include "VoLumProcessingPlan.h"
+#include "VoLumSharedDspCache.h"
 #include "VoLumWindowFitWin.h"
 // VoLum: chunk codec, settings I/O, and custom controls (upstream-equivalent file fence)
 #include "VoLumChunkCodec.h"
@@ -2527,13 +2528,15 @@ std::string NeuralAmpModeler::_StageModel(const WDL_String& modelPath)
 {
   try
   {
-    auto dspPath = std::filesystem::u8path(modelPath.Get());
-    std::unique_ptr<nam::DSP> model = nam::get_dsp(dspPath);
+    const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
+    const auto shared = volum::nam_cache::AcquireDspData(volum::nam_cache::GlobalDspCache(), modelPath.Get());
+    std::unique_ptr<nam::DSP> model = volum::nam_cache::BuildDspFromData(*shared, slimSize);
     std::unique_ptr<ResamplingNAM> temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate());
     // VoLum: honor the machine-global A2 Lite/Full choice on the legacy sync
-    // load path too (no-op on non-slimmable models). Selected before Reset so
-    // only the chosen slice is prewarmed.
-    temp->SetSlimmableSize(mVolumLiteMode.load() ? 0.0 : 1.0);
+    // load path too (no-op when BuildDspFromData already selected the slice or
+    // for non-slimmable models). Selected before Reset so only the chosen slice
+    // is prewarmed.
+    temp->SetSlimmableSize(slimSize);
     temp->Reset(GetSampleRate(), volum::dsp_staging::NamResetBlockSize(GetBlockSize()));
     {
       // Serialize the staging assignment against the audio thread's read/move in

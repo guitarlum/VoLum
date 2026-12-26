@@ -1,6 +1,7 @@
 #include "third_party/doctest.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include "get_dsp.h"
 
 #define VOLUM_DSP_STAGING_SKIP_WDL
+#include "../VoLumNamDspData.h"
 #include "../VoLumResamplingNam.h"
 
 #ifdef _WIN32
@@ -161,4 +163,85 @@ TEST_CASE("ResamplingNAM: output after rate changes matches a wrapper built at t
   CHECK(SameBits(first, Render(*ref, 44100.0, 64)));
   ref->Reset(44100.0, 64);
   CHECK(SameBits(again, Render(*ref, 44100.0, 64)));
+}
+
+namespace
+{
+class CountingPrewarmDSP : public nam::DSP
+{
+public:
+  CountingPrewarmDSP()
+  : nam::DSP(1, 1, 48000.0)
+  {
+  }
+  void Reset(const double sampleRate, const int maxBufferSize) override
+  {
+    ++resetCalls;
+    nam::DSP::Reset(sampleRate, maxBufferSize);
+  }
+  void prewarm() override { ++prewarmCalls; }
+
+  int resetCalls = 0;
+  int prewarmCalls = 0;
+};
+} // namespace
+
+TEST_CASE("ResamplingNAM::Reset prewarms the encapsulated model exactly once per Reset")
+{
+  auto core = std::make_unique<CountingPrewarmDSP>();
+  CountingPrewarmDSP& probe = *core;
+  ResamplingNAM wrap(std::move(core), 48000.0);
+
+  CHECK(probe.resetCalls == 0);
+  CHECK(probe.prewarmCalls == 0);
+
+  const Step steps[] = {{48000.0, 64}, {44100.0, 64}, {96000.0, 128}, {48000.0, 512}};
+  int expected = 0;
+  for (const Step& s : steps)
+  {
+    wrap.Reset(s.rate, s.block);
+    ++expected;
+    CHECK(probe.resetCalls == expected);
+    CHECK(probe.prewarmCalls == expected);
+  }
+}
+
+TEST_CASE("OnReset on BuildDspFromData model matches nam::get_dsp + ResetAndPrewarm bit-for-bit")
+{
+  nam::activations::Activation::enable_fast_tanh();
+  nam::dspData data;
+  volum::nam_cache::FillDspDataFromNamFile(SoldanoAmp(), data);
+
+  const Step steps[] = {{48000.0, 64}, {44100.0, 64}, {96000.0, 128}, {48000.0, 512}};
+  for (const bool lite : {false, true})
+  {
+    const double slimSize = lite ? 0.0 : 1.0;
+    auto fast = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(data, slimSize), 48000.0);
+    fast->SetSlimmableSize(slimSize);
+
+    auto ref = std::make_unique<ResamplingNAM>(nam::get_dsp(SoldanoAmp()), 48000.0);
+    ref->SetSlimmableSize(slimSize);
+
+    double totalFastResetMs = 0.0;
+    for (const Step& s : steps)
+    {
+      CAPTURE(lite);
+      CAPTURE(s.rate);
+      CAPTURE(s.block);
+
+      const auto t0 = std::chrono::steady_clock::now();
+      fast->Reset(s.rate, s.block);
+      const auto t1 = std::chrono::steady_clock::now();
+      totalFastResetMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+      ref->Reset(s.rate, s.block);
+      ref->prewarm(); // simulate legacy ResetAndPrewarm
+
+      CHECK(fast->GetLatency() == ref->GetLatency());
+      CHECK(SameBits(Render(*fast, s.rate, s.block), Render(*ref, s.rate, s.block)));
+    }
+    MESSAGE("INFO: 4 OnResets (" << (lite ? "Lite" : "Full") << ") took " << totalFastResetMs << " ms");
+    // Generous sanity bound (normal Release is ~7-25 ms total for 4 resets; stays green under sanitizers/CI load).
+    CHECK(totalFastResetMs < 15000.0);
+  }
 }

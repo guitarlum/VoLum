@@ -2,6 +2,8 @@
 #include "VoLumTestTempDir.h"
 
 #include "../VoLumSharedDspCache.h"
+#define VOLUM_DSP_STAGING_SKIP_WDL
+#include "../VoLumResamplingNam.h"
 
 #include "activations.h"
 #include "get_dsp.h"
@@ -272,7 +274,7 @@ TEST_CASE("Shared NAM cache: prefetch skips captures cached or being parsed else
   CHECK(DspCacheKey(Utf8(scratch.dir / "missing.nam")).empty());
 }
 
-TEST_CASE("Shared NAM cache: only loader threads reach it")
+TEST_CASE("Shared NAM cache: only loader threads and host-thread _StageModel reach it")
 {
   const fs::path src = RepoRoot() / "NeuralAmpModeler";
   for (const auto& e : fs::directory_iterator(src))
@@ -281,13 +283,33 @@ TEST_CASE("Shared NAM cache: only loader threads reach it")
     if (ext != ".h" && ext != ".cpp")
       continue;
     const std::string name = e.path().filename().string();
-    if (name == "VoLumSharedDspCache.h" || name == "VoLumLoader.inc.cpp")
+    if (name == "VoLumSharedDspCache.h" || name == "VoLumLoader.inc.cpp" || name == "NeuralAmpModeler.cpp")
       continue;
     const std::string text = ReadText(e.path());
     INFO(name);
     for (const char* token : {"GlobalDspCache", "AcquireDspData", "PrefetchDspData", "BeginFetch"})
       CHECK(text.find(token) == std::string::npos);
   }
+
+  // In NeuralAmpModeler.cpp, only synchronous host-thread _StageModel (called
+  // from UnserializeState, never ProcessBlock) may reach the shared cache.
+  const std::string plugin = ReadText(src / "NeuralAmpModeler.cpp");
+  const size_t stageStart = plugin.find("std::string NeuralAmpModeler::_StageModel(");
+  REQUIRE(stageStart != std::string::npos);
+  const size_t stageEnd = plugin.find("\n}", stageStart);
+  REQUIRE(stageEnd != std::string::npos);
+  int stageUses = 0;
+  for (const char* token : {"GlobalDspCache", "AcquireDspData", "PrefetchDspData", "BeginFetch"})
+  {
+    for (size_t at = plugin.find(token); at != std::string::npos; at = plugin.find(token, at + 1))
+    {
+      INFO(token << " at offset " << at);
+      CHECK(at > stageStart);
+      CHECK(at < stageEnd);
+      ++stageUses;
+    }
+  }
+  CHECK(stageUses >= 2);
 
   // In the loader, every use sits in _VolumQueueMainPrefetch or the loader
   // thread's main, never in the drain that runs on the audio thread.
@@ -371,4 +393,201 @@ TEST_CASE("Shared NAM cache: parse cost and memory of a full cache (info)")
                    << " ms each, copy " << ms(t3 - t2) << " ms, build " << ms(t4 - t3) << " ms; full cache "
                    << privateMiB << " MiB private bytes, " << static_cast<double>(estimate) / 1048576.0
                    << " MiB weights + JSON text");
+}
+
+namespace
+{
+std::vector<NAM_SAMPLE> RenderResampled(ResamplingNAM& model, int block, int totalFrames)
+{
+  std::vector<NAM_SAMPLE> in(static_cast<size_t>(totalFrames));
+  std::vector<NAM_SAMPLE> out(static_cast<size_t>(totalFrames), static_cast<NAM_SAMPLE>(0.0));
+  unsigned seed = 0x12345u;
+  for (int i = 0; i < totalFrames; ++i)
+  {
+    seed = seed * 1103515245u + 12345u;
+    const double noise = (static_cast<int>((seed >> 16) & 0x7fff) - 16384) / 65536.0;
+    in[static_cast<size_t>(i)] = static_cast<NAM_SAMPLE>(0.25 * std::sin(0.031 * static_cast<double>(i)) + 0.1 * noise);
+  }
+  for (int off = 0; off < totalFrames; off += block)
+    model.process(in.data() + off, out.data() + off, std::min(block, totalFrames - off));
+  return out;
+}
+
+void CheckMetadataMatches(nam::DSP& actual, nam::DSP& expected)
+{
+  CHECK(actual.GetExpectedSampleRate() == expected.GetExpectedSampleRate());
+  CHECK(actual.HasLoudness() == expected.HasLoudness());
+  if (expected.HasLoudness())
+    CHECK(actual.GetLoudness() == expected.GetLoudness());
+  CHECK(actual.HasInputLevel() == expected.HasInputLevel());
+  if (expected.HasInputLevel())
+    CHECK(actual.GetInputLevel() == expected.GetInputLevel());
+  CHECK(actual.HasOutputLevel() == expected.HasOutputLevel());
+  if (expected.HasOutputLevel())
+    CHECK(actual.GetOutputLevel() == expected.GetOutputLevel());
+}
+} // namespace
+
+TEST_CASE("BuildDspFromData is bit-exact against nam::get_dsp + ResetAndPrewarm on bundled A2 captures")
+{
+  nam::activations::Activation::enable_fast_tanh();
+  const fs::path rigs[] = {
+    RepoRoot() / "rigs" / "Soldano SLO100" / "AMP-SLO1-1.nam",
+    RepoRoot() / "rigs" / "Ampete One" / "G12-Ampt-2.nam",
+    RepoRoot() / "rigs" / "PrePedals" / "FX-Minotaur-Klon-1.nam",
+  };
+  SharedDspCache cache;
+
+  for (const auto& rig : rigs)
+  {
+    REQUIRE(fs::exists(rig));
+    const auto shared = AcquireDspData(cache, Utf8(rig));
+    const std::string configSnapshot = shared->config.dump();
+    const std::vector<float> weightsSnapshot = shared->weights;
+
+    for (const bool lite : {false, true})
+    {
+      const double slimSize = lite ? 0.0 : 1.0;
+      for (const double rate : {48000.0, 44100.0, 96000.0})
+      {
+        CAPTURE(rig.filename().string());
+        CAPTURE(lite);
+        CAPTURE(rate);
+
+        // Reference: legacy nam::get_dsp(path) + explicit ResetAndPrewarm
+        auto refCore = nam::get_dsp(rig);
+        REQUIRE(refCore != nullptr);
+        if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refCore.get()))
+          slim->SetSlimmableSize(slimSize);
+        auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), rate);
+        refWrap->SetSlimmableSize(slimSize);
+        refWrap->Reset(rate, 64);
+        refWrap->prewarm(); // emulate old ResetAndPrewarm double-prewarm
+
+        // New single-submodel + single-prewarm builder from shared cache entry
+        auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize);
+        REQUIRE(newCore != nullptr);
+        auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), rate);
+        newWrap->SetSlimmableSize(slimSize);
+        newWrap->Reset(rate, 64);
+
+        CheckMetadataMatches(*newWrap, *refWrap);
+        const auto refOut = RenderResampled(*refWrap, 64, 4096);
+        const auto newOut = RenderResampled(*newWrap, 64, 4096);
+        CHECK(SameBits(newOut, refOut));
+      }
+    }
+
+    // Shared cache entry must remain completely unmodified across all builds.
+    CHECK(shared->config.dump() == configSnapshot);
+    CHECK(shared->weights == weightsSnapshot);
+  }
+}
+
+TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and example NAM architectures")
+{
+  nam::activations::Activation::enable_fast_tanh();
+  const fs::path examplesDir = RepoRoot() / "NeuralAmpModelerCore" / "example_models";
+  REQUIRE(fs::is_directory(examplesDir));
+
+  std::vector<fs::path> examples;
+  for (const auto& e : fs::directory_iterator(examplesDir))
+    if (e.is_regular_file() && e.path().extension() == ".nam")
+      examples.push_back(e.path());
+  std::sort(examples.begin(), examples.end());
+  REQUIRE(examples.size() >= 6);
+
+  SharedDspCache cache;
+  for (const auto& path : examples)
+  {
+    const auto shared = AcquireDspData(cache, Utf8(path));
+    for (const double slimSize : {1.0, 0.0})
+    {
+      CAPTURE(path.filename().string());
+      CAPTURE(slimSize);
+
+      auto refCore = nam::get_dsp(path);
+      REQUIRE(refCore != nullptr);
+      auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+      refWrap->SetSlimmableSize(slimSize);
+      refWrap->Reset(48000.0, 64);
+      refWrap->prewarm();
+
+      auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize);
+      REQUIRE(newCore != nullptr);
+      auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0);
+      newWrap->SetSlimmableSize(slimSize);
+      newWrap->Reset(48000.0, 64);
+
+      CheckMetadataMatches(*newWrap, *refWrap);
+      CHECK(SameBits(RenderResampled(*newWrap, 64, 2048), RenderResampled(*refWrap, 64, 2048)));
+    }
+  }
+
+  // Synthetic ConvNet (2 blocks: channels=2, dilations=[1,2], batchnorm=false, Tanh -> 6+10+3 = 19 weights)
+  {
+    nam::dspData convData;
+    convData.version = "0.5.4";
+    convData.architecture = "ConvNet";
+    convData.expected_sample_rate = 48000.0;
+    convData.metadata = {{"loudness", -18.5}, {"input_level_dbu", 12.0}, {"output_level_dbu", -3.0}};
+    convData.config = {
+      {"channels", 2},
+      {"dilations", {1, 2}},
+      {"batchnorm", false},
+      {"activation", "Tanh"},
+    };
+    convData.weights.resize(19);
+    for (size_t i = 0; i < convData.weights.size(); ++i)
+      convData.weights[i] = 0.05f * static_cast<float>(static_cast<int>(i % 7) - 3);
+
+    nam::dspData refCopy = convData;
+    auto refWrap = std::make_unique<ResamplingNAM>(nam::get_dsp(refCopy), 48000.0);
+    refWrap->Reset(48000.0, 64);
+    refWrap->prewarm();
+
+    auto newWrap = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(convData, 1.0), 48000.0);
+    newWrap->Reset(48000.0, 64);
+
+    CheckMetadataMatches(*newWrap, *refWrap);
+    CHECK(SameBits(RenderResampled(*newWrap, 64, 1024), RenderResampled(*refWrap, 64, 1024)));
+  }
+
+  // Synthetic Linear (receptive_field=8, bias=true -> 9 weights)
+  {
+    nam::dspData linData;
+    linData.version = "0.5.4";
+    linData.architecture = "Linear";
+    linData.expected_sample_rate = 48000.0;
+    linData.metadata = {{"loudness", -14.0}, {"input_level_dbu", 10.0}, {"output_level_dbu", 2.5}};
+    linData.config = {{"receptive_field", 8}, {"bias", true}};
+    linData.weights = {0.5f, -0.25f, 0.125f, -0.0625f, 0.03f, -0.02f, 0.01f, -0.005f, 0.001f};
+
+    nam::dspData refCopy = linData;
+    auto refWrap = std::make_unique<ResamplingNAM>(nam::get_dsp(refCopy), 48000.0);
+    refWrap->Reset(48000.0, 64);
+    refWrap->prewarm();
+
+    auto newWrap = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(linData, 0.0), 48000.0);
+    newWrap->Reset(48000.0, 64);
+
+    CheckMetadataMatches(*newWrap, *refWrap);
+    CHECK(SameBits(RenderResampled(*newWrap, 64, 1024), RenderResampled(*refWrap, 64, 1024)));
+  }
+
+  // Error handling: invalid containers throw std::runtime_error cleanly
+  {
+    nam::dspData bad;
+    bad.version = "0.7.0";
+    bad.architecture = "SlimmableContainer";
+    bad.expected_sample_rate = 48000.0;
+    bad.config = {{"submodels", nlohmann::json::array()}};
+    CHECK_THROWS_AS(volum::nam_cache::BuildDspFromData(bad, 1.0), std::runtime_error);
+
+    bad.config = {{"submodels", {{{"max_value", 0.5}, {"model", nlohmann::json::object()}}}}};
+    CHECK_THROWS_AS(volum::nam_cache::BuildDspFromData(bad, 1.0), std::runtime_error);
+
+    bad.version = "99.0.0";
+    CHECK_THROWS_AS(volum::nam_cache::BuildDspFromData(bad, 1.0), std::runtime_error);
+  }
 }

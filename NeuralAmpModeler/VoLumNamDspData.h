@@ -9,12 +9,17 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../NeuralAmpModelerCore/NAM/get_dsp.h"
+#include "../NeuralAmpModelerCore/NAM/model_config.h"
+#include "../NeuralAmpModelerCore/NAM/slimmable.h"
 #include "VoLumCustomModel.h"
 
 namespace volum
@@ -50,6 +55,118 @@ inline void FillDspDataFromNamFile(const std::filesystem::path& configFilename, 
   out.metadata = j.value("metadata", nlohmann::json());
   out.weights = weightsIt->get<std::vector<float>>();
   out.expected_sample_rate = nam::get_sample_rate_from_nam_file(j);
+}
+
+// Construct a nam::DSP from parsed dspData without mutating `conf` and without
+// nam::create_dsp's construction-time prewarm (the caller must Reset() before
+// audio processing, which prewarms once at the real host block size). For A2
+// SlimmableContainer models, builds only the submodel selected by slimmableSize
+// instead of instantiating and prewarming every slice. Copies outer metadata
+// (loudness, input/output levels, expected sample rate) identically to
+// nam::get_dsp(dspData&).
+inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, const double slimmableSize)
+{
+  try
+  {
+    nam::verify_config_version(conf.version);
+
+    const std::string* arch = &conf.architecture;
+    const nlohmann::json* cfg = &conf.config;
+    const std::vector<float>* weightsPtr = &conf.weights;
+    const double expectedSampleRate = conf.expected_sample_rate;
+
+    std::string extractedArch;
+    std::optional<std::vector<float>> extractedWeights;
+
+    // Unwrap SlimmableContainer to the single slice selected by slimmableSize,
+    // matching ContainerModel's validation and selection rules.
+    constexpr int kMaxContainerDepth = 8;
+    int depth = 0;
+    while (*arch == "SlimmableContainer")
+    {
+      if (++depth > kMaxContainerDepth)
+        throw std::runtime_error("SlimmableContainer: nesting depth exceeded");
+      if (!cfg->is_object() || !cfg->contains("submodels") || !(*cfg)["submodels"].is_array()
+          || (*cfg)["submodels"].empty())
+        throw std::runtime_error("SlimmableContainer: 'submodels' must be a non-empty array");
+
+      const auto& subs = (*cfg)["submodels"];
+      double prevMax = 0.0;
+      size_t activeIndex = subs.size() - 1;
+      bool picked = false;
+
+      for (size_t i = 0; i < subs.size(); ++i)
+      {
+        const auto& entry = subs[i];
+        if (!entry.is_object() || !entry.contains("max_value") || !entry.contains("model")
+            || !entry["model"].is_object())
+          throw std::runtime_error("SlimmableContainer: invalid submodel entry");
+
+        const double maxVal = entry["max_value"].get<double>();
+        if (i > 0 && maxVal <= prevMax)
+          throw std::runtime_error("ContainerModel: submodels must be sorted by ascending max_value");
+        prevMax = maxVal;
+
+        const double subSr = nam::get_sample_rate_from_nam_file(entry["model"]);
+        if (subSr != expectedSampleRate && subSr != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE
+            && expectedSampleRate != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE)
+          throw std::runtime_error("ContainerModel: submodel sample rate mismatch");
+
+        if (!picked && slimmableSize < maxVal)
+        {
+          activeIndex = i;
+          picked = true;
+        }
+      }
+      if (prevMax < 1.0)
+        throw std::runtime_error("ContainerModel: last submodel max_value must be >= 1.0");
+
+      const auto& subModel = subs[activeIndex]["model"];
+      nam::verify_config_version(subModel.at("version").get<std::string>());
+
+      const auto weightsIt = subModel.find("weights");
+      if (weightsIt == subModel.end())
+        throw std::runtime_error("Corrupted model file is missing weights.");
+
+      extractedArch = subModel.at("architecture").get<std::string>();
+      arch = &extractedArch;
+      cfg = &subModel.at("config");
+      if (*arch != "SlimmableContainer")
+      {
+        extractedWeights = weightsIt->get<std::vector<float>>();
+        weightsPtr = &(*extractedWeights);
+      }
+    }
+
+    auto modelConfig = nam::parse_model_config_json(*arch, *cfg, expectedSampleRate);
+    std::vector<float> weights = extractedWeights.has_value() ? std::move(*extractedWeights) : *weightsPtr;
+    auto dsp = modelConfig->create(std::move(weights), expectedSampleRate);
+
+    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(dsp.get()))
+      slim->SetSlimmableSize(slimmableSize);
+
+    if (!conf.metadata.is_null() && conf.metadata.is_object())
+    {
+      auto extract = [&conf](const char* key) -> std::optional<double> {
+        const auto it = conf.metadata.find(key);
+        if (it != conf.metadata.end() && !it->is_null())
+          return it->get<double>();
+        return std::nullopt;
+      };
+      if (const auto loudness = extract("loudness"))
+        dsp->SetLoudness(*loudness);
+      if (const auto inputLevel = extract("input_level_dbu"))
+        dsp->SetInputLevel(*inputLevel);
+      if (const auto outputLevel = extract("output_level_dbu"))
+        dsp->SetOutputLevel(*outputLevel);
+    }
+
+    return dsp;
+  }
+  catch (const nlohmann::json::exception& e)
+  {
+    throw std::runtime_error(e.what());
+  }
 }
 
 struct PrefetchCandidate
