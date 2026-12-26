@@ -328,9 +328,9 @@ void NeuralAmpModeler::_VolumFocusBuildEffect(int focus)
   const auto f = static_cast<EVoLumEffectFocus>(focus);
   mVolumExpandedSection = volum::SectionForEffectFocus(f);
   mVolumFocusedEffect = f;
-  mVolumBuildAtlasOpen = false;
-  if (f != EVoLumEffectFocus::AMP)
-    mVolumExpandedRackFx = volum::build_b::RackUnitForEffectFocus(f);
+  mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
+  mVolumExpandedRackFx =
+    (f == EVoLumEffectFocus::AMP) ? volum::build_b::RackUnit::None : volum::build_b::RackUnitForEffectFocus(f);
   _VolumSetUiMode(volum::UiMode::Build);
 }
 

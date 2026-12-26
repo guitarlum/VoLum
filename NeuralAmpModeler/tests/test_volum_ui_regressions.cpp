@@ -895,7 +895,8 @@ TEST_CASE("Dual amp pan knobs only show when the Amp Monolith is visible")
 {
   const std::string source = ReadPluginSource(); // _VolumApplyDualAmpFocus now in VoLumAmpMenus.inc.cpp
 
-  RequireContains(source, "const bool showPanKnobs = dualActive && !mVolumBuildAtlasOpen;");
+  RequireContains(
+    source, "const bool showPanKnobs = dualActive && (mVolumBuildStageMode != volum::build_b::StageMode::RigSheet);");
   RequireContains(source, "c->Hide(!showPanKnobs);");
   RequireContains(source, "Pan the SUPPORT amp lane.");
   RequireContains(source, "Pan the MAIN amp lane.");
@@ -2093,7 +2094,7 @@ TEST_CASE("Deleting content that is playing moves the sounding rig, not just the
   RequireContains(source, "void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)");
   RequireContains(source, "if (snapshotOutgoing)");
   RequireContains(source, "_VolumSelectFactoryAmp(mVolumAmpIdx, /*snapshotOutgoing=*/false);");
-  RequireContains(source, "[this](int ampIdx) { _VolumSelectFactoryAmpForFocusedLane(ampIdx); }");
+  RequireContains(source, "[this](int factoryIdx) { _VolumSelectFactoryAmpForFocusedLane(factoryIdx); }");
   RequireContains(source, "  _VolumSelectFactoryAmp(ampIdx);");
 
   // The IR teardown is deferred so the lane does not expose a burst of raw,
@@ -3905,8 +3906,7 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"VoLumAmpList.h", "VoLumAmpListControl", DblDecision::Repeats},
     {"VoLumBuildBChrome.h", "VoLumViewPivotControl", DblDecision::OwnDblClickGated},
     {"VoLumBuildBChrome.h", "VoLumCompareABControl", DblDecision::Repeats},
-    {"VoLumBuildBChrome.h", "VoLumAmpIdentityControl", DblDecision::OwnDblClickGated},
-    {"VoLumBuildBChrome.h", "VoLumGainCompassControl", DblDecision::OwnDblClickGated},
+    {"VoLumBuildBChrome.h", "VoLumAmpDossierControl", DblDecision::OwnDblClickGated},
     {"VoLumBuildBChrome.h", "VoLumSignalRailControl", DblDecision::Repeats},
     {"VoLumConfirmDialog.h", "VoLumConfirmDialogControl", DblDecision::Drops},
     {"VoLumCoreControls.h", "VoLumKnobSelectionClearControl", DblDecision::Drops},

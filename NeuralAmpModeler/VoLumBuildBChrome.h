@@ -1,24 +1,24 @@
 #pragma once
 
-// VoLumBuildBChrome.h — Art Deco Noir chrome controls for Entry B
-// (The Sonic Atlas & Live Rack):
+// VoLumBuildBChrome.h -- Art Deco Noir chrome controls for Entry B Round 4
+// (The Sonic Atlas & Studio Board):
 //   - Shared vector glyphs (padlock, chevron, compare arrows, save, pen, bin, plus)
-//   - VoLumBuildBBackgroundControl (full-canvas Art Deco backdrop)
+//   - VoLumBuildBBackgroundControl (layer-cached 900x600 Art Deco backdrop)
 //   - VoLumBuildBLogoControl (compact 46px header brand lockup)
-//   - VoLumViewPivotControl (SONIC ATLAS | LIVE RACK segmented switch)
-//   - VoLumCompareABControl (A <-> B instant amp compare pill)
-//   - VoLumAmpIdentityControl (amp nameplate + voice/lane badge + ATLAS button)
-//   - VoLumAmpMonolithPanelControl (framed Ch/Cab & Amp Knobs panel backdrops)
-//   - VoLumGainCompassControl (15-dot Clean -> High-Gain quick-jump strip)
+//   - VoLumViewPivotControl ([ ATLAS | RIG SHEET | VAULT (N) ] 3-way stage switcher)
+//   - VoLumCompareABControl (named A/B instant amp compare pill)
+//   - VoLumAmpDossierControl (live Hero gain/voice bar + interactive Hover/Active Dossier)
 //   - VoLumSignalRailControl (right-rail IN / PRE->AMP->POST flow + HOLD PEDALS)
 
 #include "VoLumBuildBLayout.h"
 #include "VoLumColorHelpers.h"
+#include "VoLumCustomContentApi.h"
+#include "VoLumFractalArt.h"
 #include "VoLumSecondPress.h"
 #include "VoLumSonicAtlasCatalog.h"
 
 #include <algorithm>
-#include <chrono>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -125,9 +125,7 @@ inline void DrawSaveDiskGlyph(IGraphics& g, const IRECT& r, const IColor& col)
   g.PathClose();
   g.PathStroke(IPattern(col), 1.3f);
 
-  // Top shutter
   g.DrawRect(col, IRECT(l + s * 0.22f, t, rr - s * 0.28f, t + s * 0.34f), nullptr, 1.1f);
-  // Bottom label well
   g.DrawRect(col, IRECT(l + s * 0.18f, b - s * 0.38f, rr - s * 0.18f, b), nullptr, 1.1f);
 }
 
@@ -165,7 +163,7 @@ inline void DrawBinGlyph(IGraphics& g, const IRECT& r, const IColor& col)
 } // namespace volum::build_b::glyphs
 
 // ---------------------------------------------------------------------------
-// Full-canvas Art Deco Noir backdrop for Entry B (no left sidebar gutter)
+// Layer-cached full-canvas Art Deco Noir backdrop for Entry B
 // ---------------------------------------------------------------------------
 class VoLumBuildBBackgroundControl : public IControl
 {
@@ -176,24 +174,35 @@ public:
     mIgnoreMouse = true;
   }
 
+  void OnResize() override { mBgLayer = nullptr; }
+  void OnRescale() override { mBgLayer = nullptr; }
+
   void Draw(IGraphics& g) override
   {
-    FillVGradient(g, mRECT, IColor(255, 22, 22, 30), IColor(255, 11, 11, 17));
-    DrawVignette(g, mRECT, 74);
+    if (!g.CheckLayer(mBgLayer))
+    {
+      g.StartLayer(this, mRECT);
+      FillVGradient(g, mRECT, IColor(255, 22, 22, 30), IColor(255, 11, 11, 17));
+      DrawVignette(g, mRECT, 74);
 
-    // Outer gold frame + 4 Art Deco corner accents
-    g.DrawRect(VoLumColors::FRAME, mRECT);
-    const float cs = 18.f;
-    const float m = 5.f;
-    DrawCornerAccent(g, mRECT.L + m, mRECT.T + m, cs, false, false);
-    DrawCornerAccent(g, mRECT.R - m, mRECT.T + m, cs, true, false);
-    DrawCornerAccent(g, mRECT.L + m, mRECT.B - m, cs, false, true);
-    DrawCornerAccent(g, mRECT.R - m, mRECT.B - m, cs, true, true);
+      g.DrawRect(VoLumColors::FRAME, mRECT);
+      const float cs = 18.f;
+      const float m = 5.f;
+      DrawCornerAccent(g, mRECT.L + m, mRECT.T + m, cs, false, false);
+      DrawCornerAccent(g, mRECT.R - m, mRECT.T + m, cs, true, false);
+      DrawCornerAccent(g, mRECT.L + m, mRECT.B - m, cs, false, true);
+      DrawCornerAccent(g, mRECT.R - m, mRECT.B - m, cs, true, true);
+      mBgLayer = g.EndLayer();
+    }
+    g.DrawLayer(mBgLayer);
   }
+
+private:
+  ILayerPtr mBgLayer;
 };
 
 // ---------------------------------------------------------------------------
-// Compact header brand lockup (fits inside the 46px header band)
+// Compact header brand lockup (fits cleanly inside the 46px header band)
 // ---------------------------------------------------------------------------
 class VoLumBuildBLogoControl : public IControl
 {
@@ -206,63 +215,61 @@ public:
 
   void Draw(IGraphics& g) override
   {
-    const IRECT titleR(mRECT.L, mRECT.T + 1.f, mRECT.R, mRECT.T + 25.f);
-    g.DrawText(IText(22.f, VoLumColors::GOLD, "Poiret-One", EAlign::Center, EVAlign::Middle), "VoLum", titleR);
-
-    const IRECT subR(mRECT.L, mRECT.T + 24.f, mRECT.R, mRECT.B - 1.f);
-    g.DrawText(IText(7.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "NAM PLAYER", subR);
+    const IRECT titleR(mRECT.L, mRECT.T + 2.f, mRECT.R, mRECT.B - 4.f);
+    g.DrawText(IText(24.f, VoLumColors::GOLD, "Poiret-One", EAlign::Center, EVAlign::Middle), "VoLum", titleR);
+    g.DrawLine(IColor(80, 200, 162, 78), mRECT.L + 10.f, mRECT.B - 3.f, mRECT.R - 10.f, mRECT.B - 3.f, nullptr, 1.f);
   }
 };
 
 // ---------------------------------------------------------------------------
-// Segmented view pivot: [ SONIC ATLAS | LIVE RACK ]
+// 3-Segment Upper Stage Switcher: [ ATLAS | RIG SHEET | VAULT (N) ]
 // ---------------------------------------------------------------------------
 class VoLumViewPivotControl : public IControl
 {
 public:
-  using ToggleCallback = std::function<void(bool atlasOpen)>;
+  using ModeCallback = std::function<void(volum::build_b::StageMode mode)>;
 
-  VoLumViewPivotControl(const IRECT& bounds, ToggleCallback cb)
+  VoLumViewPivotControl(const IRECT& bounds, ModeCallback cb)
   : IControl(bounds)
   , mCallback(std::move(cb))
   {
   }
 
-  void SetAtlasOpen(bool open)
+  void SetState(volum::build_b::StageMode mode, int customCount)
   {
-    if (mAtlasOpen == open)
+    if (mMode == mode && mCustomCount == customCount)
       return;
-    mAtlasOpen = open;
+    mMode = mode;
+    mCustomCount = customCount;
     SetDirty(false);
   }
 
-  bool IsAtlasOpen() const { return mAtlasOpen; }
+  volum::build_b::StageMode Mode() const { return mMode; }
 
   void Draw(IGraphics& g) override
   {
-    const IRECT atlasR = AtlasRect();
-    const IRECT rackR = RackRect();
+    using volum::build_b::StageMode;
 
     g.FillRoundRect(VoLumColors::WELL_DARK, mRECT, 4.f);
     g.DrawRoundRect(VoLumColors::FRAME, mRECT, 4.f, nullptr, 1.f);
 
-    auto drawSeg = [&](const IRECT& r, const char* label, bool active, bool hovered) {
-      if (active)
-      {
-        g.FillRoundRect(VoLumColors::SEL_BG, r, 3.f);
-        g.DrawRoundRect(VoLumColors::SEL_BORDER, r, 3.f, nullptr, 1.15f);
-      }
-      else if (hovered)
-      {
-        g.FillRoundRect(VoLumColors::SEL_BG_SOFT, r, 3.f);
-      }
+    char vaultLbl[24];
+    if (mCustomCount > 0)
+      std::snprintf(vaultLbl, sizeof(vaultLbl), "VAULT %d", mCustomCount);
+    else
+      std::snprintf(vaultLbl, sizeof(vaultLbl), "VAULT");
+
+    const char* labels[3] = {"ATLAS", "RIG SHEET", vaultLbl};
+    for (int i = 0; i < 3; ++i)
+    {
+      const IRECT r = SegmentRect(i);
+      const bool active = (static_cast<int>(mMode) == i);
+      const bool hovered = (mHoverSeg == i);
+      DrawVoLumSelection(g, r, active, hovered, VoLumSelectionStyle::Brass, 3.f, 0.f);
       const IColor ink = active ? VoLumColors::GOLD : (hovered ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
       g.DrawText(
-        IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label, IRECT(r.L, r.T + 1.f, r.R, r.B));
-    };
-
-    drawSeg(atlasR, "SONIC ATLAS", mAtlasOpen, mHoverSeg == 0);
-    drawSeg(rackR, "LIVE RACK", !mAtlasOpen, mHoverSeg == 1);
+        IText(10.5f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), labels[i], IRECT(r.L, r.T + 1.f, r.R, r.B));
+    }
   }
 
   void OnMouseDown(float x, float y, const IMouseMod&) override
@@ -270,13 +277,17 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
-    const bool wantAtlas = AtlasRect().Contains(x, y);
-    if (wantAtlas != mAtlasOpen)
+    const int seg = HitSegment(x, y);
+    if (seg >= 0 && seg < 3)
     {
-      mAtlasOpen = wantAtlas;
-      if (mCallback)
-        mCallback(mAtlasOpen);
-      SetDirty(false);
+      const auto next = static_cast<volum::build_b::StageMode>(seg);
+      if (next != mMode)
+      {
+        mMode = next;
+        if (mCallback)
+          mCallback(mMode);
+        SetDirty(false);
+      }
     }
   }
 
@@ -284,11 +295,18 @@ public:
 
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
-    const int seg = AtlasRect().Contains(x, y) ? 0 : (RackRect().Contains(x, y) ? 1 : -1);
+    const int seg = HitSegment(x, y);
     if (seg != mHoverSeg)
     {
       mHoverSeg = seg;
-      SetTooltip(seg == 0 ? "Browse all amps on the 2D Sonic Atlas" : "Edit amp & live 8-unit studio rack");
+      if (seg == 0)
+        SetTooltip("2D Sonic Atlas: browse all 15 amps by gain & character alongside Live Hero");
+      else if (seg == 1)
+        SetTooltip("Rig Sheet: inspect all 8 PRE & POST effects and every parameter at once");
+      else if (seg == 2)
+        SetTooltip("Custom Vault: browse, import, edit, or delete your custom NAM amps");
+      else
+        SetTooltip("");
       SetDirty(false);
     }
   }
@@ -304,20 +322,32 @@ public:
   }
 
 private:
-  IRECT AtlasRect() const
+  IRECT SegmentRect(int idx) const
   {
-    const float split = mRECT.L + mRECT.W() * 0.52f;
-    return IRECT(mRECT.L + 2.f, mRECT.T + 2.f, split - 1.f, mRECT.B - 2.f);
-  }
-  IRECT RackRect() const
-  {
-    const float split = mRECT.L + mRECT.W() * 0.52f;
-    return IRECT(split + 1.f, mRECT.T + 2.f, mRECT.R - 2.f, mRECT.B - 2.f);
+    const float innerL = mRECT.L + 2.f;
+    const float innerR = mRECT.R - 2.f;
+    const float w = innerR - innerL;
+    const float w0 = std::round(w * 0.29f);
+    const float w1 = std::round(w * 0.38f);
+    if (idx == 0)
+      return IRECT(innerL, mRECT.T + 2.f, innerL + w0 - 1.f, mRECT.B - 2.f);
+    if (idx == 1)
+      return IRECT(innerL + w0 + 1.f, mRECT.T + 2.f, innerL + w0 + w1 - 1.f, mRECT.B - 2.f);
+    return IRECT(innerL + w0 + w1 + 1.f, mRECT.T + 2.f, innerR, mRECT.B - 2.f);
   }
 
-  bool mAtlasOpen = false;
+  int HitSegment(float x, float y) const
+  {
+    for (int i = 0; i < 3; ++i)
+      if (SegmentRect(i).Contains(x, y))
+        return i;
+    return -1;
+  }
+
+  volum::build_b::StageMode mMode = volum::build_b::StageMode::Atlas;
+  int mCustomCount = 0;
   int mHoverSeg = -1;
-  ToggleCallback mCallback;
+  ModeCallback mCallback;
   volum::ui::SecondPressGate mSecondPress;
 };
 
@@ -335,8 +365,6 @@ public:
   {
   }
 
-  // targetName: amp that clicking A/B will jump to (empty when !canCompare).
-  // activePinSlot: 0 = currently on pinned A, 1 = on pinned B, -1 = unpinned/other.
   void SetState(bool canCompare, const std::string& targetName, const std::string& tooltip, bool pinned,
                 int activePinSlot)
   {
@@ -380,7 +408,6 @@ public:
     g.DrawText(IText(10.f, badgeInk, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "A/B",
                IRECT(badgeR.L, badgeR.T + 1.f, badgeR.R, badgeR.B));
 
-    // Pin indicator dot when explicit A or B pin is active
     const float textRight = mPinned ? (mRECT.R - 13.f) : (mRECT.R - 6.f);
     if (mPinned)
     {
@@ -445,289 +472,303 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Amp Identity Strip beneath the Hero image (Name + Voice/Dual tag + ATLAS btn)
+// Live Interactive Dossier & Gain/Voice Band under VoLumHeroImageControl
+// Displays the live active amp OR instant hover preview from Sonic Atlas / Vault
+// (with cached mini-fractal preview art), 5-pip Gain meter, voice & tagline,
+// Dual Amp MAIN|SUP focus toggle, Pin A / Pin B, Vault jump, and + NEW Custom.
 // ---------------------------------------------------------------------------
-class VoLumAmpIdentityControl : public IControl
+namespace volum::build_b
 {
-public:
-  using OpenAtlasCallback = std::function<void()>;
 
-  VoLumAmpIdentityControl(const IRECT& bounds, OpenAtlasCallback cb)
-  : IControl(bounds)
-  , mOpenAtlas(std::move(cb))
+struct DossierHoverInfo
+{
+  bool active = false;
+  bool isCustom = false;
+  int factoryIdx = 0;
+  int customArtId = 0;
+  std::string customId;
+  std::string customName;
+
+  bool operator==(const DossierHoverInfo& o) const
   {
+    return active == o.active && isCustom == o.isCustom && factoryIdx == o.factoryIdx && customArtId == o.customArtId
+           && customId == o.customId && customName == o.customName;
   }
-
-  void SetInfo(const std::string& ampName, const std::string& subtitle, bool supportFocused, bool isCustom)
-  {
-    if (mName == ampName && mSubtitle == subtitle && mSupportFocused == supportFocused && mIsCustom == isCustom)
-      return;
-    mName = ampName;
-    mSubtitle = subtitle;
-    mSupportFocused = supportFocused;
-    mIsCustom = isCustom;
-    SetDirty(false);
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    DrawPanelDepth(g, mRECT, 3.f);
-    const IColor border = mSupportFocused ? VoLumColors::TEAL : VoLumColors::FRAME;
-    g.DrawRoundRect(border, mRECT, 3.f, nullptr, 1.f);
-
-    const IRECT btn = AtlasBtnRect();
-    const IRECT textArea(mRECT.L + 8.f, mRECT.T + 2.f, btn.L - 6.f, mRECT.B - 2.f);
-
-    // Amp name (top) + concise voice/lane subtitle (bottom)
-    const IRECT nameR(textArea.L, mRECT.T + 2.f, textArea.R, mRECT.T + 18.f);
-    const IText nameTxt(
-      13.f, mSupportFocused ? VoLumColors::TEAL : VoLumColors::GOLD, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-    const std::string fitName = FitTextToWidth(mNameMemo, g, nameTxt, mName.c_str(), nameR.W());
-    g.DrawText(nameTxt, fitName.c_str(), nameR);
-
-    const IRECT subR(textArea.L, mRECT.T + 17.f, textArea.R, mRECT.B - 1.f);
-    const IColor subCol =
-      mSupportFocused ? VoLumColors::TEAL_DIM : (mIsCustom ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::CREAM_DIM);
-    const IText subTxt(9.5f, subCol, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
-    const std::string fitSub = FitTextToWidth(mSubMemo, g, subTxt, mSubtitle.c_str(), subR.W());
-    g.DrawText(subTxt, fitSub.c_str(), subR);
-
-    // [ ATLAS ] pill button
-    g.FillRoundRect(mHoverBtn ? VoLumColors::SEL_BG : IColor(24, 200, 162, 78), btn, 3.f);
-    g.DrawRoundRect(mHoverBtn ? VoLumColors::GOLD : VoLumColors::FRAME, btn, 3.f, nullptr, mHoverBtn ? 1.25f : 1.f);
-    g.DrawText(IText(10.f, mHoverBtn ? VoLumColors::TEXT_BRIGHT : VoLumColors::GOLD, "Josefin-Bold", EAlign::Center,
-                     EVAlign::Middle),
-               "ATLAS", IRECT(btn.L, btn.T + 1.f, btn.R, btn.B));
-  }
-
-  void OnMouseDown(float, float, const IMouseMod&) override
-  {
-    const auto pressed = mSecondPress.Press();
-    (void)pressed;
-    ClearVoLumKnobSelection(this);
-    if (mOpenAtlas)
-      mOpenAtlas();
-  }
-
-  void OnMouseDblClick(float, float, const IMouseMod&) override { (void)mSecondPress.Take(); }
-
-  void OnMouseOver(float x, float y, const IMouseMod&) override
-  {
-    const bool overBtn = AtlasBtnRect().Contains(x, y);
-    if (overBtn != mHoverBtn || !mHovered)
-    {
-      mHovered = true;
-      mHoverBtn = overBtn;
-      SetTooltip("Open the 2D Sonic Atlas amp browser");
-      SetDirty(false);
-    }
-  }
-
-  void OnMouseOut() override
-  {
-    if (mHovered || mHoverBtn)
-    {
-      mHovered = false;
-      mHoverBtn = false;
-      SetTooltip("");
-      SetDirty(false);
-    }
-  }
-
-private:
-  IRECT AtlasBtnRect() const { return IRECT(mRECT.R - 60.f, mRECT.T + 4.f, mRECT.R - 5.f, mRECT.B - 4.f); }
-
-  std::string mName;
-  std::string mSubtitle;
-  bool mSupportFocused = false;
-  bool mIsCustom = false;
-  bool mHovered = false;
-  bool mHoverBtn = false;
-  volum::textfit::Memo mNameMemo;
-  volum::textfit::Memo mSubMemo;
-  OpenAtlasCallback mOpenAtlas;
-  volum::ui::SecondPressGate mSecondPress;
+  bool operator!=(const DossierHoverInfo& o) const { return !(*this == o); }
 };
 
-// ---------------------------------------------------------------------------
-// Static framed panel backdrops for Ch/Cab panel + Amp Knobs panel
-// ---------------------------------------------------------------------------
-class VoLumAmpMonolithPanelControl : public IControl
+struct DossierSnapshot
 {
-public:
-  VoLumAmpMonolithPanelControl(const IRECT& bounds, const IRECT& chCabPanel, const IRECT& ampKnobPanel)
-  : IControl(bounds)
-  , mChCabPanel(chCabPanel)
-  , mAmpKnobPanel(ampKnobPanel)
+  bool isCustom = false;
+  int factoryIdx = 0;
+  int customArtId = 0;
+  std::string ampName;
+  std::string ampId;
+  bool dualActive = false;
+  bool supportFocused = false;
+  bool supportEmpty = false;
+  bool pinnedA = false;
+  bool pinnedB = false;
+  int customCount = 0;
+  StageMode stageMode = StageMode::Atlas;
+
+  bool operator==(const DossierSnapshot& o) const
   {
-    mIgnoreMouse = true;
+    return isCustom == o.isCustom && factoryIdx == o.factoryIdx && customArtId == o.customArtId && ampName == o.ampName
+           && ampId == o.ampId && dualActive == o.dualActive && supportFocused == o.supportFocused
+           && supportEmpty == o.supportEmpty && pinnedA == o.pinnedA && pinnedB == o.pinnedB
+           && customCount == o.customCount && stageMode == o.stageMode;
   }
-
-  void SetDualState(bool dualActive, bool supportFocused)
-  {
-    if (mDualActive == dualActive && mSupportFocused == supportFocused)
-      return;
-    mDualActive = dualActive;
-    mSupportFocused = supportFocused;
-    SetDirty(false);
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    // Channel + Cab panel
-    DrawPanelDepth(g, mChCabPanel, 3.f);
-    g.DrawRoundRect(VoLumColors::FRAME, mChCabPanel, 3.f, nullptr, 1.f);
-    // Subtle divider between channel stepper row and speaker cab row
-    const float splitY = mChCabPanel.T + 29.f;
-    g.DrawLine(VoLumColors::DIVIDER, mChCabPanel.L + 8.f, splitY, mChCabPanel.R - 8.f, splitY);
-
-    // Amp Knobs panel (teal border accent when Dual Amp SUPPORT lane is focused)
-    DrawPanelDepth(g, mAmpKnobPanel, 3.f);
-    const bool sup = mDualActive && mSupportFocused;
-    g.DrawRoundRect(sup ? VoLumColors::TEAL : VoLumColors::FRAME, mAmpKnobPanel, 3.f, nullptr, sup ? 1.25f : 1.f);
-    if (sup)
-    {
-      DrawCornerAccent(g, mAmpKnobPanel.L + 3.f, mAmpKnobPanel.T + 3.f, 8.f, false, false, VoLumColors::TEAL);
-      DrawCornerAccent(g, mAmpKnobPanel.R - 3.f, mAmpKnobPanel.T + 3.f, 8.f, true, false, VoLumColors::TEAL);
-    }
-    // Subtle divider above NG / EQ toggles
-    const float togDivY = mAmpKnobPanel.B - 39.f;
-    g.DrawLine(VoLumColors::DIVIDER, mAmpKnobPanel.L + 10.f, togDivY, mAmpKnobPanel.R - 10.f, togDivY);
-  }
-
-private:
-  IRECT mChCabPanel;
-  IRECT mAmpKnobPanel;
-  bool mDualActive = false;
-  bool mSupportFocused = false;
+  bool operator!=(const DossierSnapshot& o) const { return !(*this == o); }
 };
 
-// ---------------------------------------------------------------------------
-// Gain Compass: 15 gain-ordered clickable & sweepable amp dots (CLEAN -> HI-GAIN)
-// Mirrors the focused lane (MAIN = gold, Dual SUPPORT = teal), previews hovered
-// amp name + voice without loading, and supports held-sweep ~85ms dwell loads.
-// ---------------------------------------------------------------------------
-class VoLumGainCompassControl : public IControl
+} // namespace volum::build_b
+
+class VoLumAmpDossierControl : public IControl
 {
 public:
-  using SelectAmpCallback = std::function<void(int factoryAmpIdx)>;
-
-  VoLumGainCompassControl(const IRECT& bounds, SelectAmpCallback cb)
-  : IControl(bounds)
-  , mSelectAmp(std::move(cb))
+  struct Callbacks
   {
+    std::function<void(bool isSlotA, const volum::build_b::AmpRef& ref)> onPinAB;
+    std::function<void()> onToggleVault;
+    std::function<void()> onAddCustom;
+    std::function<void(bool supportFocused)> onSetDualFocus;
+  };
+
+  VoLumAmpDossierControl(const IRECT& bounds, const IRECT& gainBarRect, const IRECT& dossierRect, Callbacks cbs)
+  : IControl(bounds)
+  , mGainBarRect(gainBarRect)
+  , mDossierRect(dossierRect)
+  , mCbs(std::move(cbs))
+  {
+    RebuildSubRects();
   }
 
-  void SetState(int activeFactoryIdx, bool isCustomActive, bool supportFocused, bool supportEmpty, int pinAFactoryIdx,
-                int pinBFactoryIdx, const std::string& customName)
+  void SetSnapshot(const volum::build_b::DossierSnapshot& snap)
   {
-    if (mActiveFactoryIdx == activeFactoryIdx && mIsCustomActive == isCustomActive && mSupportFocused == supportFocused
-        && mSupportEmpty == supportEmpty && mPinAFactoryIdx == pinAFactoryIdx && mPinBFactoryIdx == pinBFactoryIdx
-        && mCustomName == customName)
+    if (mSnap == snap)
       return;
-    mActiveFactoryIdx = activeFactoryIdx;
-    mIsCustomActive = isCustomActive;
-    mSupportFocused = supportFocused;
-    mSupportEmpty = supportEmpty;
-    mPinAFactoryIdx = pinAFactoryIdx;
-    mPinBFactoryIdx = pinBFactoryIdx;
-    mCustomName = customName;
+    mSnap = snap;
     SetDirty(false);
+  }
+
+  void SetHoverPreview(const volum::build_b::DossierHoverInfo& info)
+  {
+    if (mHoverPreview == info)
+      return;
+    mHoverPreview = info;
+    SetDirty(false);
+  }
+
+  void OnResize() override
+  {
+    for (auto& l : mFactoryThumbLayers)
+      l = nullptr;
+    for (auto& l : mCustomThumbLayers)
+      l = nullptr;
+  }
+
+  void OnRescale() override
+  {
+    for (auto& l : mFactoryThumbLayers)
+      l = nullptr;
+    for (auto& l : mCustomThumbLayers)
+      l = nullptr;
   }
 
   void Draw(IGraphics& g) override
   {
-    DrawPanelDepth(g, mRECT, 3.f);
-    const IColor laneAccent = mSupportFocused ? VoLumColors::TEAL : VoLumColors::GOLD;
-    g.DrawRoundRect(
-      mSupportFocused ? VoLumColors::TEAL : VoLumColors::FRAME, mRECT, 3.f, nullptr, mSupportFocused ? 1.25f : 1.f);
+    using namespace volum::build_b;
 
-    // Top row: CLEAN | Hovered/Swept or Focused-Lane Amp Readout | HI-GAIN
-    const IRECT topRow(mRECT.L + 7.f, mRECT.T + 2.f, mRECT.R - 7.f, mRECT.T + 17.f);
-    g.DrawText(IText(9.f, VoLumColors::TEAL_DIM, "Josefin-Bold", EAlign::Near, EVAlign::Middle), "CLEAN", topRow);
-    g.DrawText(IText(9.f, VoLumColors::AMBER, "Josefin-Bold", EAlign::Far, EVAlign::Middle), "HI-GAIN", topRow);
+    const bool previewing = mHoverPreview.active;
+    const bool isCustom = previewing ? mHoverPreview.isCustom : mSnap.isCustom;
+    const int factoryIdx =
+      std::clamp(previewing ? mHoverPreview.factoryIdx : mSnap.factoryIdx, 0, volum::kAmpCount - 1);
+    const int customArtId =
+      std::clamp(previewing ? mHoverPreview.customArtId : mSnap.customArtId, 0, volum::custom::kNumCustomArts - 1);
 
-    const int previewPos = mDragging ? mDragPos : mHoveredPos;
-    std::string midLabel;
-    IColor midCol = laneAccent;
-    if (previewPos >= 0 && previewPos < volum::kAmpCount)
+    // Ensure cached hover thumbnail layer is ready before any clip
+    if (previewing)
+      EnsureThumbLayer(g, isCustom, isCustom ? customArtId : factoryIdx);
+
+    // 1. Top Gain / Voice strip (always visible under Hero; shows hovered preview,
+    //    focused lane's 5-pip gain meter + voice, or Dual Support link prompt)
     {
-      const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(previewPos)];
-      const auto& meta = volum::atlas::MetaForAmp(ampIdx);
-      midLabel = std::string(meta.shortName) + " \xC2\xB7 " + meta.voice;
-      midCol = VoLumColors::TEXT_BRIGHT;
-    }
-    else if (mSupportFocused && mSupportEmpty)
-    {
-      midLabel = "SUP: Choose support amp";
-      midCol = VoLumColors::TEAL;
-    }
-    else if (mIsCustomActive)
-    {
-      const std::string base = mCustomName.empty() ? "Custom Amp" : mCustomName;
-      midLabel = (mSupportFocused ? "SUP: " : "Custom: ") + base;
-      midCol = mSupportFocused ? VoLumColors::TEAL : VoLumColors::CUSTOM_ART_BRIGHT;
-    }
-    else if (mActiveFactoryIdx >= 0 && mActiveFactoryIdx < volum::kAmpCount)
-    {
-      const auto& meta = volum::atlas::MetaForAmp(mActiveFactoryIdx);
-      midLabel = (mSupportFocused ? "SUP: " : "") + std::string(meta.shortName);
-      midCol = laneAccent;
-    }
+      const bool supStrip = !previewing && mSnap.dualActive && mSnap.supportFocused;
+      DrawPanelDepth(g, mGainBarRect, 3.f);
+      g.DrawRoundRect(previewing ? VoLumColors::GOLD : (supStrip ? VoLumColors::TEAL : VoLumColors::FRAME),
+                      mGainBarRect, 3.f, nullptr, (previewing || supStrip) ? 1.15f : 1.f);
 
-    const IRECT midR(mRECT.L + 50.f, mRECT.T + 2.f, mRECT.R - 52.f, mRECT.T + 17.f);
-    const IText midTxt(9.5f, midCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-    const std::string fitMid = FitTextToWidth(mLabelMemo, g, midTxt, midLabel.c_str(), midR.W());
-    g.DrawText(midTxt, fitMid.c_str(), midR);
-
-    // Bottom spectrum rail + 15 clickable / sweepable dots
-    const float railY = mRECT.B - 11.f;
-    const float x0 = DotX(0);
-    const float x1 = DotX(volum::kAmpCount - 1);
-    g.PathClear();
-    g.PathMoveTo(x0, railY);
-    g.PathLineTo(x1, railY);
-    g.PathStroke(IPattern::CreateLinearGradient(
-                   x0, railY, x1, railY, {{IColor(115, 91, 196, 196), 0.f}, {IColor(150, 232, 168, 92), 1.f}}),
-                 1.6f);
-
-    for (int pos = 0; pos < volum::kAmpCount; ++pos)
-    {
-      const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(pos)];
-      const float cx = DotX(pos);
-      const bool active = (!mIsCustomActive && !(mSupportFocused && mSupportEmpty) && ampIdx == mActiveFactoryIdx);
-      const bool hovered = (pos == previewPos);
-      const bool isPinA = (!mSupportFocused && ampIdx == mPinAFactoryIdx);
-      const bool isPinB = (!mSupportFocused && ampIdx == mPinBFactoryIdx);
-
-      if (active)
+      if (supStrip && mSnap.supportEmpty)
       {
-        const IColor glow = mSupportFocused ? IColor(95, 91, 196, 196) : IColor(95, 252, 222, 145);
-        DrawSoftGlowCircle(g, cx, railY, 9.5f, glow);
-        g.FillCircle(laneAccent, cx, railY, 5.0f);
-        g.DrawCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 5.0f, nullptr, 1.05f);
+        g.DrawText(IText(10.f, VoLumColors::TEAL, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+                   "CLICK ANY ATLAS STAR TO LINK SUPPORT",
+                   IRECT(mGainBarRect.L + 6.f, mGainBarRect.T + 1.f, mGainBarRect.R - 6.f, mGainBarRect.B));
       }
-      else if (hovered)
+      else if (isCustom)
       {
-        DrawSoftGlowCircle(g, cx, railY, 8.5f, mSupportFocused ? IColor(70, 91, 196, 196) : IColor(70, 232, 168, 92));
-        g.FillCircle(VoLumColors::TEXT_BRIGHT, cx, railY, 4.4f);
-        g.DrawCircle(laneAccent, cx, railY, 5.8f, nullptr, 1.1f);
+        g.DrawText(IText(10.f, supStrip ? VoLumColors::TEAL : VoLumColors::CUSTOM_ART_BRIGHT, "Josefin-Bold",
+                         EAlign::Near, EVAlign::Middle),
+                   previewing ? "PREVIEW  \xC2\xB7  CUSTOM NAM"
+                              : (supStrip ? "SUPPORT  \xC2\xB7  CUSTOM NAM" : "CUSTOM NAM CAPTURE"),
+                   IRECT(mGainBarRect.L + 8.f, mGainBarRect.T + 1.f, mGainBarRect.R - 8.f, mGainBarRect.B));
       }
       else
       {
-        const float t = static_cast<float>(pos) / static_cast<float>(volum::kAmpCount - 1);
-        const IColor dotCol(
-          225, static_cast<int>(120 + 112 * t), static_cast<int>(185 - 20 * t), static_cast<int>(188 - 102 * t));
-        g.FillCircle(dotCol, cx, railY, 3.2f);
-      }
-
-      // Subtle pin marker tick below dot for A (gold) / B (teal)
-      if (isPinA || isPinB)
-      {
-        const IColor pCol = isPinA ? VoLumColors::GOLD : VoLumColors::TEAL;
-        g.FillCircle(pCol, cx, railY + 7.f, 1.7f);
+        const auto& meta = volum::atlas::MetaForAmp(factoryIdx);
+        // 5-pip gain meter on the left
+        const float pipX0 = mGainBarRect.L + 10.f;
+        const float pipY = mGainBarRect.MH();
+        for (int p = 0; p < 5; ++p)
+        {
+          const bool lit = (p < meta.gainRating);
+          const IColor col = lit ? (supStrip ? VoLumColors::TEAL : (p >= 3 ? VoLumColors::AMBER : VoLumColors::GOLD))
+                                 : IColor(46, 200, 162, 78);
+          g.FillCircle(col, pipX0 + static_cast<float>(p) * 9.f, pipY, lit ? 3.0f : 2.2f);
+        }
+        const IRECT voiceR(pipX0 + 48.f, mGainBarRect.T + 1.f, mGainBarRect.R - 8.f, mGainBarRect.B);
+        const IText voiceTxt(10.f, previewing ? VoLumColors::GOLD : (supStrip ? VoLumColors::TEAL : VoLumColors::CREAM),
+                             "Josefin-Bold", EAlign::Far, EVAlign::Middle);
+        const std::string fitV = FitTextToWidth(mVoiceMemo, g, voiceTxt, meta.voice, voiceR.W());
+        g.DrawText(voiceTxt, fitV.c_str(), voiceR);
       }
     }
+
+    // 2. Main Interactive Dossier Card (272x104)
+    DrawPanelDepth(g, mDossierRect, 4.f);
+    const bool supAccent = !previewing && mSnap.dualActive && mSnap.supportFocused;
+    const IColor cardBorder = previewing ? VoLumColors::GOLD : (supAccent ? VoLumColors::TEAL : VoLumColors::FRAME);
+    g.DrawRoundRect(cardBorder, mDossierRect, 4.f, nullptr, (previewing || supAccent) ? 1.25f : 1.f);
+
+    float textL = mDossierRect.L + 8.f;
+    if (previewing)
+    {
+      // Cached mini-fractal preview jewel so sweeping all 15 Atlas stars is instant
+      const IRECT thumb(mDossierRect.L + 7.f, mDossierRect.T + 7.f, mDossierRect.L + 47.f, mDossierRect.T + 47.f);
+      g.FillRoundRect(VoLumColors::HERO_BG, thumb, 3.f);
+      ILayerPtr& lyr = isCustom ? mCustomThumbLayers[static_cast<size_t>(customArtId)]
+                                : mFactoryThumbLayers[static_cast<size_t>(factoryIdx)];
+      if (lyr && g.CheckLayer(lyr))
+        g.DrawFittedLayer(lyr, thumb.GetPadded(-2.f), nullptr);
+      g.DrawRoundRect(VoLumColors::GOLD, thumb, 3.f, nullptr, 1.1f);
+      textL = thumb.R + 7.f;
+    }
+
+    const float titleR = (mSnap.dualActive && !previewing) ? (mLaneToggleRect.L - 4.f) : (mDossierRect.R - 8.f);
+
+    // Title + family/tagline
+    std::string title;
+    std::string sub1;
+    std::string sub2;
+    if (previewing)
+    {
+      if (isCustom)
+      {
+        title = mHoverPreview.customName.empty() ? "Custom Amp" : mHoverPreview.customName;
+        sub1 = "PREVIEW \xC2\xB7 Click to audition";
+        sub2 = "User-imported Neural Amp Model";
+      }
+      else
+      {
+        const auto& meta = volum::atlas::MetaForAmp(factoryIdx);
+        title = volum::kAmps[factoryIdx].displayName;
+        sub1 = std::string(meta.familyLabel) + " \xC2\xB7 " + meta.voice;
+        sub2 = meta.tagline;
+      }
+    }
+    else if (supAccent && mSnap.supportEmpty)
+    {
+      title = "Pick Support Amp";
+      sub1 = "SUPPORT LANE (TEAL)";
+      sub2 = "Click any star on the Atlas to link";
+    }
+    else if (isCustom)
+    {
+      title = mSnap.ampName.empty() ? "Custom Amp" : mSnap.ampName;
+      sub1 =
+        mSnap.dualActive ? (supAccent ? "SUPPORT \xC2\xB7 CUSTOM NAM" : "MAIN \xC2\xB7 CUSTOM NAM") : "CUSTOM NAM AMP";
+      sub2 = "Edit cabs, channels & art in Vault";
+    }
+    else
+    {
+      const auto& meta = volum::atlas::MetaForAmp(factoryIdx);
+      title = volum::kAmps[factoryIdx].displayName;
+      sub1 = mSnap.dualActive
+               ? ((supAccent ? std::string("SUPPORT \xC2\xB7 ") : std::string("MAIN \xC2\xB7 ")) + meta.voice)
+               : (std::string(meta.familyLabel) + " \xC2\xB7 " + meta.voice);
+      sub2 = meta.tagline;
+    }
+
+    const IRECT nameR(textL, mDossierRect.T + 5.f, titleR, mDossierRect.T + 24.f);
+    const IText nameTxt(
+      13.f, supAccent ? VoLumColors::TEAL : VoLumColors::GOLD, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const std::string fitName = FitTextToWidth(mNameMemo, g, nameTxt, title.c_str(), nameR.W());
+    g.DrawText(nameTxt, fitName.c_str(), nameR);
+
+    const IRECT sub1R(textL, mDossierRect.T + 25.f, mDossierRect.R - 8.f, mDossierRect.T + 41.f);
+    const IColor sub1Col =
+      supAccent ? VoLumColors::TEAL_DIM : (isCustom ? VoLumColors::CUSTOM_ART_BRIGHT : VoLumColors::CREAM);
+    const IText sub1Txt(10.f, sub1Col, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+    const std::string fitSub1 = FitTextToWidth(mSub1Memo, g, sub1Txt, sub1.c_str(), sub1R.W());
+    g.DrawText(sub1Txt, fitSub1.c_str(), sub1R);
+
+    const IRECT sub2R(mDossierRect.L + 8.f, mDossierRect.T + 47.f, mDossierRect.R - 8.f, mPinARect.T - 4.f);
+    const IText sub2Txt(10.f, VoLumColors::CREAM_DIM, "Josefin-Sans", EAlign::Near, EVAlign::Middle);
+    const std::string fitSub2 = FitTextToWidth(mSub2Memo, g, sub2Txt, sub2.c_str(), sub2R.W());
+    g.DrawText(sub2Txt, fitSub2.c_str(), sub2R);
+
+    // Dual Amp MAIN | SUP inline lane switcher
+    if (mSnap.dualActive && !previewing)
+    {
+      g.FillRoundRect(VoLumColors::WELL_DARK, mLaneToggleRect, 3.f);
+      g.DrawRoundRect(VoLumColors::FRAME, mLaneToggleRect, 3.f, nullptr, 0.9f);
+      const IRECT mR(
+        mLaneToggleRect.L + 1.f, mLaneToggleRect.T + 1.f, mLaneToggleRect.MW() - 0.5f, mLaneToggleRect.B - 1.f);
+      const IRECT sR(
+        mLaneToggleRect.MW() + 0.5f, mLaneToggleRect.T + 1.f, mLaneToggleRect.R - 1.f, mLaneToggleRect.B - 1.f);
+      if (!mSnap.supportFocused)
+      {
+        g.FillRoundRect(VoLumColors::SEL_BG, mR, 2.f);
+        g.DrawRoundRect(VoLumColors::GOLD, mR, 2.f, nullptr, 1.f);
+      }
+      else
+      {
+        g.FillRoundRect(IColor(68, 48, 125, 118), sR, 2.f);
+        g.DrawRoundRect(VoLumColors::TEAL, sR, 2.f, nullptr, 1.f);
+      }
+      g.DrawText(IText(10.f, !mSnap.supportFocused ? VoLumColors::GOLD : VoLumColors::CREAM_DIM, "Josefin-Bold",
+                       EAlign::Center, EVAlign::Middle),
+                 "MAIN", IRECT(mR.L, mR.T + 1.f, mR.R, mR.B));
+      g.DrawText(IText(10.f, mSnap.supportFocused ? VoLumColors::TEAL : VoLumColors::CREAM_DIM, "Josefin-Bold",
+                       EAlign::Center, EVAlign::Middle),
+                 "SUP", IRECT(sR.L, sR.T + 1.f, sR.R, sR.B));
+    }
+
+    // Bottom action buttons: [Pin A] [Pin B] [CUSTOMS (N)] [+ NEW]
+    auto drawBtn = [&](const IRECT& r, const char* lbl, bool active, bool hov, const IColor& accent) {
+      g.FillRoundRect(
+        active ? IColor(56, accent.R, accent.G, accent.B) : (hov ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK),
+        r, 3.f);
+      g.DrawRoundRect(active ? accent : (hov ? VoLumColors::GOLD : VoLumColors::FRAME), r, 3.f, nullptr,
+                      (active || hov) ? 1.15f : 0.9f);
+      g.DrawText(IText(10.f, active ? VoLumColors::TEXT_BRIGHT : (hov ? VoLumColors::GOLD : VoLumColors::CREAM),
+                       "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+                 lbl, IRECT(r.L, r.T + 1.f, r.R, r.B));
+    };
+
+    drawBtn(mPinARect, mSnap.pinnedA ? "A PIN" : "PIN A", mSnap.pinnedA, mHoverBtn == 0, VoLumColors::GOLD);
+    drawBtn(mPinBRect, mSnap.pinnedB ? "B PIN" : "PIN B", mSnap.pinnedB, mHoverBtn == 1, VoLumColors::TEAL);
+
+    char vaultTxt[24];
+    if (mSnap.stageMode == StageMode::Vault)
+      std::snprintf(vaultTxt, sizeof(vaultTxt), "ATLAS");
+    else if (mSnap.customCount > 0)
+      std::snprintf(vaultTxt, sizeof(vaultTxt), "CUSTOM (%d)", mSnap.customCount);
+    else
+      std::snprintf(vaultTxt, sizeof(vaultTxt), "VAULT");
+    drawBtn(
+      mVaultBtnRect, vaultTxt, mSnap.stageMode == StageMode::Vault, mHoverBtn == 2, VoLumColors::CUSTOM_ART_BRIGHT);
+    drawBtn(mNewBtnRect, "+ NEW", false, mHoverBtn == 3, VoLumColors::CUSTOM_ART_BRIGHT);
   }
 
   void OnMouseDown(float x, float y, const IMouseMod&) override
@@ -735,79 +776,69 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
-    const int pos = HitDot(x, y, false);
-    if (pos >= 0 && pos < volum::kAmpCount)
-    {
-      mDragging = true;
-      mDragPos = pos;
-      mHoveredPos = pos;
-      mLastLoadedDragPos = -1;
-      mDragPosSince = std::chrono::steady_clock::now();
-      SetDirty(false);
-    }
-  }
 
-  void OnMouseDrag(float x, float y, float, float, const IMouseMod&) override
-  {
-    if (!mDragging)
-      return;
-    const int pos = HitDot(x, y, true);
-    if (pos < 0 || pos >= volum::kAmpCount)
-      return;
-    const auto now = std::chrono::steady_clock::now();
-    if (pos != mDragPos)
+    if (mSnap.dualActive && mLaneToggleRect.Contains(x, y))
     {
-      mDragPos = pos;
-      mHoveredPos = pos;
-      mDragPosSince = now;
-      SetDirty(false);
+      if (mCbs.onSetDualFocus)
+        mCbs.onSetDualFocus(x >= mLaneToggleRect.MW());
       return;
     }
-    if (pos != mLastLoadedDragPos)
+    if (mPinARect.Contains(x, y))
     {
-      const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - mDragPosSince).count();
-      if (elapsedMs >= kSweepDwellMs && mSelectAmp)
-      {
-        mLastLoadedDragPos = pos;
-        mSelectAmp(volum::atlas::kGainOrder[static_cast<size_t>(pos)]);
-      }
-    }
-  }
-
-  void OnMouseUp(float, float, const IMouseMod&) override
-  {
-    if (!mDragging)
+      if (mCbs.onPinAB)
+        mCbs.onPinAB(true, CurrentAmpRef());
       return;
-    mDragging = false;
-    const int pos = mDragPos;
-    const int lastLoaded = mLastLoadedDragPos;
-    mDragPos = -1;
-    mLastLoadedDragPos = -1;
-    if (pos >= 0 && pos < volum::kAmpCount && pos != lastLoaded && mSelectAmp)
-      mSelectAmp(volum::atlas::kGainOrder[static_cast<size_t>(pos)]);
-    SetDirty(false);
+    }
+    if (mPinBRect.Contains(x, y))
+    {
+      if (mCbs.onPinAB)
+        mCbs.onPinAB(false, CurrentAmpRef());
+      return;
+    }
+    if (mVaultBtnRect.Contains(x, y))
+    {
+      if (mCbs.onToggleVault)
+        mCbs.onToggleVault();
+      return;
+    }
+    if (mNewBtnRect.Contains(x, y))
+    {
+      if (mCbs.onAddCustom)
+        mCbs.onAddCustom();
+      return;
+    }
   }
 
   void OnMouseDblClick(float, float, const IMouseMod&) override { (void)mSecondPress.Take(); }
 
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
-    const int pos = HitDot(x, y, false);
-    if (pos != mHoveredPos)
+    int next = -1;
+    if (mPinARect.Contains(x, y))
+      next = 0;
+    else if (mPinBRect.Contains(x, y))
+      next = 1;
+    else if (mVaultBtnRect.Contains(x, y))
+      next = 2;
+    else if (mNewBtnRect.Contains(x, y))
+      next = 3;
+    else if (mSnap.dualActive && mLaneToggleRect.Contains(x, y))
+      next = 4;
+
+    if (next != mHoverBtn)
     {
-      mHoveredPos = pos;
-      if (pos >= 0 && pos < volum::kAmpCount)
+      mHoverBtn = next;
+      switch (next)
       {
-        const int ampIdx = volum::atlas::kGainOrder[static_cast<size_t>(pos)];
-        const auto& meta = volum::atlas::MetaForAmp(ampIdx);
-        std::string tip = std::string(mSupportFocused ? "[SUPPORT] " : "") + volum::kAmps[ampIdx].displayName + " - "
-                          + meta.voice + " (click or sweep-pause to load)";
-        SetTooltip(tip.c_str());
-      }
-      else
-      {
-        SetTooltip(mSupportFocused ? "Gain Compass (SUPPORT lane): click or drag-pause to assign support amp"
-                                   : "Gain Compass: click or drag-pause to jump cleanly across Clean -> Hi-Gain");
+        case 0: SetTooltip("Pin or unpin current amp in A/B Compare Slot A"); break;
+        case 1: SetTooltip("Pin or unpin current amp in A/B Compare Slot B"); break;
+        case 2:
+          SetTooltip(mSnap.stageMode == volum::build_b::StageMode::Vault ? "Return to 2D Sonic Atlas"
+                                                                         : "Open Custom Amp Vault");
+          break;
+        case 3: SetTooltip("Import or build a new custom NAM amp"); break;
+        case 4: SetTooltip("Choose whether Sonic Atlas clicks target MAIN or SUPPORT lane"); break;
+        default: SetTooltip(""); break;
       }
       SetDirty(false);
     }
@@ -815,94 +846,128 @@ public:
 
   void OnMouseOut() override
   {
-    if (mHoveredPos != -1 && !mDragging)
+    if (mHoverBtn != -1)
     {
-      mHoveredPos = -1;
+      mHoverBtn = -1;
       SetTooltip("");
       SetDirty(false);
     }
   }
 
 private:
-  static constexpr int64_t kSweepDwellMs = 85;
-
-  float DotX(int pos) const
+  void RebuildSubRects()
   {
-    const float pad = 16.f;
-    const float span = std::max(1.f, mRECT.W() - 2.f * pad);
-    return mRECT.L + pad + span * (static_cast<float>(pos) / static_cast<float>(volum::kAmpCount - 1));
+    mLaneToggleRect = IRECT(mDossierRect.R - 92.f, mDossierRect.T + 5.f, mDossierRect.R - 6.f, mDossierRect.T + 23.f);
+    const float btnH = 22.f;
+    const float btnY = mDossierRect.B - btnH - 6.f;
+    const float bL = mDossierRect.L + 6.f;
+    const float bR = mDossierRect.R - 6.f;
+    const float bGap = 4.f;
+    const float pinW = 50.f;
+    const float newW = 58.f;
+    mPinARect = IRECT(bL, btnY, bL + pinW, btnY + btnH);
+    mPinBRect = IRECT(mPinARect.R + bGap, btnY, mPinARect.R + bGap + pinW, btnY + btnH);
+    mNewBtnRect = IRECT(bR - newW, btnY, bR, btnY + btnH);
+    mVaultBtnRect = IRECT(mPinBRect.R + bGap, btnY, mNewBtnRect.L - bGap, btnY + btnH);
   }
 
-  int HitDot(float x, float y, bool allowVerticalSlop) const
+  volum::build_b::AmpRef CurrentAmpRef() const
   {
-    if (!allowVerticalSlop && (y < mRECT.T + 10.f || y > mRECT.B))
-      return -1;
-    int best = -1;
-    float bestDist = allowVerticalSlop ? 1e6f : 14.f;
-    for (int pos = 0; pos < volum::kAmpCount; ++pos)
+    if (mSnap.isCustom && !mSnap.ampId.empty())
+      return volum::build_b::AmpRef::Custom(mSnap.ampId);
+    return volum::build_b::AmpRef::Factory(mSnap.factoryIdx);
+  }
+
+  void EnsureThumbLayer(IGraphics& g, bool isCustom, int key)
+  {
+    const IRECT r(0.f, 0.f, 36.f, 36.f);
+    if (isCustom)
     {
-      const float d = std::abs(x - DotX(pos));
-      if (d < bestDist)
+      const int cKey = std::clamp(key, 0, volum::custom::kNumCustomArts - 1);
+      auto& lyr = mCustomThumbLayers[static_cast<size_t>(cKey)];
+      if (!g.CheckLayer(lyr))
       {
-        bestDist = d;
-        best = pos;
+        g.StartLayer(this, r);
+        DrawCustomAmpArt(g, r, cKey);
+        lyr = g.EndLayer();
       }
     }
-    return best;
+    else
+    {
+      const int fKey = std::clamp(key, 0, volum::kAmpCount - 1);
+      auto& lyr = mFactoryThumbLayers[static_cast<size_t>(fKey)];
+      if (!g.CheckLayer(lyr))
+      {
+        g.StartLayer(this, r);
+        const IColor thmBright(235, 130, 218, 226);
+        const IColor thmDim(140, 100, 182, 205);
+        DrawSidebarMiniFractal(g, r, FractalCaseForAmp(fKey), thmBright, thmDim);
+        lyr = g.EndLayer();
+      }
+    }
   }
 
-  int mActiveFactoryIdx = 0;
-  bool mIsCustomActive = false;
-  bool mSupportFocused = false;
-  bool mSupportEmpty = false;
-  int mPinAFactoryIdx = -1;
-  int mPinBFactoryIdx = -1;
-  std::string mCustomName;
-  int mHoveredPos = -1;
-  bool mDragging = false;
-  int mDragPos = -1;
-  int mLastLoadedDragPos = -1;
-  std::chrono::steady_clock::time_point mDragPosSince{};
-  volum::textfit::Memo mLabelMemo;
-  SelectAmpCallback mSelectAmp;
+  IRECT mGainBarRect;
+  IRECT mDossierRect;
+  IRECT mLaneToggleRect;
+  IRECT mPinARect;
+  IRECT mPinBRect;
+  IRECT mVaultBtnRect;
+  IRECT mNewBtnRect;
+  volum::build_b::DossierSnapshot mSnap;
+  volum::build_b::DossierHoverInfo mHoverPreview;
+  int mHoverBtn = -1;
+  volum::textfit::Memo mNameMemo;
+  volum::textfit::Memo mSub1Memo;
+  volum::textfit::Memo mSub2Memo;
+  volum::textfit::Memo mVoiceMemo;
+  std::array<ILayerPtr, volum::kAmpCount> mFactoryThumbLayers{};
+  std::array<ILayerPtr, volum::custom::kNumCustomArts> mCustomThumbLayers{};
+  Callbacks mCbs;
   volum::ui::SecondPressGate mSecondPress;
 };
 
 // ---------------------------------------------------------------------------
-// Far-Right Signal Flow & HOLD PEDALS Rail Card (sits above Master Fader)
+// Far-Right Signal & Master Rail Top Card:
+//   - IN label (sits over real VoLumMeterControl)
+//   - Live vertical signal flow: [PRE n] -> [AMP] -> [POST n]
+//   - HOLD PEDALS master lock button (locks/unlocks PRE + POST together)
 // ---------------------------------------------------------------------------
 class VoLumSignalRailControl : public IControl
 {
 public:
-  using FocusSectionCallback = std::function<void(int section /*0=PRE, 1=AMP, 2=POST*/)>;
-  using HoldToggleCallback = std::function<void()>;
+  struct Callbacks
+  {
+    std::function<void()> onClickPre;
+    std::function<void()> onClickAmp;
+    std::function<void()> onClickPost;
+    std::function<void()> onToggleHoldPedals;
+  };
 
-  VoLumSignalRailControl(const IRECT& bounds, const IRECT& flowPre, const IRECT& flowAmp, const IRECT& flowPost,
-                         const IRECT& holdBtn, FocusSectionCallback focusCb, HoldToggleCallback holdCb)
+  VoLumSignalRailControl(const IRECT& bounds, const volum::build_b::BuildBGeometry& geom, Callbacks cbs)
   : IControl(bounds)
-  , mFlowPre(flowPre)
-  , mFlowAmp(flowAmp)
-  , mFlowPost(flowPost)
-  , mHoldBtn(holdBtn)
-  , mFocusSection(std::move(focusCb))
-  , mToggleHold(std::move(holdCb))
+  , mInLabel(geom.inLabel.As<IRECT>())
+  , mFlowPre(geom.flowPre.As<IRECT>())
+  , mFlowAmp(geom.flowAmp.As<IRECT>())
+  , mFlowPost(geom.flowPost.As<IRECT>())
+  , mHoldBtn(geom.holdPedalsBtn.As<IRECT>())
+  , mCbs(std::move(cbs))
   {
   }
 
-  void SetState(int preActiveCount, int postActiveCount, bool preLocked, bool postLocked, bool dualActive,
-                bool atlasOpen, int expandedSection /*-1=none, 0=pre, 1=post*/)
+  void SetState(int preCount, int postCount, bool preLocked, bool postLocked, bool dualActive, bool rigSheetOpen,
+                int focusedSection)
   {
-    if (mPreCount == preActiveCount && mPostCount == postActiveCount && mPreLocked == preLocked
-        && mPostLocked == postLocked && mDualActive == dualActive && mAtlasOpen == atlasOpen
-        && mExpandedSection == expandedSection)
+    if (mPreCount == preCount && mPostCount == postCount && mPreLocked == preLocked && mPostLocked == postLocked
+        && mDualActive == dualActive && mRigSheetOpen == rigSheetOpen && mFocusedSection == focusedSection)
       return;
-    mPreCount = preActiveCount;
-    mPostCount = postActiveCount;
+    mPreCount = preCount;
+    mPostCount = postCount;
     mPreLocked = preLocked;
     mPostLocked = postLocked;
     mDualActive = dualActive;
-    mAtlasOpen = atlasOpen;
-    mExpandedSection = expandedSection;
+    mRigSheetOpen = rigSheetOpen;
+    mFocusedSection = focusedSection;
     SetDirty(false);
   }
 
@@ -910,79 +975,70 @@ public:
   {
     DrawPanelDepth(g, mRECT, 3.f);
     g.DrawRoundRect(VoLumColors::FRAME, mRECT, 3.f, nullptr, 1.f);
+    DrawCornerAccent(g, mRECT.L + 4.f, mRECT.T + 4.f, 6.f, false, false, VoLumColors::CORNER.WithOpacity(0.68f));
+    DrawCornerAccent(g, mRECT.R - 4.f, mRECT.T + 4.f, 6.f, true, false, VoLumColors::CORNER.WithOpacity(0.68f));
 
-    // "IN" meter header (actual VoLumMeterControl sits right below this label)
-    const IRECT inLbl(mRECT.L + 4.f, mRECT.T + 5.f, mRECT.R - 4.f, mRECT.T + 19.f);
-    g.DrawText(IText(10.5f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "IN", inLbl);
+    g.DrawText(IText(10.f, VoLumColors::GOLD_DIM, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "IN", mInLabel);
 
-    // Signal flow vertical connectors
-    const float cx = mRECT.MW();
-    auto drawArrowDown = [&](float y0, float y1, const IColor& col) {
-      g.DrawLine(col, cx, y0, cx, y1, nullptr, 1.2f);
-      g.DrawLine(col, cx - 3.f, y1 - 3.f, cx, y1, nullptr, 1.2f);
-      g.DrawLine(col, cx + 3.f, y1 - 3.f, cx, y1, nullptr, 1.2f);
+    auto drawConnector = [&](float topY, float botY, bool hot) {
+      const float cx = mRECT.MW();
+      const IColor col = hot ? VoLumColors::GOLD : IColor(80, 200, 162, 78);
+      g.DrawLine(col, cx, topY + 1.f, cx, botY - 2.f, nullptr, 1.2f);
+      g.DrawLine(col, cx - 3.f, botY - 5.f, cx, botY - 1.5f, nullptr, 1.2f);
+      g.DrawLine(col, cx + 3.f, botY - 5.f, cx, botY - 1.5f, nullptr, 1.2f);
     };
-    drawArrowDown(mFlowPre.B + 1.f, mFlowAmp.T - 1.f, mPreCount > 0 ? VoLumColors::AMBER : VoLumColors::FRAME);
-    drawArrowDown(mFlowAmp.B + 1.f, mFlowPost.T - 1.f, mPostCount > 0 ? VoLumColors::AMBER : VoLumColors::FRAME);
 
-    // Strictly lit amber ONLY when DSP effects in that stage are actually active!
-    // An open drawer on an all-off section gets only a quiet border cue, never amber fill.
-    auto drawFlowBadge = [&](const IRECT& r, const std::string& txt, bool lit, bool drawerFocused, bool accentTeal,
-                             bool hovered) {
-      const IColor fill =
-        accentTeal ? IColor(68, 48, 125, 118)
-                   : (lit ? IColor(52, 232, 168, 92) : (hovered ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK));
-      const IColor border =
-        accentTeal
-          ? VoLumColors::TEAL
-          : (lit
-               ? VoLumColors::AMBER
-               : (hovered ? VoLumColors::GOLD : (drawerFocused ? VoLumColors::GOLD_DIM : VoLumColors::BTN_OFF_BORDER)));
-      const IColor ink = accentTeal ? VoLumColors::TEAL
-                                    : (lit ? VoLumColors::TEXT_BRIGHT
-                                           : (drawerFocused ? VoLumColors::TEXT_MED : VoLumColors::CREAM_DIM));
+    auto drawFlowPill = [&](const IRECT& r, const char* label, bool hasActive, bool focused, bool hovered,
+                            const IColor& accent) {
+      const IColor fill = focused ? IColor(52, accent.R, accent.G, accent.B)
+                                  : (hasActive ? IColor(24, accent.R, accent.G, accent.B) : VoLumColors::WELL_DARK);
+      const IColor border = focused ? accent : (hovered ? VoLumColors::GOLD : VoLumColors::FRAME);
       g.FillRoundRect(fill, r, 3.f);
-      g.DrawRoundRect(border, r, 3.f, nullptr, hovered ? 1.25f : 1.f);
-      g.DrawText(IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), txt.c_str(),
-                 IRECT(r.L, r.T + 1.f, r.R, r.B));
+      g.DrawRoundRect(border, r, 3.f, nullptr, (focused || hovered) ? 1.2f : 0.9f);
+      const IColor ink =
+        focused ? VoLumColors::TEXT_BRIGHT : (hasActive ? accent : (hovered ? VoLumColors::GOLD : VoLumColors::CREAM));
+      g.DrawText(
+        IText(10.f, ink, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label, IRECT(r.L, r.T + 1.f, r.R, r.B));
     };
 
-    char preBuf[24];
-    std::snprintf(preBuf, sizeof(preBuf), mPreCount > 0 ? "PRE %d" : "PRE", mPreCount);
-    drawFlowBadge(mFlowPre, preBuf, mPreCount > 0, !mAtlasOpen && mExpandedSection == 0, false, mHoverZone == 0);
+    char preBuf[16];
+    char postBuf[16];
+    std::snprintf(preBuf, sizeof(preBuf), mPreCount > 0 ? "PRE (%d)" : "PRE", mPreCount);
+    std::snprintf(postBuf, sizeof(postBuf), mPostCount > 0 ? "POST (%d)" : "POST", mPostCount);
 
-    drawFlowBadge(mFlowAmp, mDualActive ? "DUAL" : "AMP", true, false, mDualActive, mHoverZone == 1);
+    drawFlowPill(mFlowPre, preBuf, mPreCount > 0, mFocusedSection == 0, mHoverPart == 0, VoLumColors::GOLD);
+    drawConnector(mFlowPre.B, mFlowAmp.T, mPreCount > 0);
+    drawFlowPill(mFlowAmp, mDualActive ? "DUAL" : "AMP", true, mFocusedSection == 1, mHoverPart == 1,
+                 mDualActive ? VoLumColors::TEAL : VoLumColors::GOLD);
+    drawConnector(mFlowAmp.B, mFlowPost.T, mPostCount > 0);
+    drawFlowPill(mFlowPost, postBuf, mPostCount > 0, mFocusedSection == 2, mHoverPart == 2, VoLumColors::GOLD);
 
-    char postBuf[24];
-    std::snprintf(postBuf, sizeof(postBuf), mPostCount > 0 ? "POST %d" : "POST", mPostCount);
-    drawFlowBadge(mFlowPost, postBuf, mPostCount > 0, !mAtlasOpen && mExpandedSection == 1, false, mHoverZone == 2);
-
-    // Unified HOLD PEDALS master lock button
-    const bool allLocked = mPreLocked && mPostLocked;
+    // HOLD PEDALS master lock button (locks PRE + POST together in 1 click)
+    const bool bothLocked = mPreLocked && mPostLocked;
     const bool partialLock = (mPreLocked != mPostLocked);
-    const bool hoverHold = (mHoverZone == 3);
-    const IColor hFill = allLocked ? VoLumColors::SEL_BG
-                                   : (partialLock ? IColor(28, 232, 168, 92)
-                                                  : (hoverHold ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK));
-    const IColor hBorder =
-      allLocked ? VoLumColors::GOLD
-                : (partialLock ? VoLumColors::AMBER : (hoverHold ? VoLumColors::GOLD_DIM : VoLumColors::FRAME));
-    g.FillRoundRect(hFill, mHoldBtn, 4.f);
-    g.DrawRoundRect(hBorder, mHoldBtn, 4.f, nullptr, (allLocked || hoverHold) ? 1.25f : 1.f);
+    const bool hovHold = (mHoverPart == 3);
+    const IColor holdBg = bothLocked ? VoLumColors::SEL_BG
+                                     : (partialLock ? IColor(24, 232, 168, 92)
+                                                    : (hovHold ? VoLumColors::SEL_BG_SOFT : VoLumColors::WELL_DARK));
+    const IColor holdBorder =
+      bothLocked ? VoLumColors::GOLD
+                 : (partialLock ? VoLumColors::AMBER : (hovHold ? VoLumColors::GOLD_DIM : VoLumColors::FRAME));
+    g.FillRoundRect(holdBg, mHoldBtn, 4.f);
+    g.DrawRoundRect(holdBorder, mHoldBtn, 4.f, nullptr, (bothLocked || hovHold) ? 1.25f : 1.f);
 
-    const IRECT lockIcon(mHoldBtn.MW() - 9.f, mHoldBtn.T + 6.f, mHoldBtn.MW() + 9.f, mHoldBtn.T + 22.f);
+    const IRECT lockGlyphR(mHoldBtn.MW() - 9.f, mHoldBtn.T + 5.f, mHoldBtn.MW() + 9.f, mHoldBtn.T + 22.f);
     const IColor lockCol =
-      allLocked ? VoLumColors::GOLD : (partialLock ? VoLumColors::AMBER : IColor(255, 166, 152, 134));
-    volum::build_b::glyphs::DrawPadlock(g, lockIcon, allLocked || partialLock, lockCol);
+      bothLocked ? VoLumColors::GOLD
+                 : (partialLock ? VoLumColors::AMBER : (hovHold ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM));
+    volum::build_b::glyphs::DrawPadlock(g, lockGlyphR, bothLocked || partialLock, lockCol);
 
-    const IRECT line1(mHoldBtn.L + 2.f, mHoldBtn.T + 24.f, mHoldBtn.R - 2.f, mHoldBtn.T + 38.f);
-    const IRECT line2(mHoldBtn.L + 2.f, mHoldBtn.T + 37.f, mHoldBtn.R - 2.f, mHoldBtn.B - 3.f);
-    const IColor txtCol = (allLocked || partialLock) ? VoLumColors::GOLD : VoLumColors::TEXT_DIM;
-    g.DrawText(IText(10.f, txtCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "HOLD", line1);
-    const char* sub = allLocked ? "LOCKED" : (mPreLocked ? "PRE ONLY" : (mPostLocked ? "POST ONLY" : "PEDALS"));
-    g.DrawText(IText(9.5f, allLocked ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
+    const IColor lblCol = bothLocked ? VoLumColors::GOLD : (hovHold ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM);
+    g.DrawText(IText(10.f, lblCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle), bothLocked ? "PEDALS" : "HOLD",
+               IRECT(mHoldBtn.L + 2.f, mHoldBtn.T + 24.f, mHoldBtn.R - 2.f, mHoldBtn.T + 38.f));
+    g.DrawText(IText(10.f, bothLocked ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM, "Josefin-Bold",
                      EAlign::Center, EVAlign::Middle),
-               sub, line2);
+               bothLocked ? "HELD" : (partialLock ? "PARTIAL" : "PEDALS"),
+               IRECT(mHoldBtn.L + 2.f, mHoldBtn.T + 37.f, mHoldBtn.R - 2.f, mHoldBtn.B - 2.f));
   }
 
   void OnMouseDown(float x, float y, const IMouseMod&) override
@@ -990,67 +1046,73 @@ public:
     const auto pressed = mSecondPress.Press();
     (void)pressed;
     ClearVoLumKnobSelection(this);
-
-    if (mHoldBtn.Contains(x, y))
+    if (mFlowPre.Contains(x, y))
     {
-      if (mToggleHold)
-        mToggleHold();
-      return;
+      if (mCbs.onClickPre)
+        mCbs.onClickPre();
     }
-    if (mFlowPre.Contains(x, y) && mFocusSection)
-      mFocusSection(0);
-    else if (mFlowAmp.Contains(x, y) && mFocusSection)
-      mFocusSection(1);
-    else if (mFlowPost.Contains(x, y) && mFocusSection)
-      mFocusSection(2);
+    else if (mFlowAmp.Contains(x, y))
+    {
+      if (mCbs.onClickAmp)
+        mCbs.onClickAmp();
+    }
+    else if (mFlowPost.Contains(x, y))
+    {
+      if (mCbs.onClickPost)
+        mCbs.onClickPost();
+    }
+    else if (mHoldBtn.Contains(x, y))
+    {
+      if (mCbs.onToggleHoldPedals)
+        mCbs.onToggleHoldPedals();
+    }
   }
 
   void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
   {
-    if (mSecondPress.Take() && mHoldBtn.Contains(x, y))
+    if (mSecondPress.Take())
       OnMouseDown(x, y, mod);
   }
 
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
-    int z = -1;
+    int part = -1;
     if (mFlowPre.Contains(x, y))
-      z = 0;
+      part = 0;
     else if (mFlowAmp.Contains(x, y))
-      z = 1;
+      part = 1;
     else if (mFlowPost.Contains(x, y))
-      z = 2;
+      part = 2;
     else if (mHoldBtn.Contains(x, y))
-      z = 3;
+      part = 3;
 
-    if (z != mHoverZone)
+    if (part != mHoverPart)
     {
-      mHoverZone = z;
-      const char* tip = "";
-      if (z == 0)
-        tip = "Jump to PRE pedals (before amp)";
-      else if (z == 1)
-        tip = "Show Live Rack amp & studio rack";
-      else if (z == 2)
-        tip = "Jump to POST pedals (after amp & cab)";
-      else if (z == 3)
-        tip = "Hold Pedals: keep PRE & POST pedal settings locked when switching amps";
-      SetTooltip(tip);
+      mHoverPart = part;
+      switch (part)
+      {
+        case 0: SetTooltip("Focus PRE pedal chain in Sculpt Console"); break;
+        case 1: SetTooltip("Focus AMP tone stack & cab in Sculpt Console"); break;
+        case 2: SetTooltip("Focus POST effects chain in Sculpt Console"); break;
+        case 3: SetTooltip("Hold Pedals: lock PRE & POST effects while auditioning amps"); break;
+        default: SetTooltip(""); break;
+      }
       SetDirty(false);
     }
   }
 
   void OnMouseOut() override
   {
-    if (mHoverZone != -1)
+    if (mHoverPart != -1)
     {
-      mHoverZone = -1;
+      mHoverPart = -1;
       SetTooltip("");
       SetDirty(false);
     }
   }
 
 private:
+  IRECT mInLabel;
   IRECT mFlowPre;
   IRECT mFlowAmp;
   IRECT mFlowPost;
@@ -1060,10 +1122,9 @@ private:
   bool mPreLocked = false;
   bool mPostLocked = false;
   bool mDualActive = false;
-  bool mAtlasOpen = false;
-  int mExpandedSection = -1;
-  int mHoverZone = -1;
-  FocusSectionCallback mFocusSection;
-  HoldToggleCallback mToggleHold;
+  bool mRigSheetOpen = false;
+  int mFocusedSection = 1; // 0=PRE, 1=AMP, 2=POST
+  int mHoverPart = -1;
+  Callbacks mCbs;
   volum::ui::SecondPressGate mSecondPress;
 };

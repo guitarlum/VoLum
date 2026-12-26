@@ -150,13 +150,11 @@ enum ECtrlTags
   kCtrlTagVoLumNameDialog,
   kCtrlTagVoLumMasterFader,
   kCtrlTagVoLumPlayMasterFader,
-  // Entry B (The Sonic Atlas & Live Rack) controls
+  // Entry B (The Sonic Atlas & Studio Board) controls
   kCtrlTagVoLumBuildLogo,
   kCtrlTagVoLumViewPivot,
   kCtrlTagVoLumCompareAB,
-  kCtrlTagVoLumAmpIdentity,
-  kCtrlTagVoLumAmpPanels,
-  kCtrlTagVoLumGainCompass,
+  kCtrlTagVoLumAmpDossier,
   kCtrlTagVoLumSignalRail,
   kCtrlTagVoLumLiveRack,
   kCtrlTagVoLumSonicAtlas,
@@ -367,8 +365,8 @@ public:
   // lambda); defined in VoLumLayoutBuild.inc.cpp.
   void _BuildVoLumLayout(iplug::igraphics::IGraphics* pGraphics);
   void _UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx = nullptr);
-  // Entry B (The Sonic Atlas & Live Rack) runtime actions & state sync
-  void _VolumSetBuildAtlasOpen(bool open);
+  // Entry B (The Sonic Atlas & Studio Board) runtime actions & state sync
+  void _VolumSetBuildStageMode(volum::build_b::StageMode mode);
   void _VolumSetExpandedRackFx(volum::build_b::RackUnit unit);
   void _VolumToggleCompareAB();
   void _VolumPinCompareSlot(bool isSlotA, const volum::build_b::AmpRef& ref);
@@ -642,9 +640,9 @@ private:
 
   EVoLumSection mVolumExpandedSection = EVoLumSection::AMP;
   EVoLumEffectFocus mVolumFocusedEffect = EVoLumEffectFocus::AMP;
-  bool mVolumBuildAtlasOpen = false;
+  volum::build_b::StageMode mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
   bool mVolumAtlasPickingSupport = false;
-  volum::build_b::RackUnit mVolumExpandedRackFx = volum::build_b::RackUnit::Delay;
+  volum::build_b::RackUnit mVolumExpandedRackFx = volum::build_b::RackUnit::None;
   volum::build_b::CompareHistory mVolumCompareHistory;
   bool mVolumBootPlayRecallPending = false;
   int mVolumRackDragParam = -1;

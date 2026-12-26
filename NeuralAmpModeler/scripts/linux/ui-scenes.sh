@@ -413,7 +413,7 @@ capture_all() {
     run_scene "$scale" signal "" "key h" || fail "scene signal-s$scale"
     run_scene "$scale" system "" "key h" "click 600 113" || fail "scene system-s$scale"
     run_scene "$scale" tuner "" "key t" || fail "scene tuner-s$scale"
-    run_scene "$scale" custom "" "key Down" "click 122 575" || fail "scene custom-s$scale"
+    run_scene "$scale" custom "" "click 276 22" "click 224 105" || fail "scene custom-s$scale"
     run_scene "$scale" pack "" "key h" "click 600 113" "click 525 346" || fail "scene pack-s$scale"
   done
   for scale in $SCALES; do
@@ -430,9 +430,9 @@ rebuild_target() {
 
 prove_shift() {
   local ref="${1:-$OUT/main-s1.png}"
-  local layout="$ROOT/NeuralAmpModeler/VoLumLayoutBuild.inc.cpp"
-  local old='const IRECT ampListArea(b.L + 6.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
-  local new='const IRECT ampListArea(b.L + 24.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
+  local layout="$ROOT/NeuralAmpModeler/VoLumBuildBLayout.h"
+  local old='inline constexpr float kMarginX = 8.f;'
+  local new='inline constexpr float kMarginX = 26.f;'
   [[ -f "$ref" ]] || { fail "shift proof has no reference $ref"; return; }
   mutate_once "$layout" "$old" "$new" || { fail "shift proof could not edit the sidebar"; return; }
   if ! rebuild_target VoLum-app; then
@@ -698,7 +698,7 @@ host_menu() {
   # Preset bar, then the first row under the open menu.
   drive "click 743 22" || { fail "popup menu: no editor window"; return; }
   sleep 0.8
-  drive "click 539 23" "click 450 66" || { fail "popup menu: no editor window"; return; }
+  drive "click 539 23" "click 520 55" || { fail "popup menu: no editor window"; return; }
   sleep 0.8
   CAP="$work/home/.local/share/VoLum/capture"
   grab reaper-menu || true
@@ -716,10 +716,10 @@ host_text() {
   # Plugin editors open in PLAY. The header toggle is the BUILD switch.
   drive "click 743 22" || { fail "text entry: no editor window"; return; }
   sleep 0.8
-  # One wheel notch brings the custom row up to the pen.
-  drive "wheel 90 400 1" || { fail "text entry: no editor window"; return; }
+  # Switch to Custom Vault and click the first custom amp's edit pen.
+  drive "click 276 22" || { fail "text entry: no editor window"; return; }
   sleep 0.4
-  drive "click 122 575" || { fail "text entry: no editor window"; return; }
+  drive "click 224 105" || { fail "text entry: no editor window"; return; }
   sleep 0.8
   CAP="$work/home/.local/share/VoLum/capture"
   grab reaper-text-builder || true
@@ -756,7 +756,7 @@ host_red() {
   if reaper_session "$work" ""; then
     drive "click 743 22" || true
     sleep 0.6
-    drive "click 539 23" "click 450 66" || true
+    drive "click 539 23" "click 520 55" || true
     sleep 0.8
     finish_reaper "$work" "$REAPER_PID"
     if chunk_has "$work/smoke.rpp" "V30-THC-1"; then
@@ -786,9 +786,9 @@ host_red() {
   if reaper_session "$work" ""; then
     drive "click 743 22" || true
     sleep 0.8
-    drive "wheel 90 400 1" || true
+    drive "click 276 22" || true
     sleep 0.4
-    drive "click 122 575" || true
+    drive "click 224 105" || true
     sleep 0.8
     drive "click 200 121" || true
     sleep 0.6
@@ -843,7 +843,7 @@ prove_meter() {
   TONE_PID=""
   quit_app
   local mean
-  mean=$(convert "$OUT/${tag}.png" -crop 10x40+789+430 -colorspace Gray -threshold 12% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
+  mean=$(convert "$OUT/${tag}.png" -crop 10x80+841+88 -colorspace Gray -threshold 12% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
   echo "  meter well mean $mean ($want)"
   local lit=0
   awk -v m="$mean" 'BEGIN { exit !(m + 0 > 0.08) }' && lit=1

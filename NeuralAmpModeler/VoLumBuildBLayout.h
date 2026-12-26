@@ -1,10 +1,11 @@
 #pragma once
 
-// VoLumBuildBLayout.h — Pure geometry, hit-testing, and A/B compare state for
-// Entry B (The Sonic Atlas & Live Rack) on VoLum's 900x600 logical canvas.
+// VoLumBuildBLayout.h -- Pure geometry, hit-testing, and A/B compare state for
+// Entry B Round 4 (The Sonic Atlas & Studio Board) on VoLum's 900x600 canvas.
 //
-// Zero iPlug2 dependency so unit tests can validate every pixel rectangle,
-// non-overlap invariant, drawer slot layout, and A/B compare transition directly.
+// Zero iPlug2 dependency so unit tests validate every pixel rectangle,
+// non-overlap invariant, stationary signal board geometry, sculpt console
+// slots, rig sheet matrix, custom vault grid, and A/B compare transitions.
 
 #include "VoLumAmpeteCatalog.h"
 #include "VoLumHeaderChrome.h"
@@ -14,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <string_view>
 
 namespace volum::build_b
 {
@@ -33,6 +35,13 @@ struct Rect
 
   bool Contains(float x, float y) const { return !Empty() && x >= L && x <= R && y >= T && y <= B; }
 
+  bool Overlaps(const Rect& o, float margin = 0.f) const
+  {
+    if (Empty() || o.Empty())
+      return false;
+    return (L < o.R + margin) && (R + margin > o.L) && (T < o.B + margin) && (B + margin > o.T);
+  }
+
   Rect Inset(float dx, float dy) const { return {L + dx, T + dy, R - dx, B - dy}; }
 
   template <typename TargetRect>
@@ -48,9 +57,23 @@ inline Rect FromRect(const SourceRect& r)
   return {r.L, r.T, r.R, r.B};
 }
 
+enum class StageMode : int
+{
+  Atlas = 0, // Default: Always-live 2D Sonic Atlas + Live Hero & Dossier
+  RigSheet = 1, // 1-click full 8-effect 38-parameter studio patch sheet
+  Vault = 2, // Spacious 2-column 50-custom-amp browser + Live Hero & Dossier
+  Count = 3
+};
+
+inline constexpr bool IsValidStageMode(StageMode m)
+{
+  const int v = static_cast<int>(m);
+  return v >= 0 && v < static_cast<int>(StageMode::Count);
+}
+
 enum class RackUnit : int
 {
-  None = -1,
+  None = -1, // Sculpt Console focused on AMP
   Pitch = 0,
   Comp = 1,
   Nam1 = 2,
@@ -149,6 +172,44 @@ inline constexpr const char* RackUnitModeShortLabel(RackUnit u, int modeIdx)
   }
 }
 
+inline constexpr const char* RackUnitModeFullLabel(RackUnit u, int modeIdx)
+{
+  switch (u)
+  {
+    case RackUnit::Pitch: return modeIdx == 0 ? "Transpose" : "Octave";
+    case RackUnit::Chorus:
+      switch (modeIdx)
+      {
+        case 0: return "Classic";
+        case 1: return "Warp";
+        case 2: return "Clear";
+        default: return "Ensemble";
+      }
+    case RackUnit::Delay:
+      switch (modeIdx)
+      {
+        case 0: return "Digital";
+        case 1: return "Analog";
+        default: return "Reverse";
+      }
+    case RackUnit::Reverb:
+      switch (modeIdx)
+      {
+        case 0: return "Hall";
+        case 1: return "Plate";
+        default: return "Oktaverb";
+      }
+    case RackUnit::Tremolo:
+      switch (modeIdx)
+      {
+        case 0: return "Optical";
+        case 1: return "Bias";
+        default: return "Harmonic";
+      }
+    default: return "";
+  }
+}
+
 inline constexpr bool RackUnitHasCapturePicker(RackUnit u)
 {
   return u == RackUnit::Nam1 || u == RackUnit::Nam2;
@@ -161,19 +222,32 @@ inline constexpr float kCanvasW = 900.f;
 inline constexpr float kCanvasH = 600.f;
 inline constexpr float kMarginX = 8.f;
 inline constexpr float kWorkspaceTop = 52.f;
-inline constexpr float kWorkspaceBot = 558.f; // Leaves 42px for 24px footer + 16px keyboard hint + 2px top gap
+inline constexpr float kWorkspaceBot = 558.f; // 42px left for 24px footer + 16px keyboard hint + 2px top gap
 inline constexpr float kFooterH = 24.f;
 inline constexpr float kHintH = 16.f;
 
-inline constexpr float kMonolithW = 326.f;
-inline constexpr float kColGap = 6.f;
 inline constexpr float kRightRailW = 92.f;
+inline constexpr float kColGap = 6.f;
 
-inline constexpr float kRackHeaderH = 22.f;
-inline constexpr float kRackUnitCollapsedH = 34.f;
-inline constexpr float kRackGap = 3.f;
-inline constexpr float kRackSectionExtraGap = 4.f;
+// Upper Stage (y = 52..320, 268px tall)
+inline constexpr float kUpperStageH = 268.f;
+inline constexpr float kStageGap = 5.f;
+inline constexpr float kAtlasMapW = 508.f;
+inline constexpr float kHeroCardW = 272.f; // 508 + 6 + 272 = 786
 
+// Middle Stationary 9-Module Hardware Signal Board (y = 325..409, 84px tall)
+inline constexpr float kSignalBoardH = 84.f;
+inline constexpr float kSignalBoardRailH = 17.f;
+
+// Lower Stationary Studio Sculpt Console (y = 414..558, 144px tall)
+inline constexpr float kSculptConsoleH = 144.f;
+
+// Minimum readable font size invariant across all Entry B controls.
+inline constexpr float kMinFontPt = 10.f;
+
+// ===========================================================================
+// Sculpt Console Effect Knob Slots (right bay of stationary Sculpt Console)
+// ===========================================================================
 struct DrawerSlots
 {
   int knobCount = 0;
@@ -190,28 +264,28 @@ struct DrawerSlots
   Rect subToggleSingleLabel{};
 };
 
-inline DrawerSlots ComputeDrawerSlots(const Rect& drawer, int knobCount, bool hasSubRow)
+inline DrawerSlots ComputeDrawerSlots(const Rect& deck, int knobCount, bool hasSubRow)
 {
   DrawerSlots s;
   s.knobCount = std::clamp(knobCount, 1, 6);
-  const float innerL = drawer.L + 10.f;
-  const float innerR = drawer.R - 10.f;
-  const float innerW = std::max(40.f, innerR - innerL);
+  const float innerL = deck.L + 10.f;
+  const float innerR = deck.R - 10.f;
+  const float innerW = std::max(60.f, innerR - innerL);
 
-  const float labelH = 16.f;
-  const float valueH = 16.f;
-  const float knobDiam = (s.knobCount >= 6) ? 50.f : 56.f;
+  const float labelH = 15.f;
+  const float valueH = 15.f;
+  const float knobDiam = hasSubRow ? 50.f : ((s.knobCount >= 6) ? 52.f : 56.f);
   s.knobDiam = knobDiam;
 
-  const float colW = std::min(78.f, innerW / static_cast<float>(s.knobCount));
+  const float colW = std::min(88.f, innerW / static_cast<float>(s.knobCount));
   const float rowW = colW * static_cast<float>(s.knobCount);
-  const float rowL = drawer.MW() - rowW * 0.5f;
+  const float rowL = deck.MW() - rowW * 0.5f;
 
   const float stackH = labelH + knobDiam + 2.f + valueH;
   const float subH = 34.f;
-  const float subGap = 12.f;
+  const float subGap = 6.f;
   const float totalH = hasSubRow ? (stackH + subGap + subH) : stackH;
-  const float topY = drawer.MH() - totalH * 0.5f;
+  const float topY = deck.MH() - totalH * 0.5f;
 
   const float labelTop = topY;
   const float knobTop = labelTop + labelH;
@@ -220,241 +294,327 @@ inline DrawerSlots ComputeDrawerSlots(const Rect& drawer, int knobCount, bool ha
   for (int i = 0; i < s.knobCount; ++i)
   {
     const float cx = rowL + (static_cast<float>(i) + 0.5f) * colW;
-    const float halfLbl = std::min(40.f, colW * 0.5f + 2.f);
+    const float halfLbl = std::min(43.f, colW * 0.5f);
     s.labelRects[static_cast<size_t>(i)] = {cx - halfLbl, labelTop, cx + halfLbl, labelTop + labelH};
     s.knobRects[static_cast<size_t>(i)] = {cx - knobDiam * 0.5f, knobTop, cx + knobDiam * 0.5f, knobTop + knobDiam};
-    s.valueRects[static_cast<size_t>(i)] = {cx - 32.f, valueTop, cx + 32.f, valueTop + valueH};
+    s.valueRects[static_cast<size_t>(i)] = {cx - 34.f, valueTop, cx + 34.f, valueTop + valueH};
   }
 
-  const float subTop = valueTop + valueH + subGap;
-  const float pillH = 26.f;
+  const float subTop = std::min(deck.B - subH - 2.f, valueTop + valueH + subGap);
+  const float pillH = 24.f;
   const float pillTop = subTop + (subH - pillH) * 0.5f;
-  const float pillW = std::min(240.f, innerW - 24.f);
-  s.subPillRect = {drawer.MW() - pillW * 0.5f, pillTop, drawer.MW() + pillW * 0.5f, pillTop + pillH};
+  const float pillW = std::min(248.f, innerW - 24.f);
+  s.subPillRect = {deck.MW() - pillW * 0.5f, pillTop, deck.MW() + pillW * 0.5f, pillTop + pillH};
 
   const float swW = 60.f;
-  const float lblW = 92.f;
+  const float lblW = 94.f;
   const float pairW = swW + 4.f + lblW;
   const float pairGap = 24.f;
-  const float leftStart = drawer.MW() - pairW - pairGap * 0.5f;
-  const float rightStart = drawer.MW() + pairGap * 0.5f;
+  const float leftStart = deck.MW() - pairW - pairGap * 0.5f;
+  const float rightStart = deck.MW() + pairGap * 0.5f;
   s.subToggleLeftSwitch = {leftStart, subTop, leftStart + swW, subTop + subH};
   s.subToggleLeftLabel = {leftStart + swW + 4.f, subTop, leftStart + pairW, subTop + subH};
   s.subToggleRightSwitch = {rightStart, subTop, rightStart + swW, subTop + subH};
   s.subToggleRightLabel = {rightStart + swW + 4.f, subTop, rightStart + pairW, subTop + subH};
 
-  const float singleStart = drawer.MW() - pairW * 0.5f;
+  const float singleStart = deck.MW() - pairW * 0.5f;
   s.subToggleSingleSwitch = {singleStart, subTop, singleStart + swW, subTop + subH};
   s.subToggleSingleLabel = {singleStart + swW + 4.f, subTop, singleStart + pairW, subTop + subH};
 
   return s;
 }
 
+// ===========================================================================
+// Stationary 9-Module Signal Board + Sculpt Console Effect Header Geometry
+// Every unit rect is 100% INVARIANT across all focused/expanded selections!
+// ===========================================================================
 struct RackGeometry
 {
-  Rect bounds{};
-  Rect preHeader{};
+  Rect bounds{}; // Spans Signal Board (y=325..409) + Sculpt Console (y=414..558)
+  Rect boardBounds{}; // y=325..409
+  Rect preRail{};
   Rect preLockBtn{};
   Rect preStoreBtn{};
-  Rect postHeader{};
+  Rect ampRail{};
+  Rect postRail{};
   Rect postLockBtn{};
   Rect postStoreBtn{};
-  std::array<Rect, kRackUnitCount> unitRects{};
-  std::array<Rect, kRackUnitCount> headerRects{};
-  std::array<Rect, kRackUnitCount> bypassRects{};
-  std::array<Rect, kRackUnitCount> iconRects{};
-  std::array<Rect, kRackUnitCount> nameRects{};
-  std::array<Rect, kRackUnitCount> modeAreaRects{};
-  std::array<Rect, kRackUnitCount> telemetryRects{};
-  std::array<Rect, kRackUnitCount> chevronRects{};
-  Rect expandedDrawerRect{};
-  Rect collapsedSpaceRect{};
-  RackUnit expandedUnit = RackUnit::Delay;
 
-  Rect ModePillRect(RackUnit u, int modeIdx) const
+  // 8 Stationary Effect Tiles (4 PRE left of AMP, 4 POST right of AMP)
+  std::array<Rect, kRackUnitCount> unitRects{};
+  std::array<Rect, kRackUnitCount> bypassRects{};
+  std::array<Rect, kRackUnitCount> nameRects{};
+  std::array<Rect, kRackUnitCount> modeChipRects{}; // Direct mode cycle OR NAM capture chip on tile
+  std::array<Rect, kRackUnitCount> faderRects{}; // Directly draggable signature-param micro-fader
+
+  // Stationary Center AMP Core Bridge Tile
+  Rect ampTileRect{};
+
+  // Stationary Lower Studio Sculpt Console (y=414..558)
+  Rect consoleBounds{};
+  Rect fxIdentityBay{}; // Left 228px of console when an effect is focused
+  Rect fxMotifRect{};
+  Rect fxTitleRect{};
+  Rect fxPowerBtn{};
+  Rect fxModeArea{};
+  Rect fxKnobDeck{}; // Right 546px of console when an effect is focused
+
+  RackUnit expandedUnit = RackUnit::None; // Currently focused effect (None = AMP)
+
+  // Mode pills inside the Sculpt Console left identity bay (for the focused effect)
+  Rect ConsoleModePillRect(RackUnit u, int modeIdx) const
   {
     const int count = RackUnitModeCount(u);
     if (count <= 0 || modeIdx < 0 || modeIdx >= count)
       return {};
-    const Rect& area = modeAreaRects[static_cast<size_t>(u)];
-    const float gap = 3.f;
-    const float pillW = (count == 4) ? 38.f : ((count == 3) ? 46.f : 56.f);
-    const float pillH = 20.f;
-    const float top = area.MH() - pillH * 0.5f;
-    const float left = area.L + static_cast<float>(modeIdx) * (pillW + gap);
-    return {left, top, std::min(area.R, left + pillW), top + pillH};
+    const float gap = 4.f;
+    const float totalW = fxModeArea.W();
+    const float pillW = (totalW - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+    const float left = fxModeArea.L + static_cast<float>(modeIdx) * (pillW + gap);
+    return {left, fxModeArea.T, left + pillW, fxModeArea.B};
   }
 
-  Rect CaptureChipRect(RackUnit u) const
-  {
-    if (!RackUnitHasCapturePicker(u))
-      return {};
-    const Rect& area = modeAreaRects[static_cast<size_t>(u)];
-    const float chipH = 22.f;
-    const float top = area.MH() - chipH * 0.5f;
-    return {area.L, top, area.R - 4.f, top + chipH};
-  }
+  // Capture picker button inside the Sculpt Console left identity bay (for NAM 1 / NAM 2)
+  Rect ConsoleCaptureBtnRect() const { return fxModeArea; }
 };
 
-inline RackGeometry ComputeRackGeometry(const Rect& rackBounds, RackUnit expanded)
+inline RackGeometry ComputeRackGeometry(const Rect& boardRect, const Rect& consoleRect, RackUnit focused)
 {
   RackGeometry g;
-  g.bounds = rackBounds;
-  g.expandedUnit = IsValidRackUnit(expanded) ? expanded : RackUnit::None;
+  g.bounds = {boardRect.L, boardRect.T, boardRect.R, consoleRect.B};
+  g.boardBounds = boardRect;
+  g.consoleBounds = consoleRect;
+  g.expandedUnit = IsValidRackUnit(focused) ? focused : RackUnit::None;
 
-  const bool hasExpanded = IsValidRackUnit(g.expandedUnit);
-  const float fixedH = 2.f * kRackHeaderH + 7.f * kRackUnitCollapsedH + 9.f * kRackGap + kRackSectionExtraGap;
-  const float expandedH = std::max(kRackUnitCollapsedH + 110.f, rackBounds.H() - fixedH);
+  // 9 stationary cards across 786px:
+  //   PRE 4 tiles: 4 * 82 + 3 * 3 = 337px  (L .. L+337)
+  //   Gap + arrow: 8px
+  //   AMP center tile: 96px                (L+345 .. L+441)
+  //   Gap + arrow: 8px
+  //   POST 4 tiles: 4 * 82 + 3 * 3 = 337px (L+449 .. L+786)
+  // Total: 337 + 8 + 96 + 8 + 337 = 786px EXACT!
+  const float tileW = 82.f;
+  const float tileGap = 3.f;
+  const float preGroupW = 4.f * tileW + 3.f * tileGap; // 337
+  const float ampGap = 8.f;
+  const float ampW = std::max(84.f, boardRect.W() - 2.f * preGroupW - 2.f * ampGap); // 96 on 786
 
-  float y = rackBounds.T;
+  const float preL = boardRect.L;
+  const float preR = preL + preGroupW;
+  const float ampL = preR + ampGap;
+  const float ampR = ampL + ampW;
+  const float postL = ampR + ampGap;
+  const float postR = boardRect.R;
 
-  // PRE section header
-  g.preHeader = {rackBounds.L, y, rackBounds.R, y + kRackHeaderH};
-  g.preLockBtn = {rackBounds.R - 88.f, y + 2.f, rackBounds.R - 4.f, y + kRackHeaderH - 2.f};
-  g.preStoreBtn = {g.preLockBtn.L - 82.f, y + 2.f, g.preLockBtn.L - 5.f, y + kRackHeaderH - 2.f};
-  y = g.preHeader.B + kRackGap;
+  const float railT = boardRect.T;
+  const float railB = railT + kSignalBoardRailH;
+  g.preRail = {preL, railT, preR, railB};
+  g.preLockBtn = {preR - 68.f, railT, preR, railB};
+  g.preStoreBtn = {g.preLockBtn.L - 62.f, railT, g.preLockBtn.L - 4.f, railB};
 
-  auto placeUnit = [&](int idx) {
-    const bool isExp = hasExpanded && (idx == static_cast<int>(g.expandedUnit));
-    const float h = isExp ? expandedH : kRackUnitCollapsedH;
-    const Rect uRect{rackBounds.L, y, rackBounds.R, y + h};
-    const Rect hRect{rackBounds.L, y, rackBounds.R, y + kRackUnitCollapsedH};
-    g.unitRects[static_cast<size_t>(idx)] = uRect;
-    g.headerRects[static_cast<size_t>(idx)] = hRect;
+  g.ampRail = {ampL, railT, ampR, railB};
 
-    const float cy = hRect.MH();
-    g.bypassRects[static_cast<size_t>(idx)] = {hRect.L + 7.f, cy - 7.f, hRect.L + 33.f, cy + 7.f};
-    g.iconRects[static_cast<size_t>(idx)] = {hRect.L + 39.f, cy - 10.f, hRect.L + 59.f, cy + 10.f};
-    g.nameRects[static_cast<size_t>(idx)] = {hRect.L + 64.f, hRect.T, hRect.L + 118.f, hRect.B};
-    g.modeAreaRects[static_cast<size_t>(idx)] = {hRect.L + 120.f, hRect.T, hRect.L + 284.f, hRect.B};
-    g.chevronRects[static_cast<size_t>(idx)] = {hRect.R - 20.f, hRect.T, hRect.R - 4.f, hRect.B};
-    g.telemetryRects[static_cast<size_t>(idx)] = {
-      hRect.L + 288.f, hRect.T, g.chevronRects[static_cast<size_t>(idx)].L - 4.f, hRect.B};
+  g.postRail = {postL, railT, postR, railB};
+  g.postLockBtn = {postR - 68.f, railT, postR, railB};
+  g.postStoreBtn = {g.postLockBtn.L - 62.f, railT, g.postLockBtn.L - 4.f, railB};
 
-    if (isExp)
-      g.expandedDrawerRect = {uRect.L + 2.f, hRect.B + 1.f, uRect.R - 2.f, uRect.B - 2.f};
+  const float tileT = railB + 2.f;
+  const float tileB = boardRect.B;
 
-    y = uRect.B + kRackGap;
+  auto fillEffectTile = [&](int idx, float x) {
+    const Rect r{x, tileT, x + tileW, tileB};
+    g.unitRects[static_cast<size_t>(idx)] = r;
+    g.bypassRects[static_cast<size_t>(idx)] = {r.L + 3.f, r.T + 3.f, r.L + 23.f, r.T + 19.f};
+    g.nameRects[static_cast<size_t>(idx)] = {r.L + 24.f, r.T + 2.f, r.R - 3.f, r.T + 20.f};
+    g.modeChipRects[static_cast<size_t>(idx)] = {r.L + 4.f, r.T + 22.f, r.R - 4.f, r.T + 40.f};
+    g.faderRects[static_cast<size_t>(idx)] = {r.L + 4.f, r.T + 43.f, r.R - 4.f, r.B - 4.f};
   };
 
   for (int i = 0; i < 4; ++i)
-    placeUnit(i);
+    fillEffectTile(i, preL + static_cast<float>(i) * (tileW + tileGap));
 
-  y += kRackSectionExtraGap;
+  g.ampTileRect = {ampL, tileT, ampR, tileB};
 
-  // POST section header
-  g.postHeader = {rackBounds.L, y, rackBounds.R, y + kRackHeaderH};
-  g.postLockBtn = {rackBounds.R - 88.f, y + 2.f, rackBounds.R - 4.f, y + kRackHeaderH - 2.f};
-  g.postStoreBtn = {g.postLockBtn.L - 82.f, y + 2.f, g.postLockBtn.L - 5.f, y + kRackHeaderH - 2.f};
-  y = g.postHeader.B + kRackGap;
+  for (int i = 0; i < 4; ++i)
+    fillEffectTile(4 + i, postL + static_cast<float>(i) * (tileW + tileGap));
 
-  for (int i = 4; i < 8; ++i)
-    placeUnit(i);
+  // Stationary Lower Sculpt Console bays (for effect mode)
+  const float idW = 228.f;
+  g.fxIdentityBay = {consoleRect.L + 6.f, consoleRect.T + 6.f, consoleRect.L + 6.f + idW, consoleRect.B - 6.f};
+  g.fxMotifRect = {
+    g.fxIdentityBay.L + 6.f, g.fxIdentityBay.T + 8.f, g.fxIdentityBay.L + 62.f, g.fxIdentityBay.T + 64.f};
+  g.fxTitleRect = {g.fxMotifRect.R + 10.f, g.fxIdentityBay.T + 10.f, g.fxIdentityBay.R - 6.f, g.fxIdentityBay.T + 32.f};
+  g.fxPowerBtn = {g.fxMotifRect.R + 10.f, g.fxIdentityBay.T + 37.f, g.fxIdentityBay.R - 10.f, g.fxIdentityBay.T + 63.f};
+  g.fxModeArea = {g.fxIdentityBay.L + 6.f, g.fxIdentityBay.B - 34.f, g.fxIdentityBay.R - 6.f, g.fxIdentityBay.B - 6.f};
 
-  if (!hasExpanded && y + 16.f < rackBounds.B)
-    g.collapsedSpaceRect = {rackBounds.L, y + 4.f, rackBounds.R, rackBounds.B};
+  g.fxKnobDeck = {g.fxIdentityBay.R + 10.f, consoleRect.T + 6.f, consoleRect.R - 6.f, consoleRect.B - 6.f};
 
   return g;
 }
 
+// ===========================================================================
+// Upper Stage Geometry:
+//   - Always-Live 2D Sonic Atlas (left 508x268 in Atlas mode)
+//   - Custom Amp Vault (left 508x268 in Vault mode: 2-column 14-visible grid)
+//   - Full Rig Sheet (full 786x268 in RigSheet mode: all 8 FX + 38 params)
+//   - Live Hero & Interactive Dossier (right 272x268 in Atlas & Vault modes)
+// ===========================================================================
+struct RigSheetCardRects
+{
+  Rect card{};
+  Rect header{};
+  Rect bypass{};
+  Rect title{};
+  Rect modeArea{};
+  std::array<Rect, 6> paramCells{};
+
+  Rect ModePill(RackUnit u, int idx) const
+  {
+    const int n = RackUnitModeCount(u);
+    if (n <= 0 || idx < 0 || idx >= n)
+      return {};
+    const float gap = 2.f;
+    const float w = (modeArea.W() - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
+    const float l = modeArea.L + static_cast<float>(idx) * (w + gap);
+    return {l, modeArea.T + 1.f, l + w, modeArea.B - 1.f};
+  }
+};
+
 struct AtlasGeometry
 {
-  Rect bounds{};
+  Rect stageBounds{}; // Full 786x268 upper stage
+
+  // Left pane (508x268) shared by Atlas Map (Atlas mode) and Custom Vault (Vault mode)
   Rect mapRect{};
   std::array<Rect, volum::kAmpCount> jewelRects{};
   std::array<Rect, volum::kAmpCount> labelRects{};
-  Rect dossierCard{};
-  Rect dossierArt{};
-  Rect dossierLaneToggle{};
-  Rect dossierChRow{};
+
+  // Custom Amp Vault (508x268 2-column gallery)
+  Rect vaultHeader{};
+  Rect vaultAddBtn{};
+  Rect vaultList{};
+  static constexpr int kVaultCols = 2;
+  static constexpr float kVaultRowH = 34.f;
+
+  // Right pane (272x268): Hero + Dual Blend / Gain Band + Interactive Dossier
+  Rect heroRect{}; // Real VoLumHeroImageControl (272x138)
+  Rect dualBlendRect{}; // Real VoLumDualBlendControl when Dual ON, or Gain/Voice strip when Mono (272x22)
+  Rect dossierRect{}; // Interactive Dossier Card (272x104)
   Rect dossierPinA{};
   Rect dossierPinB{};
-  Rect dossierEditBtn{};
-  Rect customTray{};
-  Rect customHeader{};
-  Rect customAddBtn{};
-  Rect customList{};
-  Rect auditionBar{};
-  Rect auditionHoldBtn{};
-  Rect auditionStorePreBtn{};
-  Rect auditionStorePostBtn{};
-  std::array<Rect, kRackUnitCount> auditionChips{};
+  Rect dossierVaultBtn{};
+  Rect dossierNewBtn{};
+  Rect dossierLaneToggle{}; // MAIN | SUP toggle shown when Dual Amp is active
+
+  // Rig Sheet (full 786x268 matrix of all 8 PRE & POST effects)
+  Rect sheetHeader{};
+  std::array<RigSheetCardRects, kRackUnitCount> sheetCards{};
 };
 
-inline AtlasGeometry ComputeAtlasGeometry(const Rect& atlasBounds)
+inline AtlasGeometry ComputeAtlasGeometry(const Rect& stageBounds)
 {
   AtlasGeometry a;
-  a.bounds = atlasBounds;
+  a.stageBounds = stageBounds;
 
-  const float audH = 58.f;
-  const float topBot = atlasBounds.B - audH - 6.f;
-  const float dossierW = 242.f;
+  const float mapW = std::min(kAtlasMapW, stageBounds.W() - kHeroCardW - kColGap);
+  a.mapRect = {stageBounds.L, stageBounds.T, stageBounds.L + mapW, stageBounds.B};
 
-  a.mapRect = {atlasBounds.L, atlasBounds.T, atlasBounds.R - dossierW - 6.f, topBot};
-
-  // Place all 15 factory jewels inside the map with generous edge margins so
-  // no jewel or nameplate ever collides with the X/Y axis labels or frame.
-  const float padL = 48.f;
+  // Place all 15 factory jewels inside the 508x268 map with clean margins from
+  // quadrant titles, left Y-axis, and bottom X-axis.
+  const float padL = 44.f;
   const float padR = 44.f;
-  const float padT = 38.f;
-  const float padB = 48.f;
+  const float padT = 32.f;
+  const float padB = 42.f;
   const float innerW = std::max(40.f, a.mapRect.W() - padL - padR);
   const float innerH = std::max(40.f, a.mapRect.H() - padT - padB);
-  const float jewelSz = 34.f;
+  const float jewelSz = 24.f;
+  const float labelH = 13.f;
 
   for (int i = 0; i < volum::kAmpCount; ++i)
   {
     const auto& meta = volum::atlas::kAmpMeta[static_cast<size_t>(i)];
     const float cx = a.mapRect.L + padL + meta.atlasX * innerW;
     const float cy = a.mapRect.T + padT + meta.atlasY * innerH;
+    const float labelHalfW = (std::string_view(meta.shortName).size() >= 15) ? 45.f : 41.f;
     a.jewelRects[static_cast<size_t>(i)] = {
       cx - jewelSz * 0.5f, cy - jewelSz * 0.5f, cx + jewelSz * 0.5f, cy + jewelSz * 0.5f};
     a.labelRects[static_cast<size_t>(i)] = {
-      cx - 46.f, cy + jewelSz * 0.5f + 2.f, cx + 46.f, cy + jewelSz * 0.5f + 16.f};
+      cx - labelHalfW, cy + jewelSz * 0.5f + 2.f, cx + labelHalfW, cy + jewelSz * 0.5f + 2.f + labelH};
   }
 
-  const float rightL = a.mapRect.R + 6.f;
-  const float dossierH = 216.f;
-  a.dossierCard = {rightL, atlasBounds.T, atlasBounds.R, atlasBounds.T + dossierH};
-  a.dossierArt = {a.dossierCard.L + 8.f, a.dossierCard.T + 8.f, a.dossierCard.R - 8.f, a.dossierCard.T + 74.f};
-  a.dossierLaneToggle = {a.dossierArt.R - 108.f, a.dossierArt.T + 4.f, a.dossierArt.R - 4.f, a.dossierArt.T + 22.f};
-  a.dossierChRow = {a.dossierCard.L + 8.f, a.dossierCard.T + 150.f, a.dossierCard.R - 8.f, a.dossierCard.T + 174.f};
+  // Custom Amp Vault (replaces left 508x268 pane when Vault mode is open)
+  a.vaultHeader = {a.mapRect.L + 8.f, a.mapRect.T + 6.f, a.mapRect.R - 8.f, a.mapRect.T + 32.f};
+  a.vaultAddBtn = {a.vaultHeader.R - 114.f, a.vaultHeader.T + 1.f, a.vaultHeader.R, a.vaultHeader.B - 1.f};
+  a.vaultList = {a.mapRect.L + 8.f, a.vaultHeader.B + 6.f, a.mapRect.R - 8.f, a.mapRect.B - 6.f};
 
-  const float btnY = a.dossierCard.B - 32.f;
-  const float btnH = 24.f;
-  const float btnL = a.dossierCard.L + 8.f;
-  const float btnR = a.dossierCard.R - 8.f;
-  const float btnGap = 5.f;
-  const float pinW = 58.f;
-  a.dossierPinA = {btnL, btnY, btnL + pinW, btnY + btnH};
-  a.dossierPinB = {a.dossierPinA.R + btnGap, btnY, a.dossierPinA.R + btnGap + pinW, btnY + btnH};
-  a.dossierEditBtn = {a.dossierPinB.R + btnGap, btnY, btnR, btnY + btnH};
+  // Right Live Hero & Interactive Dossier column (272x268)
+  const float rightL = a.mapRect.R + kColGap;
+  const float rightR = stageBounds.R;
+  a.heroRect = {rightL, stageBounds.T, rightR, stageBounds.T + 138.f};
+  a.dualBlendRect = {rightL, a.heroRect.B + 2.f, rightR, a.heroRect.B + 24.f};
+  a.dossierRect = {rightL, a.dualBlendRect.B + 2.f, rightR, stageBounds.B};
 
-  a.customTray = {rightL, a.dossierCard.B + 6.f, atlasBounds.R, topBot};
-  a.customHeader = {a.customTray.L + 6.f, a.customTray.T + 4.f, a.customTray.R - 6.f, a.customTray.T + 28.f};
-  a.customAddBtn = {a.customHeader.R - 56.f, a.customHeader.T + 2.f, a.customHeader.R, a.customHeader.B - 2.f};
-  a.customList = {a.customTray.L + 6.f, a.customHeader.B + 4.f, a.customTray.R - 6.f, a.customTray.B - 6.f};
+  a.dossierLaneToggle = {a.dossierRect.R - 92.f, a.dossierRect.T + 5.f, a.dossierRect.R - 6.f, a.dossierRect.T + 23.f};
 
-  a.auditionBar = {atlasBounds.L, topBot + 6.f, atlasBounds.R, atlasBounds.B};
-  a.auditionHoldBtn = {a.auditionBar.L + 7.f, a.auditionBar.T + 7.f, a.auditionBar.L + 105.f, a.auditionBar.T + 31.f};
-  a.auditionStorePreBtn = {
-    a.auditionBar.L + 7.f, a.auditionBar.T + 34.f, a.auditionBar.L + 54.f, a.auditionBar.B - 6.f};
-  a.auditionStorePostBtn = {
-    a.auditionBar.L + 58.f, a.auditionBar.T + 34.f, a.auditionBar.L + 105.f, a.auditionBar.B - 6.f};
+  const float btnH = 22.f;
+  const float btnY = a.dossierRect.B - btnH - 6.f;
+  const float bL = a.dossierRect.L + 6.f;
+  const float bR = a.dossierRect.R - 6.f;
+  const float bGap = 4.f;
+  const float pinW = 50.f;
+  const float newW = 58.f;
+  a.dossierPinA = {bL, btnY, bL + pinW, btnY + btnH};
+  a.dossierPinB = {a.dossierPinA.R + bGap, btnY, a.dossierPinA.R + bGap + pinW, btnY + btnH};
+  a.dossierNewBtn = {bR - newW, btnY, bR, btnY + btnH};
+  a.dossierVaultBtn = {a.dossierPinB.R + bGap, btnY, a.dossierNewBtn.L - bGap, btnY + btnH};
 
-  const float chipsL = a.auditionHoldBtn.R + 8.f;
-  const float chipsR = a.auditionBar.R - 7.f;
-  const float chipGap = 4.f;
-  const float chipW = (chipsR - chipsL - 7.f * chipGap) / 8.f;
+  // Full-width Rig Sheet (786x268): 18px header + 2 rows x 4 columns of 192x121 cards
+  a.sheetHeader = {stageBounds.L, stageBounds.T, stageBounds.R, stageBounds.T + 20.f};
+  const float cardGapX = 6.f;
+  const float cardGapY = 6.f;
+  const float cardW = (stageBounds.W() - 3.f * cardGapX) / 4.f; // 192.0
+  const float gridT = a.sheetHeader.B + 4.f;
+  const float cardH = (stageBounds.B - gridT - cardGapY) * 0.5f; // 119.0
+
   for (int i = 0; i < kRackUnitCount; ++i)
   {
-    const float cl = chipsL + static_cast<float>(i) * (chipW + chipGap);
-    a.auditionChips[static_cast<size_t>(i)] = {cl, a.auditionBar.T + 7.f, cl + chipW, a.auditionBar.B - 7.f};
+    const int row = i / 4;
+    const int col = i % 4;
+    const float cl = stageBounds.L + static_cast<float>(col) * (cardW + cardGapX);
+    const float ct = gridT + static_cast<float>(row) * (cardH + cardGapY);
+    auto& sc = a.sheetCards[static_cast<size_t>(i)];
+    sc.card = {cl, ct, cl + cardW, ct + cardH};
+    sc.header = {cl + 4.f, ct + 3.f, cl + cardW - 4.f, ct + 23.f};
+    sc.bypass = {sc.header.L, sc.header.T + 2.f, sc.header.L + 20.f, sc.header.B - 2.f};
+    const float titleW = (i == static_cast<int>(RackUnit::Chorus)) ? 50.f : 54.f;
+    sc.title = {sc.bypass.R + 4.f, sc.header.T, sc.bypass.R + 4.f + titleW, sc.header.B};
+    sc.modeArea = {sc.title.R + 2.f, sc.header.T, sc.header.R, sc.header.B};
+
+    // 2 columns x 3 rows of parameter cells inside card body
+    const float bodyL = cl + 6.f;
+    const float bodyR = cl + cardW - 6.f;
+    const float bodyT = sc.header.B + 5.f;
+    const float bodyB = ct + cardH - 5.f;
+    const float cellGapX = 6.f;
+    const float cellGapY = 3.f;
+    const float cellW = (bodyR - bodyL - cellGapX) * 0.5f;
+    const float cellH = (bodyB - bodyT - 2.f * cellGapY) / 3.f;
+    for (int p = 0; p < 6; ++p)
+    {
+      const int pr = p / 2;
+      const int pc = p % 2;
+      const float pl = bodyL + static_cast<float>(pc) * (cellW + cellGapX);
+      const float pt = bodyT + static_cast<float>(pr) * (cellH + cellGapY);
+      sc.paramCells[static_cast<size_t>(p)] = {pl, pt, pl + cellW, pt + cellH};
+    }
   }
 
   return a;
 }
 
+// ===========================================================================
+// Complete BUILD Layout Geometry (900x600)
+// ===========================================================================
 struct BuildBGeometry
 {
   // Header (y = 0..46, aligned with LayoutHeaderChrome)
@@ -462,34 +622,30 @@ struct BuildBGeometry
   Rect logo{};
   Rect pivot{};
   Rect pivotAtlas{};
-  Rect pivotRack{};
+  Rect pivotRigSheet{};
+  Rect pivotVault{};
   Rect compareAB{};
   Rect presetBar{};
 
-  // Left Amp Monolith (Live Rack mode)
-  Rect monolith{};
-  Rect hero{};
-  Rect identityBar{};
-  Rect identityAtlasBtn{};
-  Rect chCabPanel{};
+  // Upper Stage (y = 52..320)
+  AtlasGeometry atlas{};
+
+  // Middle Stationary Signal Board (y = 325..409) + Lower Sculpt Console (y = 414..558)
+  RackGeometry rack{};
+
+  // AMP Sculpt Console controls (inside rack.consoleBounds when AMP is focused)
+  Rect ampLeftBay{};
   Rect chLabel{};
   Rect chStepper{};
   Rect speakerRow{};
-  Rect ampKnobPanel{};
-  std::array<Rect, 6> ampKnobLabels{};
-  std::array<Rect, 6> ampKnobRects{};
-  std::array<Rect, 6> ampKnobValues{};
   Rect ampNoiseGateSwitch{};
   Rect ampNoiseGateLabel{};
   Rect ampEqSwitch{};
   Rect ampEqLabel{};
-  Rect gainCompass{};
-
-  // Center-Right Live Rack
-  RackGeometry rack{};
-
-  // 2D Sonic Atlas (covers Monolith + Rack when Atlas is open)
-  AtlasGeometry atlas{};
+  Rect ampKnobBay{};
+  std::array<Rect, 6> ampKnobLabels{};
+  std::array<Rect, 6> ampKnobRects{};
+  std::array<Rect, 6> ampKnobValues{};
 
   // Far-Right Signal & Master Rail (always visible in BUILD)
   Rect rightRail{};
@@ -507,27 +663,35 @@ struct BuildBGeometry
   Rect hint{};
 };
 
-inline BuildBGeometry ComputeBuildBGeometry(const Rect& bounds, RackUnit expanded = RackUnit::Delay)
+inline BuildBGeometry ComputeBuildBGeometry(const Rect& bounds, RackUnit focused = RackUnit::None)
 {
   BuildBGeometry g;
   const auto chrome = volum::LayoutHeaderChrome(178.f, bounds.R, bounds.T);
 
-  // Header controls on the exact same optical band [inkT..inkB] as PLAY/BUILD & tools.
+  // Header controls aligned strictly with LayoutHeaderChrome [inkT..inkB]
   g.headerPlate = {bounds.L, bounds.T, bounds.R, chrome.plateB};
-  g.logo = {bounds.L + 10.f, bounds.T + 4.f, bounds.L + 84.f, chrome.plateB - 4.f};
-  g.pivot = {bounds.L + 90.f, chrome.inkT, bounds.L + 252.f, chrome.inkB};
-  const float pivotMid = g.pivot.L + 84.f;
-  g.pivotAtlas = {g.pivot.L + 2.f, g.pivot.T + 2.f, pivotMid, g.pivot.B - 2.f};
-  g.pivotRack = {pivotMid + 2.f, g.pivot.T + 2.f, g.pivot.R - 2.f, g.pivot.B - 2.f};
+  g.logo = {bounds.L + 8.f, bounds.T + 4.f, bounds.L + 80.f, chrome.plateB - 4.f};
+
+  // 3-segment Stage Switcher: [ ATLAS | RIG SHEET | VAULT ]
+  g.pivot = {bounds.L + 86.f, chrome.inkT, bounds.L + 314.f, chrome.inkB};
+  const float pInnerL = g.pivot.L + 2.f;
+  const float pInnerR = g.pivot.R - 2.f;
+  const float pW = pInnerR - pInnerL;
+  const float wAtlas = std::round(pW * 0.29f);
+  const float wSheet = std::round(pW * 0.38f);
+  g.pivotAtlas = {pInnerL, g.pivot.T + 2.f, pInnerL + wAtlas - 1.f, g.pivot.B - 2.f};
+  g.pivotRigSheet = {g.pivotAtlas.R + 2.f, g.pivot.T + 2.f, g.pivotAtlas.R + 2.f + wSheet - 1.f, g.pivot.B - 2.f};
+  g.pivotVault = {g.pivotRigSheet.R + 2.f, g.pivot.T + 2.f, pInnerR, g.pivot.B - 2.f};
+
   g.compareAB = {g.pivot.R + 6.f, chrome.inkT, g.pivot.R + 148.f, chrome.inkB};
-  g.presetBar = {g.compareAB.R + 8.f, chrome.inkT, chrome.toggleL - 10.f, chrome.inkB};
+  g.presetBar = {g.compareAB.R + 6.f, chrome.inkT, chrome.toggleL - 8.f, chrome.inkB};
 
   const float wsT = bounds.T + kWorkspaceTop;
   const float wsB = bounds.T + kWorkspaceBot;
 
-  // Far-right Signal & Master Rail
+  // Far-right Signal & Master Rail (x = 800..892, y = 52..558)
   g.rightRail = {bounds.R - kMarginX - kRightRailW, wsT, bounds.R - kMarginX, wsB};
-  const float masterH = 166.f;
+  const float masterH = 164.f;
   g.masterFader = {g.rightRail.L, wsB - masterH, g.rightRail.R, wsB};
   g.signalCard = {g.rightRail.L, wsT, g.rightRail.R, g.masterFader.T - 6.f};
 
@@ -543,65 +707,64 @@ inline BuildBGeometry ComputeBuildBGeometry(const Rect& bounds, RackUnit expande
   g.flowAmp = {flowL, g.flowPre.B + flowGap, flowR, g.flowPre.B + flowGap + flowH};
   g.flowPost = {flowL, g.flowAmp.B + flowGap, flowR, g.flowAmp.B + flowGap + flowH};
 
-  g.holdPedalsBtn = {g.signalCard.L + 6.f, g.signalCard.B - 60.f, g.signalCard.R - 6.f, g.signalCard.B - 6.f};
+  g.holdPedalsBtn = {g.signalCard.L + 6.f, g.signalCard.B - 58.f, g.signalCard.R - 6.f, g.signalCard.B - 6.f};
 
-  // Left Amp Monolith
-  const float monoL = bounds.L + kMarginX;
-  const float monoR = monoL + kMonolithW;
-  g.monolith = {monoL, wsT, monoR, wsB};
+  // Main Studio Canvas (x = 8..794, width = 786px)
+  const float mainL = bounds.L + kMarginX;
+  const float mainR = g.rightRail.L - kColGap;
 
-  g.hero = {monoL, wsT, monoR, wsT + 156.f};
-  g.identityBar = {monoL, g.hero.B + 4.f, monoR, g.hero.B + 34.f};
-  g.identityAtlasBtn = {g.identityBar.R - 60.f, g.identityBar.T + 4.f, g.identityBar.R - 5.f, g.identityBar.B - 4.f};
+  // 1. Upper Centerpiece Stage (y = 52..320, 268px tall)
+  const Rect stageRect{mainL, wsT, mainR, wsT + kUpperStageH};
+  g.atlas = ComputeAtlasGeometry(stageRect);
 
-  g.chCabPanel = {monoL, g.identityBar.B + 4.f, monoR, g.identityBar.B + 64.f};
-  g.chLabel = {monoL + 6.f, g.chCabPanel.T + 4.f, monoL + 36.f, g.chCabPanel.T + 28.f};
-  g.chStepper = {monoL + 38.f, g.chCabPanel.T + 4.f, monoR - 6.f, g.chCabPanel.T + 28.f};
-  g.speakerRow = {monoL + 2.f, g.chCabPanel.T + 31.f, monoR - 2.f, g.chCabPanel.B - 3.f};
+  // 2. Middle Stationary 9-Module Signal Board (y = 325..409, 84px tall)
+  const float boardT = stageRect.B + kStageGap;
+  const Rect boardRect{mainL, boardT, mainR, boardT + kSignalBoardH};
 
-  g.gainCompass = {monoL, wsB - 40.f, monoR, wsB};
-  g.ampKnobPanel = {monoL, g.chCabPanel.B + 4.f, monoR, g.gainCompass.T - 4.f};
+  // 3. Lower Stationary Studio Sculpt Console (y = 414..558, 144px tall)
+  const float consoleT = boardRect.B + kStageGap;
+  const Rect consoleRect{mainL, consoleT, mainR, wsB};
+  g.rack = ComputeRackGeometry(boardRect, consoleRect, focused);
 
-  // 2x3 Amp Knobs: [INPUT, GATE, BASS] on row 1, [MID, TREBLE, OUTPUT] on row 2
-  const float kPanelPadX = 8.f;
-  const float colW = (g.ampKnobPanel.W() - 2.f * kPanelPadX) / 3.f;
-  const float knobDiam = 44.f;
-  const float lblH = 14.f;
-  const float valH = 14.f;
-  const float rowTops[2] = {g.ampKnobPanel.T + 4.f, g.ampKnobPanel.T + 84.f};
-  for (int i = 0; i < 6; ++i)
-  {
-    const int row = i / 3;
-    const int col = i % 3;
-    const float cx = g.ampKnobPanel.L + kPanelPadX + (static_cast<float>(col) + 0.5f) * colW;
-    const float rt = rowTops[row];
-    g.ampKnobLabels[static_cast<size_t>(i)] = {cx - 44.f, rt, cx + 44.f, rt + lblH};
-    g.ampKnobRects[static_cast<size_t>(i)] = {
-      cx - knobDiam * 0.5f, rt + lblH, cx + knobDiam * 0.5f, rt + lblH + knobDiam};
-    g.ampKnobValues[static_cast<size_t>(i)] = {
-      cx - 34.f, rt + lblH + knobDiam + 1.f, cx + 34.f, rt + lblH + knobDiam + 1.f + valH};
-  }
+  // AMP Sculpt Console Layout (inside consoleRect, 786x144)
+  // Left bay: CH stepper + full Speaker/Cab row + NG/EQ switches (334px wide)
+  // Right bay: ALL 6 AMP KNOBS in one sweeping studio console strip (432px wide)
+  g.ampLeftBay = {consoleRect.L + 6.f, consoleRect.T + 6.f, consoleRect.L + 340.f, consoleRect.B - 6.f};
+  g.chLabel = {g.ampLeftBay.L + 4.f, g.ampLeftBay.T + 8.f, g.ampLeftBay.L + 34.f, g.ampLeftBay.T + 34.f};
+  g.chStepper = {g.chLabel.R + 4.f, g.ampLeftBay.T + 8.f, g.ampLeftBay.R - 6.f, g.ampLeftBay.T + 34.f};
+  g.speakerRow = {g.ampLeftBay.L + 2.f, g.ampLeftBay.T + 44.f, g.ampLeftBay.R - 2.f, g.ampLeftBay.T + 74.f};
 
-  // Bottom toggles inside ampKnobPanel (34px slide-switch height so handle bitmap never clips)
   const float swH = 34.f;
   const float swW = 58.f;
-  const float swY = g.ampKnobPanel.B - swH - 3.f;
-  const float ngX = g.ampKnobPanel.L + 16.f;
-  const float eqX = g.ampKnobPanel.L + 196.f;
+  const float swY = g.ampLeftBay.B - swH - 8.f;
+  const float ngX = g.ampLeftBay.L + 14.f;
+  const float eqX = g.ampLeftBay.L + 198.f;
   g.ampNoiseGateSwitch = {ngX, swY, ngX + swW, swY + swH};
-  g.ampNoiseGateLabel = {ngX + swW + 4.f, swY, ngX + swW + 90.f, swY + swH};
+  g.ampNoiseGateLabel = {ngX + swW + 4.f, swY, ngX + swW + 96.f, swY + swH};
   g.ampEqSwitch = {eqX, swY, eqX + swW, swY + swH};
-  g.ampEqLabel = {eqX + swW + 4.f, swY, eqX + swW + 44.f, swY + swH};
+  g.ampEqLabel = {eqX + swW + 4.f, swY, eqX + swW + 48.f, swY + swH};
 
-  // Center-Right 8-Unit Live Studio Rack
-  const Rect rackBounds{monoR + kColGap, wsT, g.rightRail.L - kColGap, wsB};
-  g.rack = ComputeRackGeometry(rackBounds, expanded);
+  g.ampKnobBay = {g.ampLeftBay.R + 10.f, consoleRect.T + 6.f, consoleRect.R - 6.f, consoleRect.B - 6.f};
+  const float kPadX = 6.f;
+  const float colW = (g.ampKnobBay.W() - 2.f * kPadX) / 6.f; // ~70px each
+  const float knobDiam = 52.f;
+  const float lblH = 15.f;
+  const float valH = 15.f;
+  const float stackH = lblH + knobDiam + 3.f + valH;
+  const float stackT = g.ampKnobBay.T + 22.f + ((g.ampKnobBay.H() - 22.f) - stackH) * 0.5f;
 
-  // Full 2D Sonic Atlas (spans Monolith + Rack; Right Rail stays visible)
-  const Rect atlasBounds{monoL, wsT, g.rightRail.L - kColGap, wsB};
-  g.atlas = ComputeAtlasGeometry(atlasBounds);
+  for (int i = 0; i < 6; ++i)
+  {
+    const float cx = g.ampKnobBay.L + kPadX + (static_cast<float>(i) + 0.5f) * colW;
+    const float halfLbl = std::min(34.f, colW * 0.5f);
+    g.ampKnobLabels[static_cast<size_t>(i)] = {cx - halfLbl, stackT, cx + halfLbl, stackT + lblH};
+    g.ampKnobRects[static_cast<size_t>(i)] = {
+      cx - knobDiam * 0.5f, stackT + lblH, cx + knobDiam * 0.5f, stackT + lblH + knobDiam};
+    g.ampKnobValues[static_cast<size_t>(i)] = {
+      cx - 33.f, stackT + lblH + knobDiam + 3.f, cx + 33.f, stackT + lblH + knobDiam + 3.f + valH};
+  }
 
-  // Bottom Status Footer + Keyboard Hint (24px + 16px = 40px at bottom)
+  // Bottom Status Footer + Keyboard Hint (24px + 16px = 40px)
   const float footTop = bounds.B - kFooterH - kHintH;
   g.footer = {bounds.L + kMarginX, footTop, bounds.R - kMarginX, footTop + kFooterH};
   g.hint = {bounds.L + kMarginX, g.footer.B, bounds.R - kMarginX, g.footer.B + kHintH};

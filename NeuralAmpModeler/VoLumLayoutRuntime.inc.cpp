@@ -1,7 +1,10 @@
 // VoLumLayoutRuntime.inc.cpp: _HideControlGroup + _UpdateVoLumLayout runtime layout member functions
-// Entry B (The Sonic Atlas & Live Rack): Amp Monolith and the 8-unit Live Studio
-// Rack remain visible simultaneously in Live Rack mode, and swap cleanly to the
-// full-workspace 2D Sonic Atlas when mVolumBuildAtlasOpen is true.
+// Entry B Round 4 (The Sonic Atlas & Studio Board):
+//   - Upper Stage is always visible in BUILD (Atlas | Rig Sheet | Vault).
+//     Hero & Dossier stay live beside Atlas and Vault, and hide cleanly when Rig Sheet spans full width.
+//   - Middle 9-Module Signal Board is ALWAYS visible & stationary (0px shift).
+//   - Lower Studio Sculpt Console switches cleanly between AMP (CH + Cabs + NG/EQ + 6 knobs)
+//     and whichever effect is focused (Identity/Motif/Modes + effect knobs).
 // Tail-#included into the NeuralAmpModeler translation unit; not a separate build target.
 
 void NeuralAmpModeler::_HideControlGroup(iplug::igraphics::IGraphics* pGfx, const char* group, bool hide)
@@ -24,6 +27,7 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
   if (!pGfx)
     return;
 
+  _HideControlGroup(pGfx, "AMP_CONSOLE_CHROME", true);
   _HideControlGroup(pGfx, "AMP_KNOBS", true);
   _HideControlGroup(pGfx, "SUPPORT_AMP_KNOBS", true);
   _HideControlGroup(pGfx, "REVERB_KNOBS", true);
@@ -66,34 +70,35 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
 
   // Repair stale SUPPORT focus before anything reads mVolumDualAmpFocusedSupport.
   _VolumClampSupportFocus();
-  if (!mVolumBuildAtlasOpen || !GetParam(kDualAmpActive)->Bool())
+  const bool rigSheetOpen = (mVolumBuildStageMode == volum::build_b::StageMode::RigSheet);
+  if (rigSheetOpen || !GetParam(kDualAmpActive)->Bool())
     mVolumAtlasPickingSupport = false;
 
-  const bool atlasOpen = mVolumBuildAtlasOpen;
-
-  // Toggle workspace chrome: Monolith + Live Rack vs full-workspace Sonic Atlas.
-  for (int tag : {kCtrlTagVoLumAmpPanels, kCtrlTagVoLumAmpIdentity, kCtrlTagVoLumSpeakerRow, kCtrlTagVoLumGainCompass,
-                  kCtrlTagVoLumLiveRack})
-  {
-    if (auto* c = pGfx->GetControlWithTag(tag))
-      c->Hide(atlasOpen);
-  }
-  _HideControlGroup(pGfx, "AMP_MONOLITH_CHROME", atlasOpen);
-
+  // Upper Stage & Stationary Signal Board + Sculpt Console are ALWAYS visible in BUILD.
   if (auto* atlas = pGfx->GetControlWithTag(kCtrlTagVoLumSonicAtlas))
-    atlas->Hide(!atlasOpen);
+    atlas->Hide(false);
+  if (auto* rack = pGfx->GetControlWithTag(kCtrlTagVoLumLiveRack))
+    rack->Hide(false);
+  if (auto* dossier = pGfx->GetControlWithTag(kCtrlTagVoLumAmpDossier))
+    dossier->Hide(rigSheetOpen);
 
-  if (!atlasOpen)
+  const bool ampFocused = !volum::build_b::IsValidRackUnit(mVolumExpandedRackFx);
+  if (auto* spkRow = pGfx->GetControlWithTag(kCtrlTagVoLumSpeakerRow))
+    spkRow->Hide(!ampFocused);
+
+  if (ampFocused)
   {
-    // 1. Amp Monolith controls stay LIVE beside the rack at all times.
     const bool dualActive = GetParam(kDualAmpActive)->Bool();
     if (!dualActive)
       mVolumDualAmpFocusedSupport = false;
     const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
+    _HideControlGroup(pGfx, "AMP_CONSOLE_CHROME", false);
     _HideControlGroup(pGfx, supportFocus ? "SUPPORT_AMP_KNOBS" : "AMP_KNOBS", false);
     _HideControlGroup(pGfx, supportFocus ? "SUPPORT_LANE_TOGGLES" : "MAIN_LANE_TOGGLES", false);
-
-    // 2. Show ONLY the currently expanded Live Rack unit's knobs / pills / toggles.
+  }
+  else
+  {
+    // Show ONLY the focused effect's real knobs / pills / toggles inside the Sculpt Console.
     // Pedal bypass affects DSP only: visible controls stay editable so users can
     // dial in settings before engaging the unit.
     using volum::build_b::RackUnit;
@@ -189,7 +194,7 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
 
     const auto geom =
       volum::build_b::ComputeBuildBGeometry(volum::build_b::FromRect(pGfx->GetBounds()), mVolumExpandedRackFx);
-    _VolumPositionExpandedRackDrawer(pGfx, geom.rack.expandedDrawerRect);
+    _VolumPositionExpandedRackDrawer(pGfx, geom.rack.fxKnobDeck);
   }
 
   _VolumApplyDualAmpFocus();
@@ -205,7 +210,7 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
         true, volum::custom::CustomAmpArt(mVolumCustomSupportIdx), customAmps[(size_t)mVolumCustomSupportIdx].c_str());
     else
       heroImage->SetSupportCustom(false, 0, "");
-    hero->Hide(atlasOpen);
+    hero->Hide(rigSheetOpen);
   }
 
   _VolumSyncBuildBControls(pGfx);

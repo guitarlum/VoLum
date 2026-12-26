@@ -1,5 +1,6 @@
-// VoLumBuildBRuntime.inc.cpp — Entry B (The Sonic Atlas & Live Rack) runtime
-// glue, A/B compare, dynamic rack drawer placement, and equality-gated UI sync.
+// VoLumBuildBRuntime.inc.cpp -- Entry B Round 4 (The Sonic Atlas & Studio Board)
+// runtime glue, A/B compare, stationary Sculpt Console drawer placement,
+// full 38-parameter Rig Sheet telemetry, and equality-gated UI sync.
 // Tail-#included into NeuralAmpModeler.cpp; not a separate build target.
 
 namespace
@@ -19,6 +20,37 @@ inline const char* BuildBDivisionLabel(int idx)
 {
   static constexpr const char* kDivs[8] = {"1/2", "1/4", "1/4.", "1/4T", "1/8", "1/8.", "1/8T", "1/16"};
   return kDivs[std::clamp(idx, 0, 7)];
+}
+
+inline const char* BuildBOktaverbVoiceLabel(int subMode)
+{
+  static constexpr const char* kVoices[3] = {"HALO", "SHIMMER", "BLOOM"};
+  return kVoices[std::clamp(subMode, 0, 2)];
+}
+
+inline const char* BuildBDelayAgeLabel(int delayMode)
+{
+  switch (delayMode)
+  {
+    case volum::kVoLumDelayModeDigital: return "GRIT";
+    case volum::kVoLumDelayModeAnalog: return "WEAR";
+    case volum::kVoLumDelayModeReverse: return "BLOOM";
+    default: return "AGE";
+  }
+}
+
+inline void SetSheetCell(volum::build_b::RackUnitState& u, int idx, const char* label, const char* value, float norm,
+                         bool hasBar = true)
+{
+  if (idx < 0 || idx >= 6)
+    return;
+  auto& cell = u.sheetParams[static_cast<size_t>(idx)];
+  cell.label = label;
+  cell.value = value;
+  cell.norm = std::clamp(norm, 0.f, 1.f);
+  cell.hasBar = hasBar;
+  if (idx + 1 > u.sheetParamCount)
+    u.sheetParamCount = idx + 1;
 }
 
 } // namespace
@@ -43,19 +75,21 @@ std::string NeuralAmpModeler::_VolumDisplayNameForAmpRef(const volum::build_b::A
   return volum::atlas::MetaForAmp(ref.factoryIdx).shortName;
 }
 
-void NeuralAmpModeler::_VolumSetBuildAtlasOpen(bool open)
+void NeuralAmpModeler::_VolumSetBuildStageMode(volum::build_b::StageMode mode)
 {
-  if (mVolumBuildAtlasOpen == open)
+  if (mVolumBuildStageMode == mode)
     return;
   _ClearVoLumKnobSelection();
-  mVolumBuildAtlasOpen = open;
-  if (!open)
+  mVolumBuildStageMode = mode;
+  if (mode == volum::build_b::StageMode::RigSheet)
     mVolumAtlasPickingSupport = false;
   if (auto* pGfx = GetUI())
   {
     for (int tag : kVoLumDropdownTags)
       if (auto* menu = pGfx->GetControlWithTag(tag))
         menu->Hide(true);
+    if (auto* dossier = pGfx->GetControlWithTag(kCtrlTagVoLumAmpDossier))
+      dossier->As<VoLumAmpDossierControl>()->SetHoverPreview({});
   }
   _UpdateVoLumLayout();
   _UpdateVoLumKeyboardFocusHint();
@@ -64,8 +98,6 @@ void NeuralAmpModeler::_VolumSetBuildAtlasOpen(bool open)
 void NeuralAmpModeler::_VolumSetExpandedRackFx(volum::build_b::RackUnit unit)
 {
   mVolumExpandedRackFx = volum::build_b::IsValidRackUnit(unit) ? unit : volum::build_b::RackUnit::None;
-  mVolumBuildAtlasOpen = false;
-  mVolumAtlasPickingSupport = false;
   if (volum::build_b::IsValidRackUnit(mVolumExpandedRackFx))
   {
     mVolumExpandedSection = volum::build_b::IsPreUnit(mVolumExpandedRackFx) ? EVoLumSection::PRE : EVoLumSection::POST;
@@ -86,8 +118,7 @@ void NeuralAmpModeler::_VolumSelectFactoryAmpForFocusedLane(int ampIdx)
   if (ampIdx < 0 || ampIdx >= volum::kAmpCount)
     return;
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
-  const bool targetSupport =
-    dualActive && (mVolumDualAmpFocusedSupport || (mVolumBuildAtlasOpen && mVolumAtlasPickingSupport));
+  const bool targetSupport = dualActive && (mVolumDualAmpFocusedSupport || mVolumAtlasPickingSupport);
   if (targetSupport)
   {
     _VolumSetSupportAmp(ampIdx);
@@ -107,8 +138,7 @@ void NeuralAmpModeler::_VolumSelectCustomAmpForFocusedLane(int customIdx)
   if (customIdx < 0 || customIdx >= static_cast<int>(names.size()))
     return;
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
-  const bool targetSupport =
-    dualActive && (mVolumDualAmpFocusedSupport || (mVolumBuildAtlasOpen && mVolumAtlasPickingSupport));
+  const bool targetSupport = dualActive && (mVolumDualAmpFocusedSupport || mVolumAtlasPickingSupport);
   if (targetSupport)
   {
     _VolumSetSupportCustom(customIdx);
@@ -387,7 +417,7 @@ void NeuralAmpModeler::_VolumPositionExpandedRackDrawer(IGraphics* pGfx, const v
     {
       const Rect& kr = s.knobRects[static_cast<size_t>(slotIdx)];
       const float stepH = 28.f;
-      const IRECT sr(kr.MW() - 34.f, kr.MH() - stepH * 0.5f, kr.MW() + 34.f, kr.MH() + stepH * 0.5f);
+      const IRECT sr(kr.MW() - 36.f, kr.MH() - stepH * 0.5f, kr.MW() + 36.f, kr.MH() + stepH * 0.5f);
       MoveBuildBControl(step, sr);
     }
   };
@@ -500,13 +530,16 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
 
   const auto curRef = _VolumCurrentAmpRef();
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
-  const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
+  const bool supportFocus = dualActive && (mVolumDualAmpFocusedSupport || mVolumAtlasPickingSupport);
+  const auto& customNames = volum::custom::MockCustomAmps();
+  const auto& customArts = volum::custom::MockCustomAmpArts();
+  const int customCount = static_cast<int>(customNames.size());
 
-  // 1. Header View Pivot
+  // 1. Header 3-Segment Stage Switcher [ ATLAS | RIG SHEET | VAULT (N) ]
   if (auto* pivot = pGfx->GetControlWithTag(kCtrlTagVoLumViewPivot))
-    pivot->As<VoLumViewPivotControl>()->SetAtlasOpen(mVolumBuildAtlasOpen);
+    pivot->As<VoLumViewPivotControl>()->SetState(mVolumBuildStageMode, customCount);
 
-  // 2. Header A/B Compare Pill (strict current <-> previous or pinned pair, with explicit target name)
+  // 2. Header A/B Compare Pill (strict current <-> previous or pinned pair)
   if (auto* cmp = pGfx->GetControlWithTag(kCtrlTagVoLumCompareAB))
   {
     const bool canCompare = mVolumCompareHistory.CanCompare(curRef);
@@ -520,7 +553,7 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
       activePinSlot = 1;
     std::string tip;
     if (!canCompare)
-      tip = "Visit another amp (or pin A/B in Sonic Atlas) to enable A/B compare";
+      tip = "Visit another amp (or click PIN A / PIN B) to enable A/B compare";
     else if (mVolumCompareHistory.hasPinA && mVolumCompareHistory.hasPinB)
       tip = "Pinned A (" + _VolumDisplayNameForAmpRef(mVolumCompareHistory.pinA) + ") <-> B ("
             + _VolumDisplayNameForAmpRef(mVolumCompareHistory.pinB) + ")  [Jump to " + targetName + "]";
@@ -529,94 +562,123 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
     cmp->As<VoLumCompareABControl>()->SetState(canCompare, targetName, tip, pinned, activePinSlot);
   }
 
-  // 3. Monolith Amp Identity Bar
-  if (auto* ident = pGfx->GetControlWithTag(kCtrlTagVoLumAmpIdentity))
+  // 3. Live Interactive Amp Dossier (under Hero on right side of Upper Stage)
+  if (auto* dossier = pGfx->GetControlWithTag(kCtrlTagVoLumAmpDossier))
   {
-    std::string ampName;
-    std::string sub;
-    bool isCustom = false;
+    DossierSnapshot ds;
+    ds.dualActive = dualActive;
+    ds.supportFocused = supportFocus;
+    ds.customCount = customCount;
+    ds.stageMode = mVolumBuildStageMode;
+
+    const int supFactory = GetParam(kSupportAmpIdx)->Int();
+    const bool supIsCustom = (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < customCount);
+    const bool supEmpty = (!supIsCustom && (supFactory < 0 || supFactory >= volum::kAmpCount));
+    ds.supportEmpty = supEmpty;
+
+    AmpRef dossierRef = curRef;
     if (supportFocus)
     {
-      const auto& customAmps = volum::custom::MockCustomAmps();
-      const int supIdx = GetParam(kSupportAmpIdx)->Int();
-      if (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < static_cast<int>(customAmps.size()))
+      if (supIsCustom)
       {
-        ampName = customAmps[static_cast<size_t>(mVolumCustomSupportIdx)];
-        isCustom = true;
+        ds.isCustom = true;
+        ds.customArtId = (mVolumCustomSupportIdx < static_cast<int>(customArts.size()))
+                           ? customArts[static_cast<size_t>(mVolumCustomSupportIdx)]
+                           : 0;
+        ds.ampName = customNames[static_cast<size_t>(mVolumCustomSupportIdx)];
+        ds.ampId = volum::custom::CustomAmpIdAt(mVolumCustomSupportIdx);
+        dossierRef = AmpRef::Custom(ds.ampId);
       }
-      else if (supIdx >= 0 && supIdx < volum::kAmpCount)
-        ampName = volum::kAmps[supIdx].displayName;
+      else if (!supEmpty)
+      {
+        ds.isCustom = false;
+        ds.factoryIdx = supFactory;
+        ds.ampName = volum::kAmps[supFactory].displayName;
+        dossierRef = AmpRef::Factory(supFactory);
+      }
       else
-        ampName = "Choose support amp";
-      sub = "DUAL AMP  |  SUPPORT LANE";
-    }
-    else if (mVolumCustomMainIdx >= 0)
-    {
-      const auto& customAmps = volum::custom::MockCustomAmps();
-      ampName = (mVolumCustomMainIdx < static_cast<int>(customAmps.size()))
-                  ? customAmps[static_cast<size_t>(mVolumCustomMainIdx)]
-                  : "Custom Amp";
-      sub = dualActive ? "DUAL MAIN  |  CUSTOM AMP" : "CUSTOM NAM AMP";
-      isCustom = true;
-    }
-    else
-    {
-      ampName = volum::kAmps[mVolumAmpIdx].displayName;
-      const auto& meta = volum::atlas::MetaForAmp(mVolumAmpIdx);
-      sub = dualActive ? (std::string("DUAL MAIN  |  ") + meta.voice)
-                       : (std::string(meta.familyLabel) + "  |  " + meta.voice);
-    }
-    ident->As<VoLumAmpIdentityControl>()->SetInfo(ampName, sub, supportFocus, isCustom);
-  }
-
-  // 4. Monolith Framed Panels (teal highlight on Dual SUPPORT)
-  if (auto* panels = pGfx->GetControlWithTag(kCtrlTagVoLumAmpPanels))
-    panels->As<VoLumAmpMonolithPanelControl>()->SetDualState(dualActive, supportFocus);
-
-  // 5. Gain Compass (mirrors focused lane: MAIN gold or Dual SUPPORT teal)
-  if (auto* compass = pGfx->GetControlWithTag(kCtrlTagVoLumGainCompass))
-  {
-    if (supportFocus)
-    {
-      const auto& customAmps = volum::custom::MockCustomAmps();
-      const int supFactory = GetParam(kSupportAmpIdx)->Int();
-      const bool supCustom =
-        (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < static_cast<int>(customAmps.size()));
-      const bool supEmpty = (!supCustom && (supFactory < 0 || supFactory >= volum::kAmpCount));
-      const std::string supCustomNm = supCustom ? customAmps[static_cast<size_t>(mVolumCustomSupportIdx)] : "";
-      compass->As<VoLumGainCompassControl>()->SetState(supFactory, supCustom, true, supEmpty, -1, -1, supCustomNm);
-    }
-    else
-    {
-      const int pinA = (mVolumCompareHistory.hasPinA && !mVolumCompareHistory.pinA.isCustom)
-                         ? mVolumCompareHistory.pinA.factoryIdx
-                         : -1;
-      const int pinB = (mVolumCompareHistory.hasPinB && !mVolumCompareHistory.pinB.isCustom)
-                         ? mVolumCompareHistory.pinB.factoryIdx
-                         : -1;
-      std::string customNm;
-      if (mVolumCustomMainIdx >= 0)
       {
-        const auto& customAmps = volum::custom::MockCustomAmps();
-        if (mVolumCustomMainIdx < static_cast<int>(customAmps.size()))
-          customNm = customAmps[static_cast<size_t>(mVolumCustomMainIdx)];
+        ds.isCustom = false;
+        ds.factoryIdx = mVolumAmpIdx;
+        ds.ampName = "Pick Support Amp";
       }
-      compass->As<VoLumGainCompassControl>()->SetState(
-        mVolumAmpIdx, mVolumCustomMainIdx >= 0, false, false, pinA, pinB, customNm);
     }
+    else if (mVolumCustomMainIdx >= 0 && mVolumCustomMainIdx < customCount)
+    {
+      ds.isCustom = true;
+      ds.customArtId = (mVolumCustomMainIdx < static_cast<int>(customArts.size()))
+                         ? customArts[static_cast<size_t>(mVolumCustomMainIdx)]
+                         : 0;
+      ds.ampName = customNames[static_cast<size_t>(mVolumCustomMainIdx)];
+      ds.ampId = mVolumCustomMainId;
+      dossierRef = AmpRef::Custom(mVolumCustomMainId);
+    }
+    else
+    {
+      ds.isCustom = false;
+      ds.factoryIdx = mVolumAmpIdx;
+      ds.ampName = volum::kAmps[mVolumAmpIdx].displayName;
+      dossierRef = AmpRef::Factory(mVolumAmpIdx);
+    }
+
+    ds.pinnedA = mVolumCompareHistory.IsPinnedA(dossierRef);
+    ds.pinnedB = mVolumCompareHistory.IsPinnedB(dossierRef);
+    dossier->As<VoLumAmpDossierControl>()->SetSnapshot(ds);
   }
 
-  // 6. Build Live Rack Snapshot
+  // 4. Build Stationary 9-Module Signal Board & Full 38-Param Rig Sheet Snapshot
   RackSnapshot rs;
   rs.expanded = mVolumExpandedRackFx;
   rs.preLocked = mVolumPreLocked;
   rs.preDirty = mVolumPreLocked && mVolumPreLockUiDirty;
   rs.postLocked = mVolumPostLocked;
   rs.postDirty = mVolumPostLocked && mVolumPostLockUiDirty;
+  rs.dualActive = dualActive;
+  rs.supportFocused = dualActive && mVolumDualAmpFocusedSupport;
+
+  // AMP core tile summary (short name + CH & Cab/IR tag)
+  {
+    const bool laneSup = rs.supportFocused;
+    const int laneCustom = laneSup ? mVolumCustomSupportIdx : mVolumCustomMainIdx;
+    const int laneFactory = laneSup ? GetParam(kSupportAmpIdx)->Int() : mVolumAmpIdx;
+    if (laneCustom >= 0 && laneCustom < customCount)
+      rs.ampShortName = customNames[static_cast<size_t>(laneCustom)];
+    else if (laneFactory >= 0 && laneFactory < volum::kAmpCount)
+      rs.ampShortName = volum::atlas::MetaForAmp(laneFactory).shortName;
+    else
+      rs.ampShortName = "Pick Sup";
+
+    std::string chStr = "CH1";
+    if (laneCustom >= 0 && laneCustom < customCount)
+    {
+      const int chNum = laneSup ? mVolumCustomSupportChannel : mVolumCustomMainChannel;
+      chStr = "CH" + std::to_string(std::max(1, chNum));
+    }
+    else
+    {
+      const auto& labels = laneSup ? mVolumSupportChannelLabels : mVolumChannelLabels;
+      const int chIdx = laneSup ? GetParam(kSupportChannelIdx)->Int() : mVolumChannelIdx;
+      if (chIdx >= 0 && chIdx < static_cast<int>(labels.size()) && !labels[static_cast<size_t>(chIdx)].empty())
+        chStr = labels[static_cast<size_t>(chIdx)];
+    }
+
+    const std::string& irId = laneSup ? _VolumActiveScene().supportActiveIrId : _VolumActiveScene().activeIrId;
+    std::string cabStr;
+    if (!irId.empty())
+      cabStr = "IR";
+    else
+    {
+      static constexpr const char* kSpkShort[4] = {"No Cab", "G12", "G65", "V30"};
+      const int spk =
+        laneSup ? std::clamp(GetParam(kSupportSpeakerIdx)->Int(), 0, 3) : std::clamp(mVolumSpeakerIdx, 0, 3);
+      cabStr = kSpkShort[spk];
+    }
+    rs.ampChCabSummary = chStr + " \xC2\xB7 " + cabStr;
+  }
 
   char buf[64];
 
-  // Pitch
+  // Pitch (4 params in Transpose, 5 params in Octaver)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Pitch)];
     u.active = GetParam(kPrePitchActive)->Bool();
@@ -625,95 +687,233 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
     {
       const int st = static_cast<int>(std::round(GetParam(kPrePitchSemitones)->Value()));
       const int mx = static_cast<int>(std::round(GetParam(kPrePitchMix)->Value() * 100.0));
-      std::snprintf(buf, sizeof(buf), "%+d st | %d%%", st, mx);
+      const double lv = GetParam(kPrePitchLevel)->Value();
+      const int ch = GetParam(kPrePitchTransChar)->Int();
+      std::snprintf(buf, sizeof(buf), "%+d st", st);
+      u.faderValue = buf;
+      u.faderNorm = static_cast<float>(GetParam(kPrePitchSemitones)->GetNormalized());
+
+      SetSheetCell(u, 0, "SEMI", buf, u.faderNorm);
+      std::snprintf(buf, sizeof(buf), "%d%%", mx);
+      SetSheetCell(u, 1, "MIX", buf, static_cast<float>(GetParam(kPrePitchMix)->GetNormalized()));
+      std::snprintf(buf, sizeof(buf), "%+.1fdB", lv);
+      SetSheetCell(u, 2, "LEVEL", buf, static_cast<float>(GetParam(kPrePitchLevel)->GetNormalized()));
+      SetSheetCell(u, 3, "TRACK", (ch == volum::kVoLumPitchCharacterPoly) ? "POLY" : "INSTANT",
+                   (ch == volum::kVoLumPitchCharacterPoly) ? 1.f : 0.f, false);
     }
     else
     {
       const int dn = static_cast<int>(std::round(GetParam(kPrePitchOctDown)->Value() * 100.0));
       const int up = static_cast<int>(std::round(GetParam(kPrePitchOctUp)->Value() * 100.0));
-      std::snprintf(buf, sizeof(buf), "Dn %d%% | Up %d%%", dn, up);
+      const int dr = static_cast<int>(std::round(GetParam(kPrePitchDry)->Value() * 100.0));
+      const double lv = GetParam(kPrePitchLevel)->Value();
+      const int vc = GetParam(kPrePitchVoicing)->Int();
+      std::snprintf(buf, sizeof(buf), "Dn %d%%", dn);
+      u.faderValue = buf;
+      u.faderNorm = static_cast<float>(GetParam(kPrePitchOctDown)->GetNormalized());
+
+      std::snprintf(buf, sizeof(buf), "%d%%", dn);
+      SetSheetCell(u, 0, "OCT DN", buf, u.faderNorm);
+      std::snprintf(buf, sizeof(buf), "%d%%", up);
+      SetSheetCell(u, 1, "OCT UP", buf, static_cast<float>(GetParam(kPrePitchOctUp)->GetNormalized()));
+      std::snprintf(buf, sizeof(buf), "%d%%", dr);
+      SetSheetCell(u, 2, "DRY", buf, static_cast<float>(GetParam(kPrePitchDry)->GetNormalized()));
+      std::snprintf(buf, sizeof(buf), "%+.1fdB", lv);
+      SetSheetCell(u, 3, "LEVEL", buf, static_cast<float>(GetParam(kPrePitchLevel)->GetNormalized()));
+      SetSheetCell(u, 4, "VOICE", (vc == 0) ? "VINTAGE" : "MODERN", vc == 0 ? 0.f : 1.f, false);
     }
-    u.telemetry = buf;
   }
 
-  // Comp
+  // Comp (4 params: INPUT, ATTACK, RELEASE, OUTPUT)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Comp)];
     u.active = GetParam(kPreCompActive)->Bool();
     const double amt = GetParam(kPreCompAmount)->Value();
+    const double atk = GetParam(kPreCompAttack)->Value();
+    const double rel = GetParam(kPreCompRelease)->Value();
     const double out = GetParam(kPreCompLevel)->Value();
-    std::snprintf(buf, sizeof(buf), "In %.1f | %+.1fdB", amt, out);
-    u.telemetry = buf;
+    std::snprintf(buf, sizeof(buf), "In %.1f", amt);
+    u.faderValue = buf;
+    u.faderNorm = static_cast<float>(GetParam(kPreCompAmount)->GetNormalized());
+
+    std::snprintf(buf, sizeof(buf), "%.1f", amt);
+    SetSheetCell(u, 0, "INPUT", buf, u.faderNorm);
+    std::snprintf(buf, sizeof(buf), "%.1fms", atk);
+    SetSheetCell(u, 1, "ATTACK", buf, static_cast<float>(GetParam(kPreCompAttack)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.0fms", rel);
+    SetSheetCell(u, 2, "RELEASE", buf, static_cast<float>(GetParam(kPreCompRelease)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%+.1fdB", out);
+    SetSheetCell(u, 3, "OUTPUT", buf, static_cast<float>(GetParam(kPreCompLevel)->GetNormalized()));
   }
 
-  // NAM 1 & NAM 2
-  auto fillNam = [&](RackUnit ru, int activeP, int capP, int gainP, int lvlP) {
+  // NAM 1 & NAM 2 (6 params each: GAIN, BASS, MID, MID Hz, TREBLE, LEVEL)
+  auto fillNam = [&](RackUnit ru, int activeP, int capP, int gainP, int bassP, int midP, int midFreqP, int trebleP,
+                     int lvlP) {
     auto& u = rs.units[static_cast<size_t>(ru)];
     u.active = GetParam(activeP)->Bool();
     const int capIdx = GetParam(capP)->Int();
     u.captureLoaded = (capIdx > 0);
-    u.captureName = u.captureLoaded ? _VolumGetPreCaptureLabel(capIdx) : "";
+    const char* fallback = (ru == RackUnit::Nam1) ? "NAM 1" : "NAM 2";
+    u.captureName = u.captureLoaded ? _VolumGetPreCaptureShortLabel(capIdx, fallback) : "";
     const double gn = GetParam(gainP)->Value();
-    const double lv = GetParam(lvlP)->Value();
-    std::snprintf(buf, sizeof(buf), "%+.1f | %+.1fdB", gn, lv);
-    u.telemetry = buf;
-  };
-  fillNam(RackUnit::Nam1, kPreNam1Active, kPreNam1Capture, kPreNam1Gain, kPreNam1Level);
-  fillNam(RackUnit::Nam2, kPreNam2Active, kPreNam2Capture, kPreNam2Gain, kPreNam2Level);
+    std::snprintf(buf, sizeof(buf), "%+.1fdB", gn);
+    u.faderValue = buf;
+    u.faderNorm = static_cast<float>(GetParam(gainP)->GetNormalized());
 
-  // Chorus
+    SetSheetCell(u, 0, "GAIN", buf, u.faderNorm);
+    std::snprintf(buf, sizeof(buf), "%.1f", GetParam(bassP)->Value());
+    SetSheetCell(u, 1, "BASS", buf, static_cast<float>(GetParam(bassP)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.1f", GetParam(midP)->Value());
+    SetSheetCell(u, 2, "MID", buf, static_cast<float>(GetParam(midP)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.0fHz", GetParam(midFreqP)->Value());
+    SetSheetCell(u, 3, "MID Hz", buf, static_cast<float>(GetParam(midFreqP)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.1f", GetParam(trebleP)->Value());
+    SetSheetCell(u, 4, "TREBLE", buf, static_cast<float>(GetParam(trebleP)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%+.1fdB", GetParam(lvlP)->Value());
+    SetSheetCell(u, 5, "LEVEL", buf, static_cast<float>(GetParam(lvlP)->GetNormalized()));
+  };
+  fillNam(RackUnit::Nam1, kPreNam1Active, kPreNam1Capture, kPreNam1Gain, kPreNam1Bass, kPreNam1Mid, kPreNam1MidFreq,
+          kPreNam1Treble, kPreNam1Level);
+  fillNam(RackUnit::Nam2, kPreNam2Active, kPreNam2Capture, kPreNam2Gain, kPreNam2Bass, kPreNam2Mid, kPreNam2MidFreq,
+          kPreNam2Treble, kPreNam2Level);
+
+  // Chorus (5 params: RATE, DEPTH, TONE, WIDTH, MIX)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Chorus)];
     u.active = GetParam(kChorusActive)->Bool();
     u.modeIdx = std::clamp(GetParam(kChorusMode)->Int(), 0, 3);
     const int rt = static_cast<int>(std::round(GetParam(kChorusRate)->Value() * 100.0));
+    const int dp = static_cast<int>(std::round(GetParam(kChorusDepth)->Value() * 100.0));
+    const int tn = static_cast<int>(std::round(GetParam(kChorusTone)->Value() * 100.0));
+    const int wd = static_cast<int>(std::round(GetParam(kChorusWidth)->Value() * 100.0));
     const int mx = static_cast<int>(std::round(GetParam(kChorusMix)->Value() * 100.0));
-    std::snprintf(buf, sizeof(buf), "Rt %d%% | Mx %d%%", rt, mx);
-    u.telemetry = buf;
+    std::snprintf(buf, sizeof(buf), "Mix %d%%", mx);
+    u.faderValue = buf;
+    u.faderNorm = static_cast<float>(GetParam(kChorusMix)->GetNormalized());
+
+    std::snprintf(buf, sizeof(buf), "%d%%", rt);
+    SetSheetCell(u, 0, "RATE", buf, static_cast<float>(GetParam(kChorusRate)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", dp);
+    SetSheetCell(u, 1, "DEPTH", buf, static_cast<float>(GetParam(kChorusDepth)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", tn);
+    SetSheetCell(u, 2, "TONE", buf, static_cast<float>(GetParam(kChorusTone)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", wd);
+    SetSheetCell(u, 3, "WIDTH", buf, static_cast<float>(GetParam(kChorusWidth)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", mx);
+    SetSheetCell(u, 4, "MIX", buf, u.faderNorm);
   }
 
-  // Delay
+  // Delay (all 6 slots: TIME/DIV, FDBK, MIX, TONE, GRIT/WEAR/BLOOM, PP+SYNC)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Delay)];
     u.active = GetParam(kDelayActive)->Bool();
     u.modeIdx = std::clamp(GetParam(kDelayMode)->Int(), 0, 2);
-    const int fb = static_cast<int>(std::round(GetParam(kDelayFeedback)->Value() * 100.0));
-    if (GetParam(kDelaySync)->Bool())
-      std::snprintf(buf, sizeof(buf), "%s | Fb %d%%", BuildBDivisionLabel(GetParam(kDelayDivision)->Int()), fb);
+    const bool sync = GetParam(kDelaySync)->Bool();
+    const bool pp = GetParam(kDelayPingPong)->Bool();
+    const bool isRev = (u.modeIdx == volum::kVoLumDelayModeReverse);
+    if (sync)
+    {
+      const int divIdx = GetParam(kDelayDivision)->Int();
+      u.faderValue = BuildBDivisionLabel(divIdx);
+      u.faderNorm = static_cast<float>(GetParam(kDelayDivision)->GetNormalized());
+      SetSheetCell(u, 0, "DIV", u.faderValue.c_str(), u.faderNorm);
+    }
     else
-      std::snprintf(
-        buf, sizeof(buf), "%dms | Fb %d%%", static_cast<int>(std::round(GetParam(kDelayTime)->Value())), fb);
-    u.telemetry = buf;
+    {
+      std::snprintf(buf, sizeof(buf), "%dms", static_cast<int>(std::round(GetParam(kDelayTime)->Value())));
+      u.faderValue = buf;
+      u.faderNorm = static_cast<float>(GetParam(kDelayTime)->GetNormalized());
+      SetSheetCell(u, 0, "TIME", buf, u.faderNorm);
+    }
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(GetParam(kDelayFeedback)->Value() * 100.0)));
+    SetSheetCell(u, 1, "FDBK", buf, static_cast<float>(GetParam(kDelayFeedback)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(GetParam(kDelayMix)->Value() * 100.0)));
+    SetSheetCell(u, 2, "MIX", buf, static_cast<float>(GetParam(kDelayMix)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.1f", GetParam(kDelayTone)->Value());
+    SetSheetCell(u, 3, "TONE", buf, static_cast<float>(GetParam(kDelayTone)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.1f", GetParam(kDelayAge)->Value());
+    SetSheetCell(u, 4, BuildBDelayAgeLabel(u.modeIdx), buf, static_cast<float>(GetParam(kDelayAge)->GetNormalized()));
+
+    std::string flags;
+    if (!isRev)
+      flags = pp ? "PP" : "MONO";
+    else
+      flags = "REV";
+    flags += sync ? " \xC2\xB7 SYNC" : " \xC2\xB7 FREE";
+    SetSheetCell(u, 5, "ROUTING", flags.c_str(), (pp || sync) ? 1.f : 0.f, false);
   }
 
-  // Reverb
+  // Reverb (4 params Hall/Plate; 6 params Oktaverb)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Reverb)];
     u.active = GetParam(kReverbActive)->Bool();
     u.modeIdx = std::clamp(GetParam(kReverbMode)->Int(), 0, 2);
     const int mx = static_cast<int>(std::round(GetParam(kReverbMix)->Value() * 100.0));
     const double dc = GetParam(kReverbDecay)->Value();
-    std::snprintf(buf, sizeof(buf), "Mx %d%% | %.1fs", mx, dc);
-    u.telemetry = buf;
+    const double tn = GetParam(kReverbTone)->Value();
+    const double pd = GetParam(kReverbPreDelay)->Value();
+    std::snprintf(buf, sizeof(buf), "Mix %d%%", mx);
+    u.faderValue = buf;
+    u.faderNorm = static_cast<float>(GetParam(kReverbMix)->GetNormalized());
+
+    std::snprintf(buf, sizeof(buf), "%d%%", mx);
+    SetSheetCell(u, 0, "MIX", buf, u.faderNorm);
+    std::snprintf(buf, sizeof(buf), "%.1fs", dc);
+    SetSheetCell(u, 1, "DECAY", buf, static_cast<float>(GetParam(kReverbDecay)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.1f", tn);
+    SetSheetCell(u, 2, "TONE", buf, static_cast<float>(GetParam(kReverbTone)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%.0fms", pd);
+    SetSheetCell(u, 3, "PRE-DLY", buf, static_cast<float>(GetParam(kReverbPreDelay)->GetNormalized()));
+    if (u.modeIdx == volum::kVoLumReverbModeOktaverb)
+    {
+      std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(GetParam(kReverbShimmer)->Value() * 100.0)));
+      SetSheetCell(u, 4, "INTENS", buf, static_cast<float>(GetParam(kReverbShimmer)->GetNormalized()));
+      SetSheetCell(u, 5, "VOICE", BuildBOktaverbVoiceLabel(GetParam(kReverbSubMode)->Int()), 1.f, false);
+    }
   }
 
-  // Tremolo
+  // Tremolo (5 params Optical/Bias; 6 params Harmonic)
   {
     auto& u = rs.units[static_cast<size_t>(RackUnit::Tremolo)];
     u.active = GetParam(kTremoloActive)->Bool();
     u.modeIdx = std::clamp(GetParam(kTremoloMode)->Int(), 0, 2);
+    const bool sync = GetParam(kTremoloSync)->Bool();
     const int dp = static_cast<int>(std::round(GetParam(kTremoloDepth)->Value() * 100.0));
-    if (GetParam(kTremoloSync)->Bool())
-      std::snprintf(buf, sizeof(buf), "%s | Dp %d%%", BuildBDivisionLabel(GetParam(kTremoloDivision)->Int()), dp);
+    const int sh = static_cast<int>(std::round(GetParam(kTremoloShape)->Value() * 100.0));
+    const int mx = static_cast<int>(std::round(GetParam(kTremoloMix)->Value() * 100.0));
+    if (sync)
+    {
+      const int divIdx = GetParam(kTremoloDivision)->Int();
+      u.faderValue = BuildBDivisionLabel(divIdx);
+      u.faderNorm = static_cast<float>(GetParam(kTremoloDivision)->GetNormalized());
+      SetSheetCell(u, 0, "DIV", u.faderValue.c_str(), u.faderNorm);
+    }
     else
-      std::snprintf(buf, sizeof(buf), "%.1fHz | %d%%", GetParam(kTremoloRate)->Value(), dp);
-    u.telemetry = buf;
+    {
+      std::snprintf(buf, sizeof(buf), "Dp %d%%", dp);
+      u.faderValue = buf;
+      u.faderNorm = static_cast<float>(GetParam(kTremoloDepth)->GetNormalized());
+      std::snprintf(buf, sizeof(buf), "%.1fHz", GetParam(kTremoloRate)->Value());
+      SetSheetCell(u, 0, "RATE", buf, static_cast<float>(GetParam(kTremoloRate)->GetNormalized()));
+    }
+    std::snprintf(buf, sizeof(buf), "%d%%", dp);
+    SetSheetCell(u, 1, "DEPTH", buf, static_cast<float>(GetParam(kTremoloDepth)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", sh);
+    SetSheetCell(u, 2, "SHAPE", buf, static_cast<float>(GetParam(kTremoloShape)->GetNormalized()));
+    std::snprintf(buf, sizeof(buf), "%d%%", mx);
+    SetSheetCell(u, 3, "MIX", buf, static_cast<float>(GetParam(kTremoloMix)->GetNormalized()));
+    SetSheetCell(u, 4, "SYNC", sync ? "TEMPO" : "FREE", sync ? 1.f : 0.f, false);
+    if (u.modeIdx == volum::kVoLumTremoloModeHarmonic)
+    {
+      std::snprintf(buf, sizeof(buf), "%.0fHz", GetParam(kTremoloCrossover)->Value());
+      SetSheetCell(u, 5, "X-OVER", buf, static_cast<float>(GetParam(kTremoloCrossover)->GetNormalized()));
+    }
   }
 
   if (auto* rack = pGfx->GetControlWithTag(kCtrlTagVoLumLiveRack))
     rack->As<VoLumLiveRackControl>()->SyncState(rs);
 
-  // 7. Right Signal Rail (count ONLY actually sounding pedals; armed-empty NAM excluded!)
+  // 5. Far-Right Signal Rail (counts ONLY actually sounding pedals; armed-empty NAM excluded!)
   int preCount = 0;
   for (int i = 0; i < 4; ++i)
   {
@@ -728,19 +928,20 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
     if (rs.units[static_cast<size_t>(i)].active)
       ++postCount;
 
-  const int expSec = IsValidRackUnit(mVolumExpandedRackFx) ? (IsPreUnit(mVolumExpandedRackFx) ? 0 : 1) : -1;
+  const int focusedSection = IsValidRackUnit(mVolumExpandedRackFx) ? (IsPreUnit(mVolumExpandedRackFx) ? 0 : 2) : 1;
   if (auto* rail = pGfx->GetControlWithTag(kCtrlTagVoLumSignalRail))
-    rail->As<VoLumSignalRailControl>()->SetState(
-      preCount, postCount, mVolumPreLocked, mVolumPostLocked, dualActive, mVolumBuildAtlasOpen, expSec);
+    rail->As<VoLumSignalRailControl>()->SetState(preCount, postCount, mVolumPreLocked, mVolumPostLocked, dualActive,
+                                                 mVolumBuildStageMode == StageMode::RigSheet, focusedSection);
 
-  // 8. Sonic Atlas Snapshot
+  // 6. Upper Centerpiece Stage (2D Sonic Atlas / Full Rig Sheet / Custom Vault)
   if (auto* atlas = pGfx->GetControlWithTag(kCtrlTagVoLumSonicAtlas))
   {
     AtlasSnapshot as;
+    as.stageMode = mVolumBuildStageMode;
     as.activeFactoryIdx = mVolumAmpIdx;
     as.activeCustomIdx = mVolumCustomMainIdx;
     as.dualActive = dualActive;
-    as.supportFocused = dualActive && (mVolumDualAmpFocusedSupport || mVolumAtlasPickingSupport);
+    as.supportFocused = supportFocus;
     as.supportFactoryIdx = GetParam(kSupportAmpIdx)->Int();
     as.supportCustomIdx = mVolumCustomSupportIdx;
     as.hasPinA = mVolumCompareHistory.hasPinA;
@@ -749,67 +950,12 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
     as.hasPinB = mVolumCompareHistory.hasPinB;
     as.pinBFactoryIdx = (as.hasPinB && !mVolumCompareHistory.pinB.isCustom) ? mVolumCompareHistory.pinB.factoryIdx : -1;
     as.pinBCustomId = (as.hasPinB && mVolumCompareHistory.pinB.isCustom) ? mVolumCompareHistory.pinB.customId : "";
-    as.customNames = volum::custom::MockCustomAmps();
-    as.customArts = volum::custom::MockCustomAmpArts();
-    as.customIds.reserve(as.customNames.size());
-    for (int i = 0; i < static_cast<int>(as.customNames.size()); ++i)
+    as.customNames = customNames;
+    as.customArts = customArts;
+    as.customIds.reserve(customNames.size());
+    for (int i = 0; i < customCount; ++i)
       as.customIds.push_back(volum::custom::CustomAmpIdAt(i));
-
-    // Focused-lane channel labels & selection for Dossier inline CH buttons
-    auto fillCustomChannels = [&](int cIdx, int curChan, bool isSupport) {
-      const auto amp = volum::custom::CustomAmpAt(cIdx);
-      const auto chans = volum::custom::AssignedChannels(amp);
-      for (int c : chans)
-        as.channelLabels.push_back(std::to_string(c));
-      if (as.channelLabels.empty())
-        as.channelLabels.push_back("1");
-      as.selectedChannelIdx = isSupport ? volum::custom::ChannelStepIndex(chans, curChan) : mVolumChannelIdx;
-    };
-    if (as.supportFocused)
-    {
-      if (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < static_cast<int>(as.customNames.size()))
-        fillCustomChannels(mVolumCustomSupportIdx, mVolumCustomSupportChannel, true);
-      else if (as.supportFactoryIdx >= 0 && as.supportFactoryIdx < volum::kAmpCount)
-      {
-        as.channelLabels = mVolumSupportChannelLabels;
-        as.selectedChannelIdx = GetParam(kSupportChannelIdx)->Int();
-      }
-    }
-    else if (mVolumCustomMainIdx >= 0 && mVolumCustomMainIdx < static_cast<int>(as.customNames.size()))
-    {
-      fillCustomChannels(mVolumCustomMainIdx, mVolumCustomMainChannel, false);
-    }
-    else
-    {
-      as.channelLabels = mVolumChannelLabels;
-      as.selectedChannelIdx = mVolumChannelIdx;
-    }
-
-    as.preLocked = mVolumPreLocked;
-    as.preDirty = mVolumPreLocked && mVolumPreLockUiDirty;
-    as.postLocked = mVolumPostLocked;
-    as.postDirty = mVolumPostLocked && mVolumPostLockUiDirty;
-    for (int i = 0; i < kRackUnitCount; ++i)
-    {
-      const auto ru = static_cast<RackUnit>(i);
-      const auto& st = rs.units[static_cast<size_t>(i)];
-      as.fxActive[static_cast<size_t>(i)] = st.active;
-      as.fxArmedEmpty[static_cast<size_t>(i)] = RackUnitHasCapturePicker(ru) && st.active && !st.captureLoaded;
-      if (RackUnitModeCount(ru) > 0)
-        as.fxSubTag[static_cast<size_t>(i)] = RackUnitModeShortLabel(ru, st.modeIdx);
-      else if (RackUnitHasCapturePicker(ru))
-      {
-        const int capP = (ru == RackUnit::Nam1) ? kPreNam1Capture : kPreNam2Capture;
-        const int capIdx = GetParam(capP)->Int();
-        const char* fallback = (ru == RackUnit::Nam1) ? "NAM 1" : "NAM 2";
-        as.fxSubTag[static_cast<size_t>(i)] =
-          (capIdx > 0) ? _VolumGetPreCaptureShortLabel(capIdx, fallback) : (st.active ? "ARMED" : "EMPTY");
-      }
-      else
-      {
-        as.fxSubTag[static_cast<size_t>(i)] = st.active ? "ON" : "OFF";
-      }
-    }
+    as.rack = rs;
     atlas->As<VoLumSonicAtlasControl>()->SyncState(as);
   }
 }

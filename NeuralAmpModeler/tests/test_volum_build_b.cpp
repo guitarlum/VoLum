@@ -1,32 +1,41 @@
-// Entry B (The Sonic Atlas & Live Rack) unit tests:
+// Entry B (The Sonic Atlas & Studio Board -- Round 4) comprehensive unit tests:
 //   - VoLumSonicAtlasCatalog: 15-amp metadata completeness, unified atlasX <->
-//     kGainOrder monotonicity, Modern High-Gain quadrant accuracy (including
-//     Lichtlaerm & Marshall JVM), and non-overlapping 2D map coordinates
-//   - VoLumBuildBLayout: 900x600 geometry bounds, header parity with
-//     LayoutHeaderChrome, named A/B button width, zero overlap across monolith,
-//     all 8 expanded rack drawers + RackUnit::None collapsed state, right
-//     signal/master rail, and Sonic Atlas view (including Dossier CH row)
-//   - CompareHistory: fresh-start neutral state, strict current <-> previous
-//     transitions (Sunset -> SLO -> A/B -> JVM -> A/B == Sunset), Factory <->
-//     Custom compare, duplicate-free pinning, click-again unpin, custom delete
-//   - Preset bar (unsaved) suffix protection on long preset names
-//   - CRLF-safe wiring guards: SUPPORT-focused routing, honest POST/PRE rail,
-//     labeled Atlas axes, Dual Amp PAN labels, and zero idle repaint gates
+//     kGainOrder monotonicity, Modern High-Gain quadrant accuracy (all 7 amps),
+//     zero jewel/nameplate collisions across all 105 pairs on 508x268 map
+//   - Dual Amp Atlas tether: all 210 ordered MAIN/SUPPORT pairs non-degenerate
+//   - VoLumBuildBLayout: 900x600 top-level architecture, header parity, 3-mode
+//     stage switcher, named A/B button, long preset bar, right rail & master bay
+//   - Stationary 9-Module Signal Board: bitwise-identical rects across all 9
+//     focus states (zero vertical row jumping!), strict PRE->AMP->POST order
+//   - Studio Sculpt Console: horizontal 6-knob AMP strip + all 8 effect drawer
+//     configurations (all modes & sub-rows) with zero overlap
+//   - Full Rig Sheet: all 8 cards, mode pills, and 48 param cells cleanly laid out
+//   - Custom Amp Vault: 2-column gallery for 0, 1, 14, and 50 custom amps
+//   - Typography audit: scans all Round 4 UI headers enforcing >= 10.0 pt font
+//   - CompareHistory: full state machine, pins, unpin, Factory<->Custom, delete
+//   - Preset bar & long-name fitting: (unsaved) suffix protection
+//   - Runtime & perf invariants: NanoVG layer caching + invalidation, zero idle
+//     repaint gates, 38-param Rig Sheet population, armed-empty NAM exclusion,
+//     honest signal rail, and Dual Amp SUPPORT routing
 
 #include "doctest.h"
 
 #include "VoLumBuildBLayout.h"
 #include "VoLumHeaderChrome.h"
+#include "VoLumMasterVolume.h"
 #include "VoLumSonicAtlasCatalog.h"
 #include "VoLumTextFit.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -51,7 +60,8 @@ std::string ReadBuildBSource(const char* relName)
 
 bool RectInside(const volum::build_b::Rect& inner, const volum::build_b::Rect& outer, float tol = 0.5f)
 {
-  return inner.L >= outer.L - tol && inner.T >= outer.T - tol && inner.R <= outer.R + tol && inner.B <= outer.B + tol;
+  return !inner.Empty() && inner.L >= outer.L - tol && inner.T >= outer.T - tol && inner.R <= outer.R + tol
+         && inner.B <= outer.B + tol;
 }
 
 bool RectsDisjoint(const volum::build_b::Rect& a, const volum::build_b::Rect& b, float tol = 0.01f)
@@ -59,14 +69,56 @@ bool RectsDisjoint(const volum::build_b::Rect& a, const volum::build_b::Rect& b,
   return (a.R <= b.L + tol) || (b.R <= a.L + tol) || (a.B <= b.T + tol) || (b.B <= a.T + tol);
 }
 
+bool RectsExactEqual(const volum::build_b::Rect& a, const volum::build_b::Rect& b)
+{
+  return a.L == b.L && a.T == b.T && a.R == b.R && a.B == b.B;
+}
+
+// Extracts every numeric font size passed as the first argument to IText(...)
+// or VoLumType::<Helper>(...) in a source file.
+std::vector<std::pair<int, float>> ExtractFontSizes(const std::string& src)
+{
+  std::vector<std::pair<int, float>> out;
+  const std::vector<std::string> needles = {
+    "IText(", "VoLumType::Label(", "VoLumType::Value(", "VoLumType::Title(", "VoLumType::Heading(", "VoLumType::Body("};
+
+  int line = 1;
+  for (size_t i = 0; i < src.size(); ++i)
+  {
+    if (src[i] == '\n')
+    {
+      ++line;
+      continue;
+    }
+    for (const auto& needle : needles)
+    {
+      if (i + needle.size() <= src.size() && src.compare(i, needle.size(), needle) == 0)
+      {
+        size_t pos = i + needle.size();
+        while (pos < src.size() && std::isspace(static_cast<unsigned char>(src[pos])))
+          ++pos;
+        if (pos < src.size() && (std::isdigit(static_cast<unsigned char>(src[pos])) || src[pos] == '.'))
+        {
+          char* endPtr = nullptr;
+          const float sz = std::strtof(src.c_str() + pos, &endPtr);
+          if (endPtr && endPtr > src.c_str() + pos && sz > 0.f)
+            out.emplace_back(line, sz);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 } // namespace
 
-TEST_CASE("Entry B Sonic Atlas catalog is unified, monotonic, and accurately placed")
+TEST_CASE("Entry B Sonic Atlas catalog: 15 amps, unified gain order, quadrant accuracy, zero collisions")
 {
   CHECK(static_cast<int>(volum::atlas::kAmpMeta.size()) == volum::kAmpCount);
   CHECK(static_cast<int>(volum::atlas::kGainOrder.size()) == volum::kAmpCount);
 
   std::set<int> seenGain;
+  int modernHighGainCount = 0;
   for (int i = 0; i < volum::kAmpCount; ++i)
   {
     const auto& m = volum::atlas::kAmpMeta[static_cast<size_t>(i)];
@@ -82,25 +134,33 @@ TEST_CASE("Entry B Sonic Atlas catalog is unified, monotonic, and accurately pla
     CHECK(m.atlasX <= 1.0f);
     CHECK(m.atlasY >= 0.0f);
     CHECK(m.atlasY <= 1.0f);
+
+    const int gainPos = volum::atlas::GainOrderPosForAmp(i);
+    CHECK(gainPos >= 0);
+    CHECK(gainPos < volum::kAmpCount);
+    CHECK(volum::atlas::kGainOrder[static_cast<size_t>(gainPos)] == i);
     seenGain.insert(volum::atlas::kGainOrder[static_cast<size_t>(i)]);
 
-    // Every Modern High-Gain amp (including Lichtlaerm & Marshall JVM) sits
+    // All 7 Modern High-Gain amps (including Lichtlaerm & Marshall JVM) sit
     // strictly inside the upper-right TIGHT & MODERN HI-GAIN quadrant.
     if (std::string(m.familyLabel) == "Modern High-Gain")
     {
-      CHECK_MESSAGE(m.atlasX >= 0.54f, m.shortName << " X=" << m.atlasX);
+      ++modernHighGainCount;
+      CHECK_MESSAGE(m.atlasX >= 0.52f, m.shortName << " X=" << m.atlasX);
       CHECK_MESSAGE(m.atlasY <= 0.50f, m.shortName << " Y=" << m.atlasY);
+      CHECK(volum::atlas::IsHighGainAmp(i));
     }
   }
   CHECK(static_cast<int>(seenGain.size()) == volum::kAmpCount);
+  CHECK(modernHighGainCount == 7);
 
-  // Specifically verify Lichtlaerm Prom. (6) and Marshall JVM (9) are in Modern High-Gain.
+  // Specifically verify Lichtlaerm Prom. (6) and Marshall JVM (9).
   CHECK(volum::atlas::MetaForAmp(6).atlasX >= 0.85f);
   CHECK(volum::atlas::MetaForAmp(6).atlasY <= 0.45f);
   CHECK(volum::atlas::MetaForAmp(9).atlasX >= 0.65f);
   CHECK(volum::atlas::MetaForAmp(9).atlasY <= 0.25f);
 
-  // Gain Compass ordering strictly matches ascending Sonic Atlas X and non-decreasing gainRating.
+  // Unified gain axis: strictly ascending atlasX and non-decreasing gainRating.
   for (int pos = 1; pos < volum::kAmpCount; ++pos)
   {
     const auto& prev = volum::atlas::MetaForAmp(volum::atlas::kGainOrder[static_cast<size_t>(pos - 1)]);
@@ -111,183 +171,518 @@ TEST_CASE("Entry B Sonic Atlas catalog is unified, monotonic, and accurately pla
                                                                      << ")");
   }
 
-  // Verify map jewels and nameplates sit inside mapRect with generous separation.
+  // Zero jewel/label overlaps across all 105 amp pairs on the 508x268 Atlas map,
+  // with clearance from quadrant labels and X/Y axes.
   const volum::build_b::Rect canvas{0.f, 0.f, 900.f, 600.f};
   const auto geom = volum::build_b::ComputeBuildBGeometry(canvas);
+  const auto& mapR = geom.atlas.mapRect;
+  const volum::build_b::Rect safePlot{mapR.L + 16.f, mapR.T + 18.f, mapR.R - 6.f, mapR.B - 18.f};
+
   for (int i = 0; i < volum::kAmpCount; ++i)
   {
     const auto& ri = geom.atlas.jewelRects[static_cast<size_t>(i)];
     const auto& li = geom.atlas.labelRects[static_cast<size_t>(i)];
-    CHECK(RectInside(ri, geom.atlas.mapRect));
-    CHECK(RectInside(li, geom.atlas.mapRect));
+    CHECK_MESSAGE(RectInside(ri, safePlot), "Jewel " << i << " out of safe plot");
+    CHECK_MESSAGE(RectInside(li, safePlot), "Label " << i << " out of safe plot");
+    CHECK_MESSAGE(RectsDisjoint(ri, li), "Jewel " << i << " overlaps its own label");
+
     for (int j = i + 1; j < volum::kAmpCount; ++j)
     {
       const auto& rj = geom.atlas.jewelRects[static_cast<size_t>(j)];
+      const auto& lj = geom.atlas.labelRects[static_cast<size_t>(j)];
+      CHECK_MESSAGE(RectsDisjoint(ri, rj), "Jewels " << i << " & " << j << " overlap");
+      CHECK_MESSAGE(RectsDisjoint(li, lj), "Labels " << i << " & " << j << " overlap");
+      CHECK_MESSAGE(RectsDisjoint(ri, lj), "Jewel " << i << " overlaps label " << j);
+      CHECK_MESSAGE(RectsDisjoint(rj, li), "Jewel " << j << " overlaps label " << i);
+
       const float dx = ri.MW() - rj.MW();
       const float dy = ri.MH() - rj.MH();
       const float dist = std::sqrt(dx * dx + dy * dy);
-      CHECK_MESSAGE(dist >= 60.f, "Jewels " << i << " and " << j << " are too close: " << dist);
+      CHECK_MESSAGE(dist >= 40.f, "Jewels " << i << " and " << j << " too close: " << dist);
     }
   }
 }
 
-TEST_CASE("Entry B 900x600 geometry has clean zones, named A/B width, and header parity")
+TEST_CASE("Entry B Dual Amp Atlas tether covers all 210 ordered MAIN/SUPPORT pairs cleanly")
 {
   const volum::build_b::Rect canvas{0.f, 0.f, 900.f, 600.f};
-  const auto chrome = volum::LayoutHeaderChrome(178.f, 900.f, 0.f);
-  const auto g = volum::build_b::ComputeBuildBGeometry(canvas, volum::build_b::RackUnit::Delay);
+  const auto geom = volum::build_b::ComputeBuildBGeometry(canvas);
+  const auto& mapR = geom.atlas.mapRect;
 
-  // Header controls stay strictly left of PLAY/BUILD toggle and align optically on inkT..inkB.
+  int pairCount = 0;
+  for (int m = 0; m < volum::kAmpCount; ++m)
+  {
+    for (int s = 0; s < volum::kAmpCount; ++s)
+    {
+      if (m == s)
+        continue;
+      ++pairCount;
+      const auto& rm = geom.atlas.jewelRects[static_cast<size_t>(m)];
+      const auto& rs = geom.atlas.jewelRects[static_cast<size_t>(s)];
+      const float x0 = rm.MW();
+      const float y0 = rm.MH();
+      const float x1 = rs.MW();
+      const float y1 = rs.MH();
+      CHECK(mapR.Contains(x0, y0));
+      CHECK(mapR.Contains(x1, y1));
+
+      const float dist = std::hypot(x1 - x0, y1 - y0);
+      CHECK_MESSAGE(dist >= 40.f, "Degenerate Dual Amp tether for (" << m << "," << s << "): " << dist);
+
+      // Bezier control point matching VoLumSonicAtlasControl tether curve.
+      const float ctrlX = (x0 + x1) * 0.5f;
+      const float ctrlY = std::max(mapR.T + 14.f, (y0 + y1) * 0.5f - 26.f);
+      CHECK(mapR.Contains(ctrlX, ctrlY));
+    }
+  }
+  CHECK(pairCount == volum::kAmpCount * (volum::kAmpCount - 1));
+  CHECK(pairCount == 210);
+}
+
+TEST_CASE("Entry B 900x600 top-level architecture, header parity, right rail, and upper stage have zero overlap")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto chrome = volum::LayoutHeaderChrome(178.f, 900.f, 0.f);
+  const auto g = ComputeBuildBGeometry(canvas, RackUnit::None);
+
+  // Header controls align optically on chrome [inkT..inkB] and stay left of PLAY/BUILD toggle.
   CHECK(g.logo.R < g.pivot.L);
   CHECK(g.pivot.R < g.compareAB.L);
   CHECK(g.compareAB.R < g.presetBar.L);
   CHECK(g.presetBar.R <= chrome.toggleL - 6.f);
-  CHECK(g.compareAB.W() >= 136.f); // wide enough to display "A/B <TargetName>"
-  CHECK(g.presetBar.W() >= 250.f);
+  CHECK(g.compareAB.W() >= 136.f);
+  CHECK(g.presetBar.W() >= 240.f);
   CHECK(g.pivot.T == doctest::Approx(chrome.inkT));
   CHECK(g.pivot.B == doctest::Approx(chrome.inkB));
   CHECK(g.compareAB.T == doctest::Approx(chrome.inkT));
   CHECK(g.presetBar.T == doctest::Approx(chrome.inkT));
 
-  // Main workspace regions sit cleanly inside 900x600 without overlapping each other.
-  CHECK(RectInside(g.monolith, canvas));
-  CHECK(RectInside(g.rack.bounds, canvas));
+  // 3-segment Stage Switcher: [ ATLAS | RIG SHEET | VAULT ].
+  CHECK(RectInside(g.pivotAtlas, g.pivot));
+  CHECK(RectInside(g.pivotRigSheet, g.pivot));
+  CHECK(RectInside(g.pivotVault, g.pivot));
+  CHECK(RectsDisjoint(g.pivotAtlas, g.pivotRigSheet));
+  CHECK(RectsDisjoint(g.pivotRigSheet, g.pivotVault));
+  CHECK(g.pivotAtlas.W() >= 60.f);
+  CHECK(g.pivotRigSheet.W() >= 80.f);
+  CHECK(g.pivotVault.W() >= 65.f);
+
+  // Top-level zones sit cleanly inside 900x600 without overlapping each other.
+  CHECK(RectInside(g.headerPlate, canvas));
+  CHECK(RectInside(g.atlas.stageBounds, canvas));
+  CHECK(RectInside(g.rack.boardBounds, canvas));
+  CHECK(RectInside(g.rack.consoleBounds, canvas));
   CHECK(RectInside(g.rightRail, canvas));
-  CHECK(RectInside(g.atlas.bounds, canvas));
   CHECK(RectInside(g.footer, canvas));
   CHECK(RectInside(g.hint, canvas));
 
-  CHECK(RectsDisjoint(g.monolith, g.rack.bounds));
-  CHECK(RectsDisjoint(g.rack.bounds, g.rightRail));
-  CHECK(RectsDisjoint(g.atlas.bounds, g.rightRail));
-  CHECK(RectsDisjoint(g.headerPlate, g.monolith));
-  CHECK(RectsDisjoint(g.monolith, g.footer));
-  CHECK(RectsDisjoint(g.rack.bounds, g.footer));
+  CHECK(RectsDisjoint(g.headerPlate, g.atlas.stageBounds));
+  CHECK(RectsDisjoint(g.atlas.stageBounds, g.rack.boardBounds));
+  CHECK(RectsDisjoint(g.rack.boardBounds, g.rack.consoleBounds));
+  CHECK(RectsDisjoint(g.rack.consoleBounds, g.footer));
+  CHECK(RectsDisjoint(g.footer, g.hint));
+  CHECK(RectsDisjoint(g.atlas.stageBounds, g.rightRail));
+  CHECK(RectsDisjoint(g.rack.boardBounds, g.rightRail));
+  CHECK(RectsDisjoint(g.rack.consoleBounds, g.rightRail));
   CHECK(RectsDisjoint(g.rightRail, g.footer));
+
+  // Right Signal & Master Rail.
+  CHECK(RectInside(g.signalCard, g.rightRail));
+  CHECK(RectInside(g.masterFader, g.rightRail));
   CHECK(RectsDisjoint(g.signalCard, g.masterFader));
-  CHECK(g.masterFader.W() >= 92.f); // preserves VoLumMasterFaderControl::kBuildBayW
+  CHECK(g.masterFader.W() >= volum::master_bay::kBuildBayW);
+  CHECK(g.masterFader.H() >= 150.f);
 
-  // Monolith sub-panels are ordered top-to-bottom without overlap.
-  CHECK(RectInside(g.hero, g.monolith));
-  CHECK(RectInside(g.identityBar, g.monolith));
-  CHECK(RectInside(g.chCabPanel, g.monolith));
-  CHECK(RectInside(g.ampKnobPanel, g.monolith));
-  CHECK(RectInside(g.gainCompass, g.monolith));
-  CHECK(RectsDisjoint(g.hero, g.identityBar));
-  CHECK(RectsDisjoint(g.identityBar, g.chCabPanel));
-  CHECK(RectsDisjoint(g.chCabPanel, g.ampKnobPanel));
-  CHECK(RectsDisjoint(g.ampKnobPanel, g.gainCompass));
-  CHECK(RectsDisjoint(g.chStepper, g.speakerRow));
-  CHECK(g.ampNoiseGateSwitch.H() >= 34.f);
-  CHECK(g.ampEqSwitch.H() >= 34.f);
-  CHECK(RectsDisjoint(g.ampKnobValues[3], g.ampNoiseGateSwitch));
-  CHECK(RectsDisjoint(g.ampKnobValues[5], g.ampEqSwitch));
+  CHECK(RectInside(g.inLabel, g.signalCard));
+  CHECK(RectInside(g.inMeter, g.signalCard));
+  CHECK(RectInside(g.flowPre, g.signalCard));
+  CHECK(RectInside(g.flowAmp, g.signalCard));
+  CHECK(RectInside(g.flowPost, g.signalCard));
+  CHECK(RectInside(g.holdPedalsBtn, g.signalCard));
+  CHECK(RectsDisjoint(g.inLabel, g.inMeter));
+  CHECK(RectsDisjoint(g.inMeter, g.flowPre));
+  CHECK(RectsDisjoint(g.flowPre, g.flowAmp));
+  CHECK(RectsDisjoint(g.flowAmp, g.flowPost));
+  CHECK(RectsDisjoint(g.flowPost, g.holdPedalsBtn));
 
-  // Sonic Atlas internal sub-panels (including Dossier CH row and lane toggle) are clean.
-  CHECK(RectsDisjoint(g.atlas.mapRect, g.atlas.dossierCard));
-  CHECK(RectsDisjoint(g.atlas.dossierCard, g.atlas.customTray));
-  CHECK(RectsDisjoint(g.atlas.mapRect, g.atlas.auditionBar));
-  CHECK(RectsDisjoint(g.atlas.customTray, g.atlas.auditionBar));
-  CHECK(RectInside(g.atlas.dossierLaneToggle, g.atlas.dossierArt));
-  CHECK(RectInside(g.atlas.dossierChRow, g.atlas.dossierCard));
-  CHECK(RectsDisjoint(g.atlas.dossierArt, g.atlas.dossierChRow));
-  CHECK(RectsDisjoint(g.atlas.dossierChRow, g.atlas.dossierPinA));
-  CHECK(RectsDisjoint(g.atlas.dossierChRow, g.atlas.dossierEditBtn));
-  for (int i = 0; i < volum::build_b::kRackUnitCount; ++i)
-  {
-    CHECK(RectInside(g.atlas.auditionChips[static_cast<size_t>(i)], g.atlas.auditionBar));
-    if (i > 0)
-      CHECK(RectsDisjoint(
-        g.atlas.auditionChips[static_cast<size_t>(i - 1)], g.atlas.auditionChips[static_cast<size_t>(i)]));
-  }
+  // Master Fader internal parts (slot, mute button, unity cap) stay cleanly inside masterFader.
+  const volum::master_bay::Rect bayRect{g.masterFader.L, g.masterFader.T, g.masterFader.R, g.masterFader.B};
+  const auto parts = volum::master_bay::LayoutParts(bayRect, false);
+  CHECK(parts.slot.L >= g.masterFader.L + 10.f);
+  CHECK(parts.slot.R <= g.masterFader.R - 10.f);
+  CHECK(parts.mute.B <= g.masterFader.B - 2.f);
+  CHECK(parts.slot.B < parts.mute.T);
+
+  // Upper Stage left Atlas + right Hero & Interactive Dossier.
+  CHECK(RectInside(g.atlas.mapRect, g.atlas.stageBounds));
+  CHECK(RectInside(g.atlas.heroRect, g.atlas.stageBounds));
+  CHECK(RectInside(g.atlas.dualBlendRect, g.atlas.stageBounds));
+  CHECK(RectInside(g.atlas.dossierRect, g.atlas.stageBounds));
+  CHECK(RectsDisjoint(g.atlas.mapRect, g.atlas.heroRect));
+  CHECK(RectsDisjoint(g.atlas.mapRect, g.atlas.dualBlendRect));
+  CHECK(RectsDisjoint(g.atlas.mapRect, g.atlas.dossierRect));
+  CHECK(RectsDisjoint(g.atlas.heroRect, g.atlas.dualBlendRect));
+  CHECK(RectsDisjoint(g.atlas.dualBlendRect, g.atlas.dossierRect));
+
+  CHECK(RectInside(g.atlas.dossierLaneToggle, g.atlas.dossierRect));
+  CHECK(RectInside(g.atlas.dossierPinA, g.atlas.dossierRect));
+  CHECK(RectInside(g.atlas.dossierPinB, g.atlas.dossierRect));
+  CHECK(RectInside(g.atlas.dossierVaultBtn, g.atlas.dossierRect));
+  CHECK(RectInside(g.atlas.dossierNewBtn, g.atlas.dossierRect));
+  CHECK(RectsDisjoint(g.atlas.dossierPinA, g.atlas.dossierPinB));
+  CHECK(RectsDisjoint(g.atlas.dossierPinB, g.atlas.dossierVaultBtn));
+  CHECK(RectsDisjoint(g.atlas.dossierVaultBtn, g.atlas.dossierNewBtn));
+  CHECK(RectsDisjoint(g.atlas.dossierLaneToggle, g.atlas.dossierNewBtn));
 }
 
-TEST_CASE("Entry B Live Rack supports all 8 expanded drawers AND RackUnit::None collapsed state")
+TEST_CASE("Entry B Stationary 9-Module Signal Board never jumps across all 9 focus states")
 {
   using namespace volum::build_b;
   const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto base = ComputeBuildBGeometry(canvas, RackUnit::None).rack;
 
-  // Collapsed state (RackUnit::None): all 8 units collapsed cleanly, empty drawer rect.
+  // Verify strict left-to-right signal-chain geometry:
+  //   PITCH -> COMP -> NAM 1 -> NAM 2 -> AMP -> CHORUS -> DELAY -> REVERB -> TREM
+  CHECK(base.unitRects[0].R < base.unitRects[1].L);
+  CHECK(base.unitRects[1].R < base.unitRects[2].L);
+  CHECK(base.unitRects[2].R < base.unitRects[3].L);
+  CHECK(base.unitRects[3].R < base.ampTileRect.L);
+  CHECK(base.ampTileRect.R < base.unitRects[4].L);
+  CHECK(base.unitRects[4].R < base.unitRects[5].L);
+  CHECK(base.unitRects[5].R < base.unitRects[6].L);
+  CHECK(base.unitRects[6].R < base.unitRects[7].L);
+
+  CHECK(RectInside(base.ampTileRect, base.boardBounds));
+  CHECK(RectInside(base.preLockBtn, base.preRail));
+  CHECK(RectInside(base.preStoreBtn, base.preRail));
+  CHECK(RectsDisjoint(base.preStoreBtn, base.preLockBtn));
+  CHECK(RectInside(base.postLockBtn, base.postRail));
+  CHECK(RectInside(base.postStoreBtn, base.postRail));
+  CHECK(RectsDisjoint(base.postStoreBtn, base.postLockBtn));
+
+  for (int i = 0; i < kRackUnitCount; ++i)
   {
-    const auto g = ComputeBuildBGeometry(canvas, RackUnit::None);
-    const auto& r = g.rack;
-    CHECK(r.expandedUnit == RackUnit::None);
-    CHECK(r.expandedDrawerRect.Empty());
-    CHECK_FALSE(r.collapsedSpaceRect.Empty());
-    CHECK(RectInside(r.collapsedSpaceRect, r.bounds));
+    const auto u = base.unitRects[static_cast<size_t>(i)];
+    const auto byp = base.bypassRects[static_cast<size_t>(i)];
+    const auto nm = base.nameRects[static_cast<size_t>(i)];
+    const auto chip = base.modeChipRects[static_cast<size_t>(i)];
+    const auto fad = base.faderRects[static_cast<size_t>(i)];
+    CHECK(RectInside(u, base.boardBounds));
+    CHECK(RectInside(byp, u));
+    CHECK(RectInside(nm, u));
+    CHECK(RectInside(chip, u));
+    CHECK(RectInside(fad, u));
+    CHECK(RectsDisjoint(byp, nm));
+    CHECK(RectsDisjoint(byp, chip));
+    CHECK(RectsDisjoint(nm, chip));
+    CHECK(RectsDisjoint(chip, fad));
+    CHECK(byp.W() >= 18.f);
+    CHECK(byp.H() >= 14.f);
+    CHECK(chip.W() >= 70.f);
+    CHECK(chip.H() >= 16.f);
+    CHECK(fad.W() >= 70.f);
+    CHECK(fad.H() >= 16.f);
+  }
+
+  // Every Signal Board coordinate MUST be bitwise identical regardless of which
+  // unit (None / Pitch..Tremolo) is focused in the Sculpt Console below.
+  for (int f = 0; f < kRackUnitCount; ++f)
+  {
+    const auto cur = ComputeBuildBGeometry(canvas, static_cast<RackUnit>(f)).rack;
+    CHECK(cur.expandedUnit == static_cast<RackUnit>(f));
+    CHECK(RectsExactEqual(base.boardBounds, cur.boardBounds));
+    CHECK(RectsExactEqual(base.consoleBounds, cur.consoleBounds));
+    CHECK(RectsExactEqual(base.ampTileRect, cur.ampTileRect));
+    CHECK(RectsExactEqual(base.preLockBtn, cur.preLockBtn));
+    CHECK(RectsExactEqual(base.preStoreBtn, cur.preStoreBtn));
+    CHECK(RectsExactEqual(base.postLockBtn, cur.postLockBtn));
+    CHECK(RectsExactEqual(base.postStoreBtn, cur.postStoreBtn));
     for (int i = 0; i < kRackUnitCount; ++i)
     {
-      CHECK(r.unitRects[static_cast<size_t>(i)].H() == doctest::Approx(kRackUnitCollapsedH));
-      CHECK(RectInside(r.unitRects[static_cast<size_t>(i)], r.bounds));
-      if (i > 0)
-        CHECK(RectsDisjoint(r.unitRects[static_cast<size_t>(i - 1)], r.unitRects[static_cast<size_t>(i)]));
+      CHECK(RectsExactEqual(base.unitRects[static_cast<size_t>(i)], cur.unitRects[static_cast<size_t>(i)]));
+      CHECK(RectsExactEqual(base.bypassRects[static_cast<size_t>(i)], cur.bypassRects[static_cast<size_t>(i)]));
+      CHECK(RectsExactEqual(base.nameRects[static_cast<size_t>(i)], cur.nameRects[static_cast<size_t>(i)]));
+      CHECK(RectsExactEqual(base.modeChipRects[static_cast<size_t>(i)], cur.modeChipRects[static_cast<size_t>(i)]));
+      CHECK(RectsExactEqual(base.faderRects[static_cast<size_t>(i)], cur.faderRects[static_cast<size_t>(i)]));
     }
-    CHECK(RectsDisjoint(r.unitRects[kRackUnitCount - 1], r.collapsedSpaceRect));
   }
+}
+
+TEST_CASE("Entry B Studio Sculpt Console: AMP strip and all 8 effect drawers have zero overlap")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto g = ComputeBuildBGeometry(canvas, RackUnit::None);
+  const auto& con = g.rack.consoleBounds;
+
+  // AMP Sculpt Console (left bay: CH + Speaker Row + NG/EQ; right bay: 6 horizontal knobs).
+  CHECK(RectInside(g.ampLeftBay, con));
+  CHECK(RectInside(g.ampKnobBay, con));
+  CHECK(RectsDisjoint(g.ampLeftBay, g.ampKnobBay));
+  CHECK(RectInside(g.chLabel, g.ampLeftBay));
+  CHECK(RectInside(g.chStepper, g.ampLeftBay));
+  CHECK(RectInside(g.speakerRow, g.ampLeftBay));
+  CHECK(RectInside(g.ampNoiseGateSwitch, g.ampLeftBay));
+  CHECK(RectInside(g.ampNoiseGateLabel, g.ampLeftBay));
+  CHECK(RectInside(g.ampEqSwitch, g.ampLeftBay));
+  CHECK(RectInside(g.ampEqLabel, g.ampLeftBay));
+  CHECK(RectsDisjoint(g.chLabel, g.chStepper));
+  CHECK(RectsDisjoint(g.chStepper, g.speakerRow));
+  CHECK(RectsDisjoint(g.speakerRow, g.ampNoiseGateSwitch));
+  CHECK(RectsDisjoint(g.speakerRow, g.ampEqSwitch));
+  CHECK(RectsDisjoint(g.ampNoiseGateSwitch, g.ampNoiseGateLabel));
+  CHECK(RectsDisjoint(g.ampNoiseGateLabel, g.ampEqSwitch));
+  CHECK(RectsDisjoint(g.ampEqSwitch, g.ampEqLabel));
+  CHECK(g.ampNoiseGateSwitch.H() >= 34.f);
+  CHECK(g.ampEqSwitch.H() >= 34.f);
+  CHECK(g.speakerRow.W() >= 320.f);
+
+  for (int i = 0; i < 6; ++i)
+  {
+    const auto lbl = g.ampKnobLabels[static_cast<size_t>(i)];
+    const auto knb = g.ampKnobRects[static_cast<size_t>(i)];
+    const auto val = g.ampKnobValues[static_cast<size_t>(i)];
+    CHECK(RectInside(lbl, g.ampKnobBay));
+    CHECK(RectInside(knb, g.ampKnobBay));
+    CHECK(RectInside(val, g.ampKnobBay));
+    CHECK(RectsDisjoint(lbl, knb));
+    CHECK(RectsDisjoint(knb, val));
+    if (i > 0)
+    {
+      CHECK(g.ampKnobRects[static_cast<size_t>(i - 1)].R < knb.L);
+      CHECK(RectsDisjoint(g.ampKnobLabels[static_cast<size_t>(i - 1)], lbl));
+      CHECK(RectsDisjoint(g.ampKnobValues[static_cast<size_t>(i - 1)], val));
+    }
+  }
+
+  // Effect Sculpt Console left identity bay & right knob deck.
+  const auto& r = g.rack;
+  CHECK(RectInside(r.fxIdentityBay, con));
+  CHECK(RectInside(r.fxKnobDeck, con));
+  CHECK(RectsDisjoint(r.fxIdentityBay, r.fxKnobDeck));
+  CHECK(RectInside(r.fxMotifRect, r.fxIdentityBay));
+  CHECK(RectInside(r.fxTitleRect, r.fxIdentityBay));
+  CHECK(RectInside(r.fxPowerBtn, r.fxIdentityBay));
+  CHECK(RectInside(r.fxModeArea, r.fxIdentityBay));
+  CHECK(RectsDisjoint(r.fxMotifRect, r.fxTitleRect));
+  CHECK(RectsDisjoint(r.fxMotifRect, r.fxPowerBtn));
+  CHECK(RectsDisjoint(r.fxTitleRect, r.fxPowerBtn));
+  CHECK(RectsDisjoint(r.fxMotifRect, r.fxModeArea));
+  CHECK(RectsDisjoint(r.fxPowerBtn, r.fxModeArea));
+
+  // Verify every effect's console mode pills AND every real drawer configuration.
+  struct DrawerSpec
+  {
+    RackUnit unit;
+    int knobs;
+    bool hasSub;
+    const char* name;
+  };
+  const std::vector<DrawerSpec> specs = {
+    {RackUnit::Pitch, 3, true, "Pitch Transpose"},
+    {RackUnit::Pitch, 4, true, "Pitch Octaver"},
+    {RackUnit::Comp, 4, false, "Comp"},
+    {RackUnit::Nam1, 6, false, "NAM 1"},
+    {RackUnit::Nam2, 6, false, "NAM 2"},
+    {RackUnit::Chorus, 5, false, "Chorus"},
+    {RackUnit::Delay, 5, true, "Delay Digital/Analog/Reverse"},
+    {RackUnit::Reverb, 4, false, "Reverb Hall/Plate"},
+    {RackUnit::Reverb, 5, true, "Reverb Oktaverb"},
+    {RackUnit::Tremolo, 4, true, "Tremolo Optical/Bias"},
+    {RackUnit::Tremolo, 5, true, "Tremolo Harmonic"},
+  };
 
   for (int uIdx = 0; uIdx < kRackUnitCount; ++uIdx)
   {
     const auto u = static_cast<RackUnit>(uIdx);
-    const auto g = ComputeBuildBGeometry(canvas, u);
-    const auto& r = g.rack;
-
-    CHECK(RectInside(r.preHeader, r.bounds));
-    CHECK(RectInside(r.postHeader, r.bounds));
-    CHECK(RectInside(r.expandedDrawerRect, r.bounds));
-    CHECK(r.expandedDrawerRect.H() >= 140.f);
-
-    for (int i = 0; i < kRackUnitCount; ++i)
+    const int modes = RackUnitModeCount(u);
+    for (int m = 0; m < modes; ++m)
     {
-      CHECK(RectInside(r.unitRects[static_cast<size_t>(i)], r.bounds));
-      if (i > 0)
-        CHECK(RectsDisjoint(r.unitRects[static_cast<size_t>(i - 1)], r.unitRects[static_cast<size_t>(i)]));
-      const int modes = RackUnitModeCount(static_cast<RackUnit>(i));
-      for (int m = 0; m < modes; ++m)
+      const Rect pill = r.ConsoleModePillRect(u, m);
+      CHECK(RectInside(pill, r.fxModeArea));
+      CHECK(pill.W() >= 46.f);
+      CHECK(std::string(RackUnitModeShortLabel(u, m)).size() >= 3);
+      CHECK(std::string(RackUnitModeFullLabel(u, m)).size() >= 4);
+      if (m > 0)
+        CHECK(RectsDisjoint(r.ConsoleModePillRect(u, m - 1), pill));
+    }
+  }
+
+  for (const auto& sp : specs)
+  {
+    const auto s = ComputeDrawerSlots(r.fxKnobDeck, sp.knobs, sp.hasSub);
+    CHECK(s.knobCount == sp.knobs);
+    for (int k = 0; k < sp.knobs; ++k)
+    {
+      CHECK_MESSAGE(RectInside(s.labelRects[static_cast<size_t>(k)], r.fxKnobDeck), sp.name << " lbl " << k);
+      CHECK_MESSAGE(RectInside(s.knobRects[static_cast<size_t>(k)], r.fxKnobDeck), sp.name << " knob " << k);
+      CHECK_MESSAGE(RectInside(s.valueRects[static_cast<size_t>(k)], r.fxKnobDeck), sp.name << " val " << k);
+      CHECK(RectsDisjoint(s.labelRects[static_cast<size_t>(k)], s.knobRects[static_cast<size_t>(k)]));
+      CHECK(RectsDisjoint(s.knobRects[static_cast<size_t>(k)], s.valueRects[static_cast<size_t>(k)]));
+      if (k > 0)
       {
-        const Rect pill = r.ModePillRect(static_cast<RackUnit>(i), m);
-        CHECK(RectInside(pill, r.headerRects[static_cast<size_t>(i)]));
-        if (m > 0)
-          CHECK(RectsDisjoint(r.ModePillRect(static_cast<RackUnit>(i), m - 1), pill));
+        CHECK(RectsDisjoint(s.knobRects[static_cast<size_t>(k - 1)], s.knobRects[static_cast<size_t>(k)]));
+        CHECK(RectsDisjoint(s.valueRects[static_cast<size_t>(k - 1)], s.valueRects[static_cast<size_t>(k)]));
       }
     }
-
-    for (int count : {3, 4, 5, 6})
+    if (sp.hasSub)
     {
-      for (bool hasSub : {false, true})
+      CHECK(RectInside(s.subPillRect, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleLeftSwitch, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleLeftLabel, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleRightSwitch, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleRightLabel, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleSingleSwitch, r.fxKnobDeck));
+      CHECK(RectInside(s.subToggleSingleLabel, r.fxKnobDeck));
+      CHECK(RectsDisjoint(s.valueRects[0], s.subPillRect));
+      CHECK(RectsDisjoint(s.valueRects[0], s.subToggleLeftSwitch));
+      CHECK(RectsDisjoint(s.subToggleLeftSwitch, s.subToggleLeftLabel));
+      CHECK(RectsDisjoint(s.subToggleLeftLabel, s.subToggleRightSwitch));
+      CHECK(RectsDisjoint(s.subToggleRightSwitch, s.subToggleRightLabel));
+      CHECK(RectsDisjoint(s.subToggleSingleSwitch, s.subToggleSingleLabel));
+    }
+  }
+}
+
+TEST_CASE("Entry B Full Rig Sheet lays out all 8 effects, mode pills, and 48 parameter cells cleanly")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto a = ComputeBuildBGeometry(canvas).atlas;
+
+  CHECK(RectInside(a.sheetHeader, a.stageBounds));
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto u = static_cast<RackUnit>(i);
+    const auto& sc = a.sheetCards[static_cast<size_t>(i)];
+    CHECK(RectInside(sc.card, a.stageBounds));
+    CHECK(RectsDisjoint(a.sheetHeader, sc.card));
+    CHECK(RectInside(sc.header, sc.card));
+    CHECK(RectInside(sc.bypass, sc.header));
+    CHECK(RectInside(sc.title, sc.header));
+    CHECK(RectInside(sc.modeArea, sc.header));
+    CHECK(RectsDisjoint(sc.bypass, sc.title));
+    CHECK(RectsDisjoint(sc.title, sc.modeArea));
+
+    const int modes = RackUnitModeCount(u);
+    for (int m = 0; m < modes; ++m)
+    {
+      const Rect pill = sc.ModePill(u, m);
+      CHECK(RectInside(pill, sc.modeArea));
+      if (m > 0)
+        CHECK(RectsDisjoint(sc.ModePill(u, m - 1), pill));
+    }
+
+    for (int p = 0; p < 6; ++p)
+    {
+      const Rect cell = sc.paramCells[static_cast<size_t>(p)];
+      CHECK(RectInside(cell, sc.card));
+      CHECK(RectsDisjoint(sc.header, cell));
+      CHECK(cell.W() >= 84.f);
+      CHECK(cell.H() >= 26.f);
+      for (int q = p + 1; q < 6; ++q)
+        CHECK(RectsDisjoint(cell, sc.paramCells[static_cast<size_t>(q)]));
+    }
+
+    for (int j = i + 1; j < kRackUnitCount; ++j)
+      CHECK(RectsDisjoint(sc.card, a.sheetCards[static_cast<size_t>(j)].card));
+  }
+
+  // Row 0 = PRE (0..3), Row 1 = POST (4..7).
+  for (int col = 0; col < 4; ++col)
+    CHECK(a.sheetCards[static_cast<size_t>(col)].card.B < a.sheetCards[static_cast<size_t>(col + 4)].card.T);
+}
+
+TEST_CASE("Entry B Custom Amp Vault 2-column grid handles 0, 1, 14, and 50 custom amps cleanly")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto a = ComputeBuildBGeometry(canvas).atlas;
+
+  CHECK(RectInside(a.vaultHeader, a.mapRect));
+  CHECK(RectInside(a.vaultAddBtn, a.vaultHeader));
+  CHECK(RectInside(a.vaultList, a.mapRect));
+  CHECK(RectsDisjoint(a.vaultHeader, a.vaultList));
+
+  const int visibleRows = static_cast<int>(std::floor(a.vaultList.H() / AtlasGeometry::kVaultRowH));
+  const int visibleCards = visibleRows * AtlasGeometry::kVaultCols;
+  CHECK(visibleCards >= 12); // spacious 2-column gallery (vs Round 3's cramped 7-row tray)
+
+  for (int count : {0, 1, 12, 14, 50})
+  {
+    const int totalRows = (count + AtlasGeometry::kVaultCols - 1) / AtlasGeometry::kVaultCols;
+    const float contentH = static_cast<float>(totalRows) * AtlasGeometry::kVaultRowH;
+    const float maxScroll = std::max(0.f, contentH - a.vaultList.H());
+    if (count <= visibleCards)
+      CHECK(maxScroll == doctest::Approx(0.f));
+    else
+      CHECK(maxScroll > 0.f);
+
+    const float listW = a.vaultList.W() - (maxScroll > 0.f ? 10.f : 0.f);
+    const float colGap = 6.f;
+    const float colW = (listW - colGap) * 0.5f;
+    CHECK(colW >= 220.f);
+
+    for (float scroll : {0.f, maxScroll * 0.5f, maxScroll})
+    {
+      for (int i = 0; i < count; ++i)
       {
-        const auto s = ComputeDrawerSlots(r.expandedDrawerRect, count, hasSub);
-        for (int k = 0; k < count; ++k)
-        {
-          CHECK(RectInside(s.labelRects[static_cast<size_t>(k)], r.expandedDrawerRect));
-          CHECK(RectInside(s.knobRects[static_cast<size_t>(k)], r.expandedDrawerRect));
-          CHECK(RectInside(s.valueRects[static_cast<size_t>(k)], r.expandedDrawerRect));
-          if (k > 0)
-            CHECK(RectsDisjoint(s.knobRects[static_cast<size_t>(k - 1)], s.knobRects[static_cast<size_t>(k)]));
-        }
-        if (hasSub)
-        {
-          CHECK(RectInside(s.subPillRect, r.expandedDrawerRect));
-          CHECK(RectInside(s.subToggleLeftSwitch, r.expandedDrawerRect));
-          CHECK(RectInside(s.subToggleRightLabel, r.expandedDrawerRect));
-          CHECK(RectsDisjoint(s.valueRects[0], s.subToggleLeftSwitch));
-          CHECK(RectsDisjoint(s.subToggleLeftLabel, s.subToggleRightSwitch));
-        }
+        const int row = i / AtlasGeometry::kVaultCols;
+        const int col = i % AtlasGeometry::kVaultCols;
+        const float cx = a.vaultList.L + static_cast<float>(col) * (colW + colGap);
+        const float cy = a.vaultList.T + static_cast<float>(row) * AtlasGeometry::kVaultRowH - scroll;
+        const Rect card{cx, cy, cx + colW, cy + AtlasGeometry::kVaultRowH - 3.f};
+        const Rect thumb{card.L + 4.f, card.MH() - 12.f, card.L + 28.f, card.MH() + 12.f};
+        const Rect pen{card.R - 44.f, card.T + 4.f, card.R - 25.f, card.B - 4.f};
+        const Rect bin{card.R - 23.f, card.T + 4.f, card.R - 4.f, card.B - 4.f};
+        const Rect nameRect{thumb.R + 6.f, card.T + 2.f, pen.L - 4.f, card.B - 2.f};
+        CHECK(RectInside(thumb, card));
+        CHECK(RectInside(nameRect, card));
+        CHECK(RectInside(pen, card));
+        CHECK(RectInside(bin, card));
+        CHECK(RectsDisjoint(thumb, nameRect));
+        CHECK(RectsDisjoint(nameRect, pen));
+        CHECK(RectsDisjoint(pen, bin));
+        CHECK(nameRect.W() >= 140.f);
+        CHECK(pen.W() >= 18.f);
+        CHECK(bin.W() >= 18.f);
       }
     }
   }
 }
 
-TEST_CASE("Entry B CompareHistory strictly tracks current <-> previous, prevents duplicate pins, and unpins cleanly")
+TEST_CASE("Entry B typography audit enforces >= 10.0 pt font size across all Round 4 UI controls")
+{
+  const std::vector<const char*> files = {"VoLumBuildBChrome.h", "VoLumLiveRackControl.h", "VoLumSonicAtlasControl.h"};
+
+  int totalChecked = 0;
+  for (const char* name : files)
+  {
+    const std::string src = ReadBuildBSource(name);
+    const auto sizes = ExtractFontSizes(src);
+    CHECK_MESSAGE(!sizes.empty(), "Expected font declarations in " << name);
+    for (const auto& [line, sz] : sizes)
+    {
+      ++totalChecked;
+      CHECK_MESSAGE(sz >= volum::build_b::kMinFontPt, name << ":" << line << " has font size " << sz << " pt (< "
+                                                           << volum::build_b::kMinFontPt << " pt)");
+    }
+  }
+  CHECK(totalChecked >= 40);
+}
+
+TEST_CASE("Entry B CompareHistory full state machine: neutral start, strict A/B, pins, unpin, Factory<->Custom, delete")
 {
   using namespace volum::build_b;
   CompareHistory h;
 
-  // Fresh startup: no ghost unvisited amp!
+  // Fresh startup: no ghost unvisited amp.
   h.OnAmpInitialized(AmpRef::Factory(14)); // THC Sunset
   CHECK_FALSE(h.CanCompare(AmpRef::Factory(14)));
   CHECK(h.ToggleTarget(AmpRef::Factory(14)) == AmpRef::Factory(14));
 
-  // Exact peer sequence: Sunset -> SLO -> A/B (Sunset) -> JVM -> A/B MUST return Sunset (not SLO!)
+  // Strict sequence: Sunset -> SLO -> A/B (Sunset) -> JVM -> A/B MUST return Sunset.
   h.OnAmpSelected(AmpRef::Factory(13)); // SLO100
   CHECK(h.CanCompare(AmpRef::Factory(13)));
   CHECK(h.ToggleTarget(AmpRef::Factory(13)) == AmpRef::Factory(14));
@@ -296,18 +691,24 @@ TEST_CASE("Entry B CompareHistory strictly tracks current <-> previous, prevents
   CHECK(h.ToggleTarget(AmpRef::Factory(14)) == AmpRef::Factory(13));
 
   h.OnAmpSelected(AmpRef::Factory(9)); // JVM
-  CHECK(h.ToggleTarget(AmpRef::Factory(9)) == AmpRef::Factory(14)); // MUST be Sunset!
+  CHECK(h.ToggleTarget(AmpRef::Factory(9)) == AmpRef::Factory(14));
 
-  // Seamless Factory <-> Custom A/B without pins
+  // Seamless Factory <-> Custom A/B without pins.
   h.OnAmpSelected(AmpRef::Custom("amp_77"));
   CHECK(h.ToggleTarget(AmpRef::Custom("amp_77")) == AmpRef::Factory(9));
   h.OnAmpSelected(AmpRef::Factory(9));
   CHECK(h.ToggleTarget(AmpRef::Factory(9)) == AmpRef::Custom("amp_77"));
 
-  // Duplicate pin prevention: pinning Sunset to B, then pinning Sunset to A clears B (never A == B).
+  // Single pin A compares against current live amp when different.
+  h.PinSlot(true, AmpRef::Factory(3)); // Pin A = Diezel Herbert
+  CHECK(h.IsPinnedA(AmpRef::Factory(3)));
+  CHECK(h.ToggleTarget(AmpRef::Factory(9)) == AmpRef::Factory(3));
+  h.OnAmpSelected(AmpRef::Factory(3)); // switches from Factory(9) -> Factory(3), setting previous = Factory(9)
+  CHECK(h.ToggleTarget(AmpRef::Factory(3)) == AmpRef::Factory(9)); // falls back to recent when already on Pin A
+
+  // Duplicate pin prevention: pinning Sunset to B, then Sunset to A clears B (never A == B).
   h.PinSlot(false, AmpRef::Factory(14));
   CHECK(h.IsPinnedB(AmpRef::Factory(14)));
-  CHECK_FALSE(h.hasPinA);
   h.PinSlot(true, AmpRef::Factory(14));
   CHECK(h.IsPinnedA(AmpRef::Factory(14)));
   CHECK_FALSE(h.hasPinB);
@@ -327,70 +728,280 @@ TEST_CASE("Entry B CompareHistory strictly tracks current <-> previous, prevents
   h.PinSlot(false, AmpRef::Custom("amp_42"));
   CHECK_FALSE(h.hasPinB);
   CHECK_FALSE(h.AnyPinned());
-  CHECK(h.ToggleTarget(AmpRef::Factory(3)) == AmpRef::Factory(9)); // recent history still intact!
+  CHECK(h.ToggleTarget(AmpRef::Factory(3)) == AmpRef::Factory(9));
 
-  // Deleting a pinned custom amp clears its pin cleanly without leaving a dangling id.
+  // Deleting a pinned or historical custom amp clears dangling references cleanly.
   h.PinSlot(false, AmpRef::Custom("amp_99"));
+  h.OnAmpSelected(AmpRef::Custom("amp_99"));
+  h.OnAmpSelected(AmpRef::Factory(0));
   CHECK(h.hasPinB);
   h.OnCustomDeleted("amp_99");
   CHECK_FALSE(h.hasPinB);
+  CHECK_FALSE(h.hasPrevious);
 }
 
-TEST_CASE("Entry B preset bar protects (unsaved) suffix on long preset names")
+TEST_CASE("Entry B preset bar and long names truncate safely while protecting (unsaved)")
 {
-  // Pure fitting simulation: 6px per char, 160px total width, "  (unsaved)" takes 66px -> 94px for name.
   auto measure = [](const char* s) { return static_cast<float>(std::string(s ? s : "").size()) * 6.f; };
   const char* suffix = "  (unsaved)";
   const float maxW = 160.f;
   const float availBase = std::max(0.f, maxW - measure(suffix));
-  const std::string longName = "Very Long Custom Preset Name That Never Stops Going";
+  const std::string longName = "Very Long Custom Preset Name That Never Stops Going On Forever";
   const std::string result = volum::textfit::Fit(longName.c_str(), availBase, measure) + suffix;
   CHECK(result.size() >= std::string(suffix).size());
   CHECK(result.rfind(suffix) == result.size() - std::string(suffix).size());
+  CHECK(measure(result.c_str()) <= maxW + 6.f);
+
+  // Also test long custom amp, IR, and pedal names fit cleanly into Vault / Chip widths.
+  const std::string longCustom = "My_Ultra_Boutique_High_Gain_Custom_Capture_Rev_42_Studio_Master";
+  const std::string fittedVault = volum::textfit::Fit(longCustom.c_str(), 140.f, measure);
+  const std::string fittedChip = volum::textfit::Fit(longCustom.c_str(), 72.f, measure);
+  CHECK(measure(fittedVault.c_str()) <= 140.f + 0.1f);
+  CHECK(measure(fittedChip.c_str()) <= 72.f + 0.1f);
+  CHECK(fittedVault.size() < longCustom.size());
+  CHECK(fittedChip.size() < fittedVault.size());
 
   const std::string barSrc = ReadBuildBSource("VoLumPresetBar.h");
   CHECK(barSrc.find("kUnsavedSuffix") != std::string::npos);
   CHECK(barSrc.find("availBaseW") != std::string::npos);
 }
 
-TEST_CASE("Entry B wiring enforces SUPPORT routing, honest rail, labeled axes, PAN labels, and zero idle repaints")
+TEST_CASE("Entry B Round 4 invariants: layer caching, zero idle repaints, 38-param Rig Sheet, SUPPORT routing")
 {
-  // Zero idle repaint equality gates
-  const std::string rack = ReadBuildBSource("VoLumLiveRackControl.h");
-  CHECK(rack.find("if (mSnap == snap)\n      return;") != std::string::npos);
-
-  const std::string atlas = ReadBuildBSource("VoLumSonicAtlasControl.h");
-  CHECK(atlas.find("if (mSnap == snap)\n      return;") != std::string::npos);
-  CHECK(atlas.find("\"MODERN / TIGHT\"") != std::string::npos);
-  CHECK(atlas.find("\"VINTAGE / WARM\"") != std::string::npos);
-  CHECK(atlas.find("\"HIGH GAIN\"") != std::string::npos);
-
   const std::string chrome = ReadBuildBSource("VoLumBuildBChrome.h");
-  CHECK(chrome.find("if (mAtlasOpen == open)\n      return;") != std::string::npos);
+  const std::string rack = ReadBuildBSource("VoLumLiveRackControl.h");
+  const std::string atlas = ReadBuildBSource("VoLumSonicAtlasControl.h");
+  const std::string runtime = ReadBuildBSource("VoLumBuildBRuntime.inc.cpp");
+  const std::string buildLayout = ReadBuildBSource("VoLumLayoutBuild.inc.cpp");
+  const std::string hero = ReadBuildBSource("VoLumHero.h");
+  const std::string playRt = ReadBuildBSource("VoLumPlayRuntime.inc.cpp");
+  const std::string unserialize = ReadBuildBSource("Unserialization.cpp");
+
+  // 1. NanoVG static layer caching + OnResize/OnRescale invalidation across all heavy controls.
+  CHECK(chrome.find("StartLayer(") != std::string::npos);
+  CHECK(chrome.find("EndLayer()") != std::string::npos);
+  CHECK(chrome.find("DrawLayer(") != std::string::npos);
+  CHECK(chrome.find("OnRescale()") != std::string::npos);
+
+  CHECK(rack.find("StartLayer(") != std::string::npos);
+  CHECK(rack.find("EndLayer()") != std::string::npos);
+  CHECK(rack.find("DrawFittedLayer(") != std::string::npos);
+  CHECK(rack.find("mLargeMotifLayers") != std::string::npos);
+
+  CHECK(atlas.find("StartLayer(") != std::string::npos);
+  CHECK(atlas.find("EndLayer()") != std::string::npos);
+  CHECK(atlas.find("DrawFittedLayer(") != std::string::npos);
+  CHECK(atlas.find("mMapBaseLayer") != std::string::npos);
+  CHECK(atlas.find("mCustomArtLayers") != std::string::npos);
+
+  // 2. Zero idle repaint equality gates on every stateful control.
+  CHECK(rack.find("if (mSnap == snap)\n      return;") != std::string::npos);
+  CHECK(atlas.find("if (mSnap == snap)\n      return;") != std::string::npos);
+  CHECK(chrome.find("if (mMode == mode && mCustomCount == customCount)\n      return;") != std::string::npos);
   CHECK(chrome.find("if (mCanCompare == canCompare && mTargetName == targetName && mTooltipText == tooltip")
         != std::string::npos);
-  CHECK(chrome.find("if (mActiveFactoryIdx == activeFactoryIdx && mIsCustomActive == isCustomActive")
-        != std::string::npos);
-  // Signal rail lights PRE/POST strictly on mPreCount > 0 / mPostCount > 0, never on open drawer alone.
-  CHECK(chrome.find("drawFlowBadge(mFlowPre, preBuf, mPreCount > 0,") != std::string::npos);
-  CHECK(chrome.find("drawFlowBadge(mFlowPost, postBuf, mPostCount > 0,") != std::string::npos);
+  CHECK(chrome.find("if (mSnap == snap)\n      return;") != std::string::npos);
+  CHECK(chrome.find("if (mPreCount == preCount && mPostCount == postCount") != std::string::npos);
 
-  // SUPPORT-focused amp routing for Gain Compass, Sonic Atlas, and Up/Down arrows.
-  const std::string buildLayout = ReadBuildBSource("VoLumLayoutBuild.inc.cpp");
-  CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(ampIdx)") != std::string::npos);
+  // 3. Honest PRE/POST Signal Rail and armed-empty NAM exclusion.
+  CHECK(chrome.find("drawFlowPill(mFlowPre, preBuf, mPreCount > 0,") != std::string::npos);
+  CHECK(chrome.find("drawFlowPill(mFlowPost, postBuf, mPostCount > 0,") != std::string::npos);
+  CHECK(runtime.find("RackUnitHasCapturePicker(ru) ? (st.active && st.captureLoaded) : st.active")
+        != std::string::npos);
+
+  // 4. Full 38-parameter Rig Sheet population (including every secondary parameter).
+  CHECK(runtime.find("sheetParams") != std::string::npos);
+  CHECK(runtime.find("\"ATTACK\"") != std::string::npos);
+  CHECK(runtime.find("\"RELEASE\"") != std::string::npos);
+  CHECK(runtime.find("\"MID Hz\"") != std::string::npos);
+  CHECK(runtime.find("\"PRE-DLY\"") != std::string::npos);
+  CHECK(runtime.find("\"X-OVER\"") != std::string::npos);
+  CHECK(runtime.find("\"GRIT\"") != std::string::npos);
+  CHECK(runtime.find("\"WEAR\"") != std::string::npos);
+  CHECK(runtime.find("\"BLOOM\"") != std::string::npos);
+
+  // 5. Atlas labeled axes, Dual Amp PAN labels, SUPPORT routing, unpin, & boot/DAW history reset.
+  CHECK(atlas.find("\"TIGHT & MODERN HI-GAIN\"") != std::string::npos);
+  CHECK(atlas.find("\"CRUNCH & VINTAGE ROAR\"") != std::string::npos);
+  CHECK(atlas.find("\"HIGH GAIN\"") != std::string::npos);
   CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(factoryIdx)") != std::string::npos);
   CHECK(buildLayout.find("_VolumSelectCustomAmpForFocusedLane(customIdx)") != std::string::npos);
   CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(newPos)") != std::string::npos);
-
-  // Dual Amp PAN micro-label in Hero DrawLane.
-  const std::string hero = ReadBuildBSource("VoLumHero.h");
+  CHECK(buildLayout.find("kCtrlTagVoLumAmpDossier") != std::string::npos);
   CHECK(hero.find("\"PAN\"") != std::string::npos);
-
-  // Fresh standalone boot PLAY-slot-0 recall & DAW chunk restore reset A/B history cleanly.
-  const std::string playRt = ReadBuildBSource("VoLumPlayRuntime.inc.cpp");
-  const std::string unserialize = ReadBuildBSource("Unserialization.cpp");
   CHECK(playRt.find("mVolumBootPlayRecallPending") != std::string::npos);
   CHECK(unserialize.find("mVolumCompareHistory.OnAmpInitialized(_VolumCurrentAmpRef());") != std::string::npos);
-  CHECK(atlas.find("\"UNPIN A\"") != std::string::npos);
-  CHECK(atlas.find("\"UNPIN B\"") != std::string::npos);
+  CHECK(chrome.find("\"A PIN\"") != std::string::npos);
+  CHECK(chrome.find("\"B PIN\"") != std::string::npos);
+}
+
+TEST_CASE("Entry B hit-test accuracy across Stage Switcher, 15 Atlas jewels, Signal Board, Rig Sheet, and Dossier")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto g = ComputeBuildBGeometry(canvas, RackUnit::Delay);
+
+  // 1. Header Stage Switcher: each segment center hits ONLY itself.
+  const std::array<Rect, 3> pivots = {g.pivotAtlas, g.pivotRigSheet, g.pivotVault};
+  for (size_t i = 0; i < pivots.size(); ++i)
+  {
+    const float x = pivots[i].MW();
+    const float y = pivots[i].MH();
+    for (size_t j = 0; j < pivots.size(); ++j)
+      CHECK(pivots[j].Contains(x, y) == (i == j));
+  }
+
+  // 2. All 15 Atlas jewels: center of jewel i hits ONLY jewel i.
+  for (int i = 0; i < volum::kAmpCount; ++i)
+  {
+    const float x = g.atlas.jewelRects[static_cast<size_t>(i)].MW();
+    const float y = g.atlas.jewelRects[static_cast<size_t>(i)].MH();
+    for (int j = 0; j < volum::kAmpCount; ++j)
+      CHECK(g.atlas.jewelRects[static_cast<size_t>(j)].Contains(x, y) == (i == j));
+  }
+
+  // 3. Stationary Signal Board: bypass, modeChip, fader, and AMP bridge hit unambiguously.
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto idx = static_cast<size_t>(i);
+    const std::array<Rect, 3> subs = {g.rack.bypassRects[idx], g.rack.modeChipRects[idx], g.rack.faderRects[idx]};
+    for (size_t s = 0; s < subs.size(); ++s)
+    {
+      const float x = subs[s].MW();
+      const float y = subs[s].MH();
+      CHECK(g.rack.unitRects[idx].Contains(x, y));
+      CHECK_FALSE(g.rack.ampTileRect.Contains(x, y));
+      for (size_t t = 0; t < subs.size(); ++t)
+        CHECK(subs[t].Contains(x, y) == (s == t));
+      for (int j = 0; j < kRackUnitCount; ++j)
+        if (j != i)
+          CHECK_FALSE(g.rack.unitRects[static_cast<size_t>(j)].Contains(x, y));
+    }
+  }
+  {
+    const float ax = g.rack.ampTileRect.MW();
+    const float ay = g.rack.ampTileRect.MH();
+    CHECK(g.rack.ampTileRect.Contains(ax, ay));
+    for (int i = 0; i < kRackUnitCount; ++i)
+      CHECK_FALSE(g.rack.unitRects[static_cast<size_t>(i)].Contains(ax, ay));
+  }
+
+  // 4. Dossier buttons: Pin A, Pin B, Vault, + NEW, and Dual lane toggle never collide.
+  const std::array<Rect, 5> dBtns = {g.atlas.dossierPinA, g.atlas.dossierPinB, g.atlas.dossierVaultBtn,
+                                     g.atlas.dossierNewBtn, g.atlas.dossierLaneToggle};
+  for (size_t i = 0; i < dBtns.size(); ++i)
+  {
+    const float x = dBtns[i].MW();
+    const float y = dBtns[i].MH();
+    for (size_t j = 0; j < dBtns.size(); ++j)
+      CHECK(dBtns[j].Contains(x, y) == (i == j));
+  }
+
+  // 5. Full Rig Sheet: all 8 card bypasses & mode pills hit unambiguously.
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto u = static_cast<RackUnit>(i);
+    const auto& sc = g.atlas.sheetCards[static_cast<size_t>(i)];
+    CHECK(sc.card.Contains(sc.bypass.MW(), sc.bypass.MH()));
+    const int modes = RackUnitModeCount(u);
+    for (int m = 0; m < modes; ++m)
+    {
+      const Rect p = sc.ModePill(u, m);
+      for (int k = 0; k < modes; ++k)
+        CHECK(sc.ModePill(u, k).Contains(p.MW(), p.MH()) == (m == k));
+    }
+  }
+}
+
+TEST_CASE("Entry B StageMode, RackUnit partitioning, and DSP mode count metadata are exact")
+{
+  using namespace volum::build_b;
+  CHECK(IsValidStageMode(StageMode::Atlas));
+  CHECK(IsValidStageMode(StageMode::RigSheet));
+  CHECK(IsValidStageMode(StageMode::Vault));
+  CHECK_FALSE(IsValidStageMode(StageMode::Count));
+  CHECK_FALSE(IsValidStageMode(static_cast<StageMode>(-1)));
+
+  CHECK_FALSE(IsValidRackUnit(RackUnit::None));
+  CHECK(std::string(RackUnitName(RackUnit::None)).empty());
+
+  int preCount = 0;
+  int postCount = 0;
+  int captureCount = 0;
+  for (int i = 0; i < kRackUnitCount; ++i)
+  {
+    const auto u = static_cast<RackUnit>(i);
+    CHECK(IsValidRackUnit(u));
+    CHECK(std::string(RackUnitName(u)).size() >= 4);
+    CHECK(IsPreUnit(u) != IsPostUnit(u));
+    if (IsPreUnit(u))
+      ++preCount;
+    if (IsPostUnit(u))
+      ++postCount;
+    if (RackUnitHasCapturePicker(u))
+      ++captureCount;
+  }
+  CHECK(preCount == 4);
+  CHECK(postCount == 4);
+  CHECK(captureCount == 2);
+
+  CHECK(RackUnitModeCount(RackUnit::Pitch) == 2);
+  CHECK(RackUnitModeCount(RackUnit::Comp) == 0);
+  CHECK(RackUnitModeCount(RackUnit::Nam1) == 0);
+  CHECK(RackUnitModeCount(RackUnit::Nam2) == 0);
+  CHECK(RackUnitModeCount(RackUnit::Chorus) == 4);
+  CHECK(RackUnitModeCount(RackUnit::Delay) == 3);
+  CHECK(RackUnitModeCount(RackUnit::Reverb) == 3);
+  CHECK(RackUnitModeCount(RackUnit::Tremolo) == 3);
+}
+
+TEST_CASE("Entry B keyboard navigation and exact-entry wiring stay intact across Round 4 sections")
+{
+  const std::string kb = ReadBuildBSource("VoLumKeyboard.inc.cpp");
+  const std::string buildLayout = ReadBuildBSource("VoLumLayoutBuild.inc.cpp");
+
+  CHECK(kb.find("key.VK == '1'") != std::string::npos);
+  CHECK(kb.find("key.VK == '2'") != std::string::npos);
+  CHECK(kb.find("key.VK == '3'") != std::string::npos);
+  CHECK(kb.find("mVolumExpandedRackFx = volum::build_b::RackUnit::Comp;") != std::string::npos);
+  CHECK(kb.find("mVolumExpandedRackFx = volum::build_b::RackUnit::None;") != std::string::npos);
+  CHECK(kb.find("_VolumHandleSaveShortcut()") != std::string::npos);
+  CHECK(kb.find("_CycleVoLumKeyboardSpeaker") != std::string::npos);
+  CHECK(kb.find("_CycleVoLumKeyboardTarget") != std::string::npos);
+  CHECK(kb.find("_PromptVoLumKnobExactEntry") != std::string::npos);
+  CHECK(kb.find("exact->StartEntry()") != std::string::npos);
+  CHECK(buildLayout.find("_VolumSelectFactoryAmpForFocusedLane(newPos)") != std::string::npos);
+}
+
+TEST_CASE("Entry B Master Fader Bay preserves drag taper, 0 dB unity detent, and visible stereo meters")
+{
+  using namespace volum::build_b;
+  const Rect canvas{0.f, 0.f, 900.f, 600.f};
+  const auto g = ComputeBuildBGeometry(canvas, RackUnit::None);
+  const volum::master_bay::Rect bay{g.masterFader.L, g.masterFader.T, g.masterFader.R, g.masterFader.B};
+  const auto parts = volum::master_bay::LayoutParts(bay, false);
+
+  // Full +6 .. 0 .. -40 dB (OFF) drag range maps accurately.
+  CHECK(volum::master_bay::YToMasterDb(parts, parts.travelT) == doctest::Approx(6.0));
+  const float unityY = parts.travelT + 0.22f * (parts.travelB - parts.travelT);
+  CHECK(volum::master_bay::YToMasterDb(parts, unityY) == doctest::Approx(0.0));
+  CHECK(volum::master_bay::YToMasterDb(parts, parts.travelB) == doctest::Approx(-40.0));
+
+  // Uncovered stereo meter channel below unity cap and above OFF cap stays generous.
+  const auto unityCap = volum::master_bay::CapRectForDb(parts, 0.0);
+  const auto offCap = volum::master_bay::CapRectForDb(parts, -40.0);
+  CHECK(parts.slot.B - unityCap.B >= 55.f);
+  CHECK(offCap.T - parts.slot.T >= 65.f);
+  CHECK(parts.mute.W() >= 56.f);
+  CHECK(parts.mute.H() >= 14.f);
+}
+
+TEST_CASE("Entry B AMP CORE speaker summary matches VoLumAmpeteCatalog speaker order")
+{
+  const std::string runtime = ReadBuildBSource("VoLumBuildBRuntime.inc.cpp");
+  CHECK(runtime.find("kSpkShort[4] = {\"No Cab\", \"G12\", \"G65\", \"V30\"}") != std::string::npos);
+  CHECK(std::string(volum::kSpeakerPrefixes[0]) == "AMP");
+  CHECK(std::string(volum::kSpeakerPrefixes[1]) == "G12");
+  CHECK(std::string(volum::kSpeakerPrefixes[2]) == "G65");
+  CHECK(std::string(volum::kSpeakerPrefixes[3]) == "V30");
 }

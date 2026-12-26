@@ -60,17 +60,86 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   }));
 
   // =========================================================================
-  // 1. LEFT AMP MONOLITH (Live Rack mode)
+  // 1. UPPER CENTERPIECE STAGE (Always-Live 2D Sonic Atlas | Rig Sheet | Vault)
+  //    + LIVE HERO & INTERACTIVE DOSSIER COLUMN
   // =========================================================================
-  pGraphics->AttachControl(new VoLumAmpMonolithPanelControl(
-                             geom.monolith.As<IRECT>(), geom.chCabPanel.As<IRECT>(), geom.ampKnobPanel.As<IRECT>()),
-                           kCtrlTagVoLumAmpPanels);
+  auto toggleRackUnitBypass = [this](volum::build_b::RackUnit unit) {
+    using volum::build_b::RackUnit;
+    int paramIdx = -1;
+    switch (unit)
+    {
+      case RackUnit::Pitch: paramIdx = kPrePitchActive; break;
+      case RackUnit::Comp: paramIdx = kPreCompActive; break;
+      case RackUnit::Nam1: paramIdx = kPreNam1Active; break;
+      case RackUnit::Nam2: paramIdx = kPreNam2Active; break;
+      case RackUnit::Chorus: paramIdx = kChorusActive; break;
+      case RackUnit::Delay: paramIdx = kDelayActive; break;
+      case RackUnit::Reverb: paramIdx = kReverbActive; break;
+      case RackUnit::Tremolo: paramIdx = kTremoloActive; break;
+      default: break;
+    }
+    if (paramIdx < 0)
+      return;
+    const double next = GetParam(paramIdx)->Bool() ? 0.0 : 1.0;
+    BeginInformHostOfParamChangeFromUI(paramIdx);
+    SendParameterValueFromUI(paramIdx, next);
+    EndInformHostOfParamChangeFromUI(paramIdx);
+  };
+
+  auto selectRackUnitMode = [this](volum::build_b::RackUnit u, int modeIdx) {
+    using volum::build_b::RackUnit;
+    int modeParam = -1;
+    switch (u)
+    {
+      case RackUnit::Pitch: modeParam = kPrePitchMode; break;
+      case RackUnit::Chorus: modeParam = kChorusMode; break;
+      case RackUnit::Delay: modeParam = kDelayMode; break;
+      case RackUnit::Reverb: modeParam = kReverbMode; break;
+      case RackUnit::Tremolo: modeParam = kTremoloMode; break;
+      default: break;
+    }
+    if (modeParam < 0)
+      return;
+    const double norm = GetParam(modeParam)->ToNormalized(static_cast<double>(modeIdx));
+    BeginInformHostOfParamChangeFromUI(modeParam);
+    SendParameterValueFromUI(modeParam, norm);
+    EndInformHostOfParamChangeFromUI(modeParam);
+  };
+
+  {
+    VoLumSonicAtlasControl::Callbacks atlasCbs;
+    atlasCbs.onSelectFactory = [this](int factoryIdx) { _VolumSelectFactoryAmpForFocusedLane(factoryIdx); };
+    atlasCbs.onSelectCustom = [this](int customIdx) { _VolumSelectCustomAmpForFocusedLane(customIdx); };
+    atlasCbs.onAddCustom = [this]() { _VolumOpenCustomAmpBuilder(); };
+    atlasCbs.onEditCustom = [this](int customIdx) { _VolumEditCustomAmp(customIdx); };
+    atlasCbs.onDeleteCustom = [this](int customIdx) { _VolumDeleteCustomAmp(customIdx); };
+    atlasCbs.onHoverAmpChanged = [this](const volum::build_b::DossierHoverInfo& hover) {
+      if (auto* pGfx = GetUI())
+        if (auto* dossier = pGfx->GetControlWithTag(kCtrlTagVoLumAmpDossier))
+          dossier->As<VoLumAmpDossierControl>()->SetHoverPreview(hover);
+    };
+    atlasCbs.onToggleFxBypass = toggleRackUnitBypass;
+    atlasCbs.onSelectFxMode = [this, selectRackUnitMode](volum::build_b::RackUnit u, int modeIdx) {
+      selectRackUnitMode(u, modeIdx);
+      _VolumSetExpandedRackFx(u);
+    };
+    atlasCbs.onOpenFxCapture = [this](volum::build_b::RackUnit u, const IRECT& anchor) {
+      const int slot = (u == volum::build_b::RackUnit::Nam1) ? 0 : 1;
+      _VolumShowPreCaptureMenu(slot, anchor);
+    };
+    atlasCbs.onFocusFxUnit = [this](volum::build_b::RackUnit u) { _VolumSetExpandedRackFx(u); };
+    atlasCbs.onCloseRigSheet = [this]() { _VolumSetBuildStageMode(volum::build_b::StageMode::Atlas); };
+
+    pGraphics->AttachControl(
+      new VoLumSonicAtlasControl(geom.atlas.stageBounds.As<IRECT>(), std::move(atlasCbs)), kCtrlTagVoLumSonicAtlas);
+  }
 
   auto* hero = new VoLumHeroImageControl(
-    geom.hero.As<IRECT>(),
+    geom.atlas.heroRect.As<IRECT>(),
     [this](bool supportFocused) {
       mVolumDualAmpFocusedSupport = supportFocused;
       _VolumClampSupportFocus();
+      mVolumExpandedRackFx = volum::build_b::RackUnit::None;
       mVolumExpandedSection = EVoLumSection::AMP;
       mVolumFocusedEffect = EVoLumEffectFocus::AMP;
       _VolumApplyFocusedLaneCabs();
@@ -82,7 +151,18 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
         _VolumShowSupportAmpMenu(anchor);
     },
     [this]() {
-      _VolumUserToggleParam(kDualAmpActive);
+      const bool next = _VolumUserToggleParam(kDualAmpActive);
+      if (next && !_VolumHasSupportAmp())
+      {
+        mVolumAtlasPickingSupport = true;
+        if (mVolumBuildStageMode == volum::build_b::StageMode::RigSheet)
+          mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
+      }
+      else if (!next)
+      {
+        mVolumAtlasPickingSupport = false;
+      }
+      _UpdateVoLumLayout();
       _UpdateVoLumKeyboardFocusHint();
     },
     [this]() { _VolumHideSupportAmpMenu(); },
@@ -113,13 +193,60 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
                              }),
                            -1, "SUPPORT_POLARITY_TOGGLE");
 
-  // Amp Identity Strip beneath the hero (Name + Voice/Dual tag + ATLAS button)
-  pGraphics->AttachControl(
-    new VoLumAmpIdentityControl(geom.identityBar.As<IRECT>(), [this]() { _VolumSetBuildAtlasOpen(true); }),
-    kCtrlTagVoLumAmpIdentity);
+  // Live Interactive Amp Dossier & 5-Pip Gain/Voice Band under Hero
+  {
+    const IRECT dossierSpan(
+      geom.atlas.dossierRect.L, geom.atlas.dualBlendRect.T, geom.atlas.dossierRect.R, geom.atlas.dossierRect.B);
+    VoLumAmpDossierControl::Callbacks dossierCbs;
+    dossierCbs.onPinAB = [this](
+                           bool isSlotA, const volum::build_b::AmpRef& ref) { _VolumPinCompareSlot(isSlotA, ref); };
+    dossierCbs.onToggleVault = [this]() {
+      const auto next = (mVolumBuildStageMode == volum::build_b::StageMode::Vault) ? volum::build_b::StageMode::Atlas
+                                                                                   : volum::build_b::StageMode::Vault;
+      _VolumSetBuildStageMode(next);
+    };
+    dossierCbs.onAddCustom = [this]() { _VolumOpenCustomAmpBuilder(); };
+    dossierCbs.onSetDualFocus = [this](bool supportFocused) { _VolumSetAtlasDualFocus(supportFocused); };
+    pGraphics->AttachControl(new VoLumAmpDossierControl(dossierSpan, geom.atlas.dualBlendRect.As<IRECT>(),
+                                                        geom.atlas.dossierRect.As<IRECT>(), std::move(dossierCbs)),
+                             kCtrlTagVoLumAmpDossier);
+  }
 
-  // Channel label + 1-click inline channel stepper (MAIN + SUPPORT lanes)
-  pGraphics->AttachControl(new VoLumKnobLabelControl(geom.chLabel.As<IRECT>(), "CH", true), -1, "AMP_MONOLITH_CHROME");
+  // =========================================================================
+  // 2. STATIONARY 9-MODULE SIGNAL BOARD + STATIONARY STUDIO SCULPT CONSOLE
+  // =========================================================================
+  {
+    VoLumLiveRackControl::Callbacks rackCbs;
+    rackCbs.onToggleBypass = toggleRackUnitBypass;
+    rackCbs.onSelectMode = selectRackUnitMode;
+    rackCbs.onOpenCapture = [this](volum::build_b::RackUnit u, const IRECT& anchor) {
+      const int slot = (u == volum::build_b::RackUnit::Nam1) ? 0 : 1;
+      _VolumShowPreCaptureMenu(slot, anchor);
+    };
+    rackCbs.onFocusUnit = [this](volum::build_b::RackUnit u) { _VolumSetExpandedRackFx(u); };
+    rackCbs.onToggleLock = [this](bool isPre) {
+      if (isPre)
+        _VolumSetPreLocked(!mVolumPreLocked);
+      else
+        _VolumSetPostLocked(!mVolumPostLocked);
+      _VolumSyncBuildBControls();
+    };
+    rackCbs.onStoreSection = [this](bool isPre) {
+      if (isPre)
+        _VolumStorePreToCurrentAmp();
+      else
+        _VolumStorePostToCurrentAmp();
+      _VolumSyncBuildBControls();
+    };
+    rackCbs.onDragHeadline = [this](volum::build_b::RackUnit unit, float deltaNorm, int phase) {
+      _VolumAdjustRackHeadlineParam(unit, deltaNorm, phase);
+    };
+    pGraphics->AttachControl(
+      new VoLumLiveRackControl(geom.rack.bounds.As<IRECT>(), geom.rack, std::move(rackCbs)), kCtrlTagVoLumLiveRack);
+  }
+
+  // AMP Sculpt Console controls (sit on top of VoLumLiveRackControl's consoleBounds when AMP focused)
+  pGraphics->AttachControl(new VoLumKnobLabelControl(geom.chLabel.As<IRECT>(), "CH", true), -1, "AMP_CONSOLE_CHROME");
 
   {
     auto* channelStep = new VoLumChannelStepControl(geom.chStepper.As<IRECT>(), [this](int newIdx) {
@@ -135,6 +262,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
         _VolumApplyCustomMainCabs(mVolumCustomMainIdx, false);
         mVolumSettingsDirty = true;
         _VolumMarkPresetDirty();
+        _VolumSyncBuildBControls();
         return;
       }
       mVolumChannelIdx = newIdx;
@@ -164,6 +292,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
         mVolumSupportNeedsLoad.store(true);
         mVolumSettingsDirty = true;
         _VolumMarkPresetDirty();
+        _VolumSyncBuildBControls();
         return;
       }
       GetParam(kSupportChannelIdx)->Set(newIdx);
@@ -177,7 +306,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     pGraphics->AttachControl(supChannelStep, kCtrlTagVoLumSupportChannelStep, "SUPPORT_AMP_KNOBS");
   }
 
-  // Speaker Cabinet + Custom IR row inside the Monolith Ch/Cab card
+  // Speaker Cabinet + Custom IR row inside the AMP Sculpt Console
   pGraphics->AttachControl(
     new VoLumSpeakerRowControl(
       geom.speakerRow.As<IRECT>(),
@@ -207,6 +336,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
           _VolumApplyCustomMainCabs(customLane, supportFocus);
           mVolumSettingsDirty = true;
           _VolumMarkPresetDirty();
+          _VolumSyncBuildBControls();
           return;
         }
         if (GetParam(kDualAmpActive)->Bool() && mVolumDualAmpFocusedSupport)
@@ -226,6 +356,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
           mVolumNeedsLoad.store(true);
         }
         _VolumMarkPresetDirty();
+        _VolumSyncBuildBControls();
       }),
     kCtrlTagVoLumSpeakerRow);
 
@@ -251,12 +382,14 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
 
       const float w = 230.f;
       const auto bounds = pGfx->GetBounds();
-      const float top = anchor.B + 4.f;
-      const float h = std::min(VoLumListMenuControl::MenuHeight(rows.size()), std::max(110.f, bounds.B - top - 8.f));
+      const float menuH = std::min(VoLumListMenuControl::MenuHeight(rows.size()), 220.f);
+      float top = anchor.B + 4.f;
+      if (top + menuH > bounds.B - 8.f)
+        top = std::max(50.f, anchor.T - menuH - 4.f);
       float l = anchor.L;
       if (l + w > bounds.R - 4.f)
         l = bounds.R - 4.f - w;
-      menu->SetMenuRect(IRECT(l, top, l + w, top + h));
+      menu->SetMenuRect(IRECT(l, top, l + w, top + menuH));
       int selectedIr = VoLumListMenuControl::kNone;
       const std::string& laneIrId =
         _VolumSupportFocused() ? _VolumActiveScene().supportActiveIrId : _VolumActiveScene().activeIrId;
@@ -270,8 +403,8 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       menu->Hide(false);
     });
 
-  // 2x3 Amp Knobs inside the Monolith (MAIN + SUPPORT lanes)
-  auto attachMonolithKnob = [&](int slotIdx, const char* label, int paramId, const char* suffix, const char* group) {
+  // 6 Horizontal Studio Console AMP Knobs (MAIN + SUPPORT lanes)
+  auto attachConsoleAmpKnob = [&](int slotIdx, const char* label, int paramId, const char* suffix, const char* group) {
     const size_t s = static_cast<size_t>(slotIdx);
     pGraphics->AttachControl(new VoLumKnobLabelControl(geom.ampKnobLabels[s].As<IRECT>(), label), -1, group);
     auto* knob =
@@ -281,21 +414,21 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     pGraphics->AttachControl(new VoLumParamValueControl(geom.ampKnobValues[s].As<IRECT>(), paramId, suffix), -1, group);
   };
 
-  attachMonolithKnob(0, "INPUT", kInputLevel, "dB", "AMP_KNOBS");
-  attachMonolithKnob(1, "GATE", kNoiseGateThreshold, "dB", "AMP_KNOBS");
-  attachMonolithKnob(2, "BASS", kToneBass, "", "AMP_KNOBS");
-  attachMonolithKnob(3, "MID", kToneMid, "", "AMP_KNOBS");
-  attachMonolithKnob(4, "TREBLE", kToneTreble, "", "AMP_KNOBS");
-  attachMonolithKnob(5, "OUTPUT", kOutputLevel, "dB", "AMP_KNOBS");
+  attachConsoleAmpKnob(0, "INPUT", kInputLevel, "dB", "AMP_KNOBS");
+  attachConsoleAmpKnob(1, "GATE", kNoiseGateThreshold, "dB", "AMP_KNOBS");
+  attachConsoleAmpKnob(2, "BASS", kToneBass, "", "AMP_KNOBS");
+  attachConsoleAmpKnob(3, "MID", kToneMid, "", "AMP_KNOBS");
+  attachConsoleAmpKnob(4, "TREBLE", kToneTreble, "", "AMP_KNOBS");
+  attachConsoleAmpKnob(5, "OUTPUT", kOutputLevel, "dB", "AMP_KNOBS");
 
-  attachMonolithKnob(0, "INPUT", kSupportInputLevel, "dB", "SUPPORT_AMP_KNOBS");
-  attachMonolithKnob(1, "GATE", kSupportNoiseGateThreshold, "dB", "SUPPORT_AMP_KNOBS");
-  attachMonolithKnob(2, "BASS", kSupportToneBass, "", "SUPPORT_AMP_KNOBS");
-  attachMonolithKnob(3, "MID", kSupportToneMid, "", "SUPPORT_AMP_KNOBS");
-  attachMonolithKnob(4, "TREBLE", kSupportToneTreble, "", "SUPPORT_AMP_KNOBS");
-  attachMonolithKnob(5, "OUTPUT", kSupportOutputLevel, "dB", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(0, "INPUT", kSupportInputLevel, "dB", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(1, "GATE", kSupportNoiseGateThreshold, "dB", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(2, "BASS", kSupportToneBass, "", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(3, "MID", kSupportToneMid, "", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(4, "TREBLE", kSupportToneTreble, "", "SUPPORT_AMP_KNOBS");
+  attachConsoleAmpKnob(5, "OUTPUT", kSupportOutputLevel, "dB", "SUPPORT_AMP_KNOBS");
 
-  // MAIN / SUPPORT Noise Gate & EQ switches inside the Monolith
+  // MAIN / SUPPORT Noise Gate & EQ switches inside the AMP Sculpt Console
   pGraphics->AttachControl(new NAMSwitchControl(geom.ampNoiseGateSwitch.As<IRECT>(), kNoiseGateActive, "",
                                                 volumToggleStyle, switchHandleBitmap),
                            kCtrlTagVoLumNoiseGate, "MAIN_LANE_TOGGLES");
@@ -316,90 +449,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     "SUPPORT_LANE_TOGGLES");
   pGraphics->AttachControl(new VoLumKnobLabelControl(geom.ampEqLabel.As<IRECT>(), "EQ"), -1, "SUPPORT_LANE_TOGGLES");
 
-  // Gain Compass: 15 gain-ordered clickable & sweepable amp dots (routes to focused lane!)
-  pGraphics->AttachControl(
-    new VoLumGainCompassControl(
-      geom.gainCompass.As<IRECT>(), [this](int ampIdx) { _VolumSelectFactoryAmpForFocusedLane(ampIdx); }),
-    kCtrlTagVoLumGainCompass);
-
-  // =========================================================================
-  // 2. CENTER-RIGHT 8-UNIT LIVE STUDIO RACK + REAL EFFECT DRAWER CONTROLS
-  // =========================================================================
-  auto toggleRackUnitBypass = [this](volum::build_b::RackUnit unit) {
-    using volum::build_b::RackUnit;
-    int paramIdx = -1;
-    switch (unit)
-    {
-      case RackUnit::Pitch: paramIdx = kPrePitchActive; break;
-      case RackUnit::Comp: paramIdx = kPreCompActive; break;
-      case RackUnit::Nam1: paramIdx = kPreNam1Active; break;
-      case RackUnit::Nam2: paramIdx = kPreNam2Active; break;
-      case RackUnit::Chorus: paramIdx = kChorusActive; break;
-      case RackUnit::Delay: paramIdx = kDelayActive; break;
-      case RackUnit::Reverb: paramIdx = kReverbActive; break;
-      case RackUnit::Tremolo: paramIdx = kTremoloActive; break;
-      default: break;
-    }
-    if (paramIdx < 0)
-      return;
-    const double next = GetParam(paramIdx)->Bool() ? 0.0 : 1.0;
-    BeginInformHostOfParamChangeFromUI(paramIdx);
-    SendParameterValueFromUI(paramIdx, next);
-    EndInformHostOfParamChangeFromUI(paramIdx);
-  };
-
-  {
-    VoLumLiveRackControl::Callbacks rackCbs;
-    rackCbs.onExpand = [this](volum::build_b::RackUnit u) { _VolumSetExpandedRackFx(u); };
-    rackCbs.onToggleBypass = toggleRackUnitBypass;
-    rackCbs.onSelectMode = [this](volum::build_b::RackUnit u, int modeIdx) {
-      using volum::build_b::RackUnit;
-      int modeParam = -1;
-      switch (u)
-      {
-        case RackUnit::Pitch: modeParam = kPrePitchMode; break;
-        case RackUnit::Chorus: modeParam = kChorusMode; break;
-        case RackUnit::Delay: modeParam = kDelayMode; break;
-        case RackUnit::Reverb: modeParam = kReverbMode; break;
-        case RackUnit::Tremolo: modeParam = kTremoloMode; break;
-        default: break;
-      }
-      if (modeParam < 0)
-        return;
-      const double norm = GetParam(modeParam)->ToNormalized(static_cast<double>(modeIdx));
-      BeginInformHostOfParamChangeFromUI(modeParam);
-      SendParameterValueFromUI(modeParam, norm);
-      EndInformHostOfParamChangeFromUI(modeParam);
-      _VolumSetExpandedRackFx(u);
-    };
-    rackCbs.onOpenCaptureMenu = [this](volum::build_b::RackUnit u, const IRECT& anchor) {
-      const int slot = (u == volum::build_b::RackUnit::Nam1) ? 0 : 1;
-      _VolumShowPreCaptureMenu(slot, anchor);
-    };
-    rackCbs.onToggleLock = [this](bool isPre) {
-      if (isPre)
-        _VolumSetPreLocked(!mVolumPreLocked);
-      else
-        _VolumSetPostLocked(!mVolumPostLocked);
-      _VolumSyncBuildBControls();
-    };
-    rackCbs.onStore = [this](bool isPre) {
-      if (isPre)
-        _VolumStorePreToCurrentAmp();
-      else
-        _VolumStorePostToCurrentAmp();
-      _VolumSyncBuildBControls();
-    };
-    rackCbs.onDragHeadline = [this](volum::build_b::RackUnit unit, float deltaNorm, int phase) {
-      _VolumAdjustRackHeadlineParam(unit, deltaNorm, phase);
-    };
-    pGraphics->AttachControl(
-      new VoLumLiveRackControl(geom.rack.bounds.As<IRECT>(), std::move(rackCbs)), kCtrlTagVoLumLiveRack);
-  }
-
-  // Real effect drawer controls sit on top of VoLumLiveRackControl and are
-  // positioned dynamically into geom.rack.expandedDrawerRect by _UpdateVoLumLayout.
-  const IRECT seedRect = geom.rack.expandedDrawerRect.As<IRECT>();
+  // Real effect drawer controls sit on top of VoLumLiveRackControl's fxKnobDeck
+  // and are positioned dynamically by _UpdateVoLumLayout.
+  const IRECT seedRect = geom.rack.fxKnobDeck.As<IRECT>();
   auto attachDrawerTriplet = [&](const char* label, int paramId, const char* suffix, const char* group,
                                  const char* tooltip = nullptr) -> VoLumBuildBKnobTriplet {
     VoLumBuildBKnobTriplet t;
@@ -610,60 +662,17 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   }
 
   // =========================================================================
-  // 3. FULL-WORKSPACE 2D SONIC ATLAS (hidden in Live Rack mode)
-  // =========================================================================
-  {
-    VoLumSonicAtlasControl::Callbacks atlasCbs;
-    atlasCbs.onSelectFactory = [this](int factoryIdx, bool openRack) {
-      _VolumSelectFactoryAmpForFocusedLane(factoryIdx);
-      if (openRack)
-        _VolumSetBuildAtlasOpen(false);
-    };
-    atlasCbs.onSelectCustom = [this](int customIdx, bool openRack) {
-      _VolumSelectCustomAmpForFocusedLane(customIdx);
-      if (openRack)
-        _VolumSetBuildAtlasOpen(false);
-    };
-    atlasCbs.onAddCustom = [this]() { _VolumOpenCustomAmpBuilder(); };
-    atlasCbs.onEditCustom = [this](int customIdx) { _VolumEditCustomAmp(customIdx); };
-    atlasCbs.onDeleteCustom = [this](int customIdx) { _VolumDeleteCustomAmp(customIdx); };
-    atlasCbs.onPinAB = [this](bool isSlotA, const volum::build_b::AmpRef& ref) { _VolumPinCompareSlot(isSlotA, ref); };
-    atlasCbs.onOpenRack = [this]() { _VolumSetBuildAtlasOpen(false); };
-    atlasCbs.onSelectChannel = [this](int chIdx) { _VolumSelectFocusedLaneChannel(chIdx); };
-    atlasCbs.onSetDualFocus = [this](bool supportFocused) { _VolumSetAtlasDualFocus(supportFocused); };
-    atlasCbs.onToggleHoldPedals = [this]() { _VolumToggleHoldPedals(); };
-    atlasCbs.onStoreSection = [this](bool isPre) {
-      if (isPre)
-        _VolumStorePreToCurrentAmp();
-      else
-        _VolumStorePostToCurrentAmp();
-      _VolumSyncBuildBControls();
-    };
-    atlasCbs.onToggleFxBypass = toggleRackUnitBypass;
-    atlasCbs.onJumpToFx = [this](volum::build_b::RackUnit unit) { _VolumSetExpandedRackFx(unit); };
-
-    pGraphics
-      ->AttachControl(
-        new VoLumSonicAtlasControl(geom.atlas.bounds.As<IRECT>(), std::move(atlasCbs)), kCtrlTagVoLumSonicAtlas)
-      ->Hide(!mVolumBuildAtlasOpen);
-  }
-
-  // =========================================================================
   // 4. FAR-RIGHT SIGNAL FLOW & MASTER OUTPUT RAIL (always visible in BUILD)
   // =========================================================================
-  pGraphics->AttachControl(new VoLumSignalRailControl(
-                             geom.signalCard.As<IRECT>(), geom.flowPre.As<IRECT>(), geom.flowAmp.As<IRECT>(),
-                             geom.flowPost.As<IRECT>(), geom.holdPedalsBtn.As<IRECT>(),
-                             [this](int section) {
-                               if (section == 0)
-                                 _SwitchVoLumKeyboardSection(EVoLumSection::PRE);
-                               else if (section == 1)
-                                 _SwitchVoLumKeyboardSection(EVoLumSection::AMP);
-                               else
-                                 _SwitchVoLumKeyboardSection(EVoLumSection::POST);
-                             },
-                             [this]() { _VolumToggleHoldPedals(); }),
-                           kCtrlTagVoLumSignalRail);
+  {
+    VoLumSignalRailControl::Callbacks railCbs;
+    railCbs.onClickPre = [this]() { _SwitchVoLumKeyboardSection(EVoLumSection::PRE); };
+    railCbs.onClickAmp = [this]() { _SwitchVoLumKeyboardSection(EVoLumSection::AMP); };
+    railCbs.onClickPost = [this]() { _SwitchVoLumKeyboardSection(EVoLumSection::POST); };
+    railCbs.onToggleHoldPedals = [this]() { _VolumToggleHoldPedals(); };
+    pGraphics->AttachControl(
+      new VoLumSignalRailControl(geom.signalCard.As<IRECT>(), geom, std::move(railCbs)), kCtrlTagVoLumSignalRail);
+  }
 
   pGraphics->AttachControl(
     new NAMMeterControl(geom.inMeter.As<IRECT>(), meterBackgroundBitmap, volumStyle), kCtrlTagInputMeter);
@@ -740,7 +749,8 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
   pGraphics->AttachControl(new VoLumBuildHeaderPlateControl(geom.headerPlate.As<IRECT>()), kCtrlTagVoLumHeaderPlate);
   pGraphics->AttachControl(new VoLumBuildBLogoControl(geom.logo.As<IRECT>()), kCtrlTagVoLumBuildLogo);
   pGraphics->AttachControl(
-    new VoLumViewPivotControl(geom.pivot.As<IRECT>(), [this](bool open) { _VolumSetBuildAtlasOpen(open); }),
+    new VoLumViewPivotControl(
+      geom.pivot.As<IRECT>(), [this](volum::build_b::StageMode mode) { _VolumSetBuildStageMode(mode); }),
     kCtrlTagVoLumViewPivot);
   pGraphics->AttachControl(new VoLumCompareABControl(geom.compareAB.As<IRECT>(), [this]() { _VolumToggleCompareAB(); }),
                            kCtrlTagVoLumCompareAB);
@@ -1302,8 +1312,7 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       const int C = static_cast<int>(volum::custom::MockCustomAmps().size());
       const int total = N + C;
       const bool targetSupport =
-        GetParam(kDualAmpActive)->Bool()
-        && (mVolumDualAmpFocusedSupport || (mVolumBuildAtlasOpen && mVolumAtlasPickingSupport));
+        GetParam(kDualAmpActive)->Bool() && (mVolumDualAmpFocusedSupport || mVolumAtlasPickingSupport);
       int cur = 0;
       if (targetSupport)
       {
@@ -1358,9 +1367,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     }
     if (key.VK == kVK_ESCAPE)
     {
-      if (mVolumBuildAtlasOpen)
+      if (mVolumBuildStageMode != volum::build_b::StageMode::Atlas)
       {
-        _VolumSetBuildAtlasOpen(false);
+        _VolumSetBuildStageMode(volum::build_b::StageMode::Atlas);
         return true;
       }
       _ClearVoLumKnobSelection();
