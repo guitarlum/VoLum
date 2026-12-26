@@ -146,6 +146,7 @@ struct ModelPrewarmInfo
   int prewarmSamples = 0; // mirrors DSP::PrewarmSamples()
   int creationExtraZeros = 0; // missing zeros from nam::get_dsp()
   int prewarmExtraZeros = 0; // missing zeros per subsequent prewarm() at DEFAULT
+  int containerDepth = 0; // nested ContainerModel levels above the active leaf
 };
 
 // Mirrors WaveNet::WaveNet() + LayerArray::get_receptive_field() + Head::receptive_field()
@@ -199,6 +200,105 @@ inline bool IsSlimmableWavenetConfig(const std::string& architecture, const nloh
       return true;
   }
   return false;
+}
+
+inline bool HasUnforwardedNestedBufferCap(const std::string& architecture, const nlohmann::json& config,
+                                          bool insideConditionDsp = false)
+{
+  if (architecture == "SlimmableContainer")
+  {
+    if (insideConditionDsp)
+      return true;
+    if (!config.is_object() || !config.contains("submodels") || !config["submodels"].is_array())
+      return false;
+    for (const auto& entry : config["submodels"])
+    {
+      if (!entry.is_object() || !entry.contains("model") || !entry["model"].is_object())
+        continue;
+      const auto& sub = entry["model"];
+      if (sub.contains("architecture") && sub.contains("config")
+          && HasUnforwardedNestedBufferCap(sub["architecture"].get<std::string>(), sub["config"], false))
+        return true;
+    }
+    return false;
+  }
+  if (IsSlimmableWavenetConfig(architecture, config))
+  {
+    if (insideConditionDsp)
+      return true;
+    const nlohmann::json& modelCfg = (architecture == "SlimmableWavenet" && config.is_object()
+                                      && config.contains("model") && config["model"].is_object())
+                                       ? config["model"]
+                                       : config;
+    if (modelCfg.is_object() && modelCfg.contains("condition_dsp") && modelCfg["condition_dsp"].is_object())
+    {
+      const auto& cond = modelCfg["condition_dsp"];
+      if (cond.contains("architecture") && cond.contains("config"))
+        return HasUnforwardedNestedBufferCap(cond["architecture"].get<std::string>(), cond["config"], true);
+    }
+    return false;
+  }
+  if (architecture == "WaveNet" && config.is_object() && config.contains("condition_dsp")
+      && config["condition_dsp"].is_object())
+  {
+    const auto& cond = config["condition_dsp"];
+    if (cond.contains("architecture") && cond.contains("config"))
+      return HasUnforwardedNestedBufferCap(cond["architecture"].get<std::string>(), cond["config"], true);
+  }
+  return false;
+}
+
+inline void ExtractSlimmableWavenetChannels(const nlohmann::json& modelCfg, std::vector<int>& outOriginalChannels,
+                                            std::vector<std::vector<int>>& outPerArrayAllowed)
+{
+  outOriginalChannels.clear();
+  outPerArrayAllowed.clear();
+  if (!modelCfg.is_object() || !modelCfg.contains("layers") || !modelCfg["layers"].is_array())
+    return;
+  for (const auto& lc : modelCfg["layers"])
+  {
+    const int channels = lc.value("channels", 0);
+    outOriginalChannels.push_back(channels);
+    std::vector<int> allowed;
+    if (lc.contains("slimmable") && lc["slimmable"].is_object()
+        && lc["slimmable"].value("method", "") == "slice_channels_uniform")
+    {
+      const auto& slimCfg = lc["slimmable"];
+      if (slimCfg.contains("kwargs") && slimCfg["kwargs"].is_object() && slimCfg["kwargs"].contains("allowed_channels")
+          && slimCfg["kwargs"]["allowed_channels"].is_array())
+      {
+        for (const auto& ch : slimCfg["kwargs"]["allowed_channels"])
+          allowed.push_back(ch.get<int>());
+      }
+      else
+      {
+        for (int c = 1; c <= channels; ++c)
+          allowed.push_back(c);
+      }
+    }
+    outPerArrayAllowed.push_back(std::move(allowed));
+  }
+}
+
+inline std::vector<int> ResolveSlimmableWavenetChannels(double ratio, const std::vector<int>& originalChannels,
+                                                        const std::vector<std::vector<int>>& perArrayAllowed)
+{
+  std::vector<int> target(originalChannels.size());
+  for (size_t i = 0; i < originalChannels.size(); ++i)
+  {
+    const auto& allowed = perArrayAllowed[i];
+    if (allowed.empty())
+    {
+      target[i] = originalChannels[i];
+    }
+    else
+    {
+      const int idx = std::clamp(static_cast<int>(std::floor(ratio * static_cast<double>(allowed.size()))), 0,
+                                 static_cast<int>(allowed.size()) - 1);
+      target[i] = allowed[static_cast<size_t>(idx)];
+    }
+  }
+  return target;
 }
 
 inline ModelPrewarmInfo InspectModelPrewarm(const std::string& architecture, const nlohmann::json& config,
@@ -256,15 +356,18 @@ inline ModelPrewarmInfo InspectModelPrewarm(const std::string& architecture, con
       return {};
     // ContainerModel::PrewarmSamples() returns 0; create_dsp calls container->prewarm()
     // which prewarms the default active (last) submodel a second time at DEFAULT.
-    return {true, 0, lastInfo.creationExtraZeros + lastInfo.prewarmExtraZeros, lastInfo.prewarmExtraZeros};
+    return {true, 0, lastInfo.creationExtraZeros + lastInfo.prewarmExtraZeros, lastInfo.prewarmExtraZeros,
+            1 + lastInfo.containerDepth};
   }
   return {};
 }
 } // namespace detail
 
 // Tracks remaining legacy 4096-block prewarm work for models containing an LSTM
-// inside SlimmableContainer or SlimmableWavenet across SetSlimmableSize / Reset.
-// Inactive (zero cost) for all non-LSTM models.
+// inside SlimmableContainer or SlimmableWavenet across SetSlimmableSize / Reset,
+// plus any nested buffer-size cap required by Core wrappers that do not forward
+// SetMaxBufferSize (e.g. WaveNet -> condition_dsp(SlimmableContainer)).
+// Inactive (zero cost) for ordinary non-LSTM models.
 struct LegacyLstmPrewarmPlan
 {
   struct SubmodelState
@@ -272,15 +375,20 @@ struct LegacyLstmPrewarmPlan
     double maxValue = 1.0;
     int prewarmExtraZeros = 0;
     int pendingExtraZeros = 0;
+    int childContainerDepth = 0;
     bool primed = false;
   };
 
   bool active = false;
   bool isContainer = false;
   bool isSlimmableWavenet = false;
+  int maxEncapsulatedBlockSizeCap = 0;
   int slimmableWavenetCondExtraZeros = 0;
-  double slimmableWavenetLastVal = 1.0;
   bool slimmableWavenetPendingCondExtra = false;
+  std::vector<int> slimmableWavenetOriginalChannels;
+  std::vector<std::vector<int>> slimmableWavenetAllowedChannels;
+  std::vector<int> slimmableWavenetCurrentChannels;
+  std::vector<int> slimmableWavenetPendingChannels;
   std::vector<SubmodelState> submodels;
   size_t activeIndex = 0;
 
@@ -305,13 +413,17 @@ struct LegacyLstmPrewarmPlan
       if (currentEncapsulatedBlockSize <= 0)
       {
         // ContainerModel::SetSlimmableSize ran ResetAndPrewarm(sr, 0), which
-        // executed two prewarm() passes at NAM_DEFAULT_MAX_BUFFER_SIZE.
-        sub.pendingExtraZeros += 2 * sub.prewarmExtraZeros;
+        // executed (childContainerDepth + 2) prewarm() passes at DEFAULT.
+        sub.pendingExtraZeros += (2 + sub.childContainerDepth) * sub.prewarmExtraZeros;
         sub.primed = false;
       }
       else
       {
-        // ContainerModel::SetSlimmableSize ran ResetAndPrewarm(sr, hostBlock).
+        // ContainerModel::SetSlimmableSize ran ResetAndPrewarm(sr, hostBlock);
+        // any nested ContainerModel levels inside an unprimed child each ran
+        // one DSP::Reset -> prewarm() at DEFAULT before reaching the leaf.
+        if (!sub.primed)
+          sub.pendingExtraZeros += sub.childContainerDepth * sub.prewarmExtraZeros;
         sub.primed = true;
       }
       const int chunk = currentEncapsulatedBlockSize > 0 ? currentEncapsulatedBlockSize : NAM_DEFAULT_MAX_BUFFER_SIZE;
@@ -319,13 +431,32 @@ struct LegacyLstmPrewarmPlan
       sub.pendingExtraZeros = 0;
       activeIndex = targetIndex;
     }
-    else if (isSlimmableWavenet && slimmableWavenetCondExtraZeros > 0 && val != slimmableWavenetLastVal)
+    else if (isSlimmableWavenet && slimmableWavenetCondExtraZeros > 0 && !slimmableWavenetOriginalChannels.empty())
     {
-      slimmableWavenetLastVal = val;
+      auto target =
+        detail::ResolveSlimmableWavenetChannels(val, slimmableWavenetOriginalChannels, slimmableWavenetAllowedChannels);
+      if (target == slimmableWavenetCurrentChannels)
+      {
+        slimmableWavenetPendingChannels.clear();
+        slimmableWavenetPendingCondExtra = false;
+        return;
+      }
+      if (target == slimmableWavenetPendingChannels)
+        return;
       if (currentEncapsulatedBlockSize > 0)
+      {
+        // FeedPrewarmZeros calls dsp.process(), which promotes the staged
+        // SlimmableWavenet rebuild and warms its freshly created condition_dsp.
         FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, currentEncapsulatedBlockSize);
+        slimmableWavenetCurrentChannels = std::move(target);
+        slimmableWavenetPendingChannels.clear();
+        slimmableWavenetPendingCondExtra = false;
+      }
       else
+      {
+        slimmableWavenetPendingChannels = std::move(target);
         slimmableWavenetPendingCondExtra = true;
+      }
     }
   }
 
@@ -336,10 +467,10 @@ struct LegacyLstmPrewarmPlan
     auto& sub = submodels[activeIndex];
     if (!sub.primed)
     {
-      // ContainerModel::Reset calls DSP::Reset -> ContainerModel::prewarm()
-      // BEFORE sub->Reset(sr, hostBlock), so that prewarm still uses
-      // NAM_DEFAULT_MAX_BUFFER_SIZE.
-      FeedPrewarmZeros(dsp, sub.prewarmExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
+      // Each nested ContainerModel::Reset runs DSP::Reset -> prewarm() BEFORE
+      // forwarding Reset(sr, hostBlock) to its child, so (1 + childContainerDepth)
+      // prewarm() passes still run at NAM_DEFAULT_MAX_BUFFER_SIZE.
+      FeedPrewarmZeros(dsp, (1 + sub.childContainerDepth) * sub.prewarmExtraZeros, NAM_DEFAULT_MAX_BUFFER_SIZE);
       sub.primed = true;
     }
   }
@@ -349,6 +480,8 @@ struct LegacyLstmPrewarmPlan
     if (!active || !isSlimmableWavenet || !slimmableWavenetPendingCondExtra)
       return;
     slimmableWavenetPendingCondExtra = false;
+    slimmableWavenetCurrentChannels = std::move(slimmableWavenetPendingChannels);
+    slimmableWavenetPendingChannels.clear();
     FeedPrewarmZeros(dsp, slimmableWavenetCondExtraZeros, encapsulatedBlockSize);
   }
 };
@@ -357,12 +490,15 @@ struct LegacyLstmPrewarmPlan
 // constructed model (top-level LSTM, WaveNet/SlimmableWavenet with LSTM
 // condition_dsp, or SlimmableContainer with any LSTM submodel) and return the
 // plan needed for subsequent SetSlimmableSize / Reset transitions.
-// No-op (returns inactive plan) for all non-LSTM models.
+// No-op (returns inactive plan) for ordinary non-LSTM models.
 inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::dspData& conf)
 {
   LegacyLstmPrewarmPlan plan;
   if (!dsp)
     return plan;
+
+  if (detail::HasUnforwardedNestedBufferCap(conf.architecture, conf.config))
+    plan.maxEncapsulatedBlockSizeCap = NAM_DEFAULT_MAX_BUFFER_SIZE;
 
   if (conf.architecture == "SlimmableContainer")
   {
@@ -383,6 +519,7 @@ inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::d
           anyLstm = true;
           st.prewarmExtraZeros = info.prewarmExtraZeros;
           st.pendingExtraZeros = info.creationExtraZeros;
+          st.childContainerDepth = info.containerDepth;
         }
       }
       plan.submodels.push_back(st);
@@ -424,6 +561,9 @@ inline LegacyLstmPrewarmPlan FinishLegacyLstmPrewarm(nam::DSP* dsp, const nam::d
         plan.active = true;
         plan.isSlimmableWavenet = true;
         plan.slimmableWavenetCondExtraZeros = cond.creationExtraZeros;
+        detail::ExtractSlimmableWavenetChannels(
+          modelCfg, plan.slimmableWavenetOriginalChannels, plan.slimmableWavenetAllowedChannels);
+        plan.slimmableWavenetCurrentChannels = plan.slimmableWavenetOriginalChannels;
       }
     }
   }
@@ -530,17 +670,25 @@ inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, cons
       const std::string subArch = subModel.at("architecture").get<std::string>();
       const auto& subCfg = subModel.at("config");
 
+      const double subSr = nam::get_sample_rate_from_nam_file(subModel);
+      // Preserve ContainerModel's legacy effective sample rate (GetNAMSampleRate
+      // treats <= 0 as 48 kHz): an outer container without sample_rate metadata
+      // (-1) falls back to 48 kHz even if a child declares e.g. 44.1 kHz, so
+      // only unwrap when the unwrapped child has the same effective rate.
+      const double effectiveOuterSr = (expectedSampleRate > 0.0) ? expectedSampleRate : 48000.0;
+      const double effectiveChildSr = (subSr > 0.0) ? subSr : effectiveOuterSr;
+      const bool preservesEffectiveSr = (effectiveChildSr == effectiveOuterSr);
+
       // Unwrap only the outer SlimmableContainer when its selected child is
-      // single-prewarm-safe. Do not call SetSlimmableSize on the unwrapped
-      // child: Core's ContainerModel::SetSlimmableSize only selects the outer
-      // slice and leaves any nested SlimmableModel at its default Full size.
-      if (IsSinglePrewarmSafeConfig(subArch, subCfg))
+      // single-prewarm-safe and preserves effective sample rate. Do not call
+      // SetSlimmableSize on the unwrapped child: Core's ContainerModel only
+      // selects the outer slice and leaves any nested SlimmableModel at Full.
+      if (IsSinglePrewarmSafeConfig(subArch, subCfg) && preservesEffectiveSr)
       {
         const auto weightsIt = subModel.find("weights");
         if (weightsIt == subModel.end())
           throw std::runtime_error("Corrupted model file is missing weights.");
 
-        const double subSr = nam::get_sample_rate_from_nam_file(subModel);
         const double childExpectedSr = (subSr != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE) ? subSr : expectedSampleRate;
 
         auto modelConfig = nam::parse_model_config_json(subArch, subCfg, childExpectedSr);

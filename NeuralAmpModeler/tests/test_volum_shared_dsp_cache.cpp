@@ -1159,6 +1159,15 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       fixed.Reset(48000.0, kBlockSize);
       CHECK(SameBits(renderResampling(fixed), legacyFull));
     }
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, 1.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(combined), legacyFull));
+    }
 
     // Lite mode (0.0 before Reset): create(1) + SetSlimmableSize(0)->ResetAndPrewarm(sr,0)(2) + Reset(1) = 4 passes.
     const auto legacyLite = renderLegacySubmodel(9.4f, 4);
@@ -1178,6 +1187,15 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       fixed.Reset(48000.0, kBlockSize);
       CHECK(SameBits(renderResampling(fixed), legacyLite));
     }
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, 0.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(combined), legacyLite));
+    }
 
     // Live switch to Lite AFTER Reset: create(1) at 4096, then SetSlimmableSize(0)->ResetAndPrewarm(sr, 128).
     const auto legacyLiveLite = renderLegacySubmodel(9.4f, 1);
@@ -1190,6 +1208,16 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       fixed.Reset(48000.0, kBlockSize);
       fixed.SetSlimmableSize(0.0);
       CHECK(SameBits(renderResampling(fixed), legacyLiveLite));
+    }
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, 1.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      combined.SetSlimmableSize(0.0);
+      CHECK(SameBits(renderResampling(combined), legacyLiveLite));
     }
   }
 
@@ -1265,27 +1293,40 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
     }
   }
 
-  // 3) Combined BuildDspFromData + ResamplingNAM on SlimmableContainer -> [Lite LSTM, Full LSTM]
-  //    (Full, Lite, live switch) and SlimmableWavenet -> condition_dsp(LSTM) (Full & Lite).
+  // 3) Nested Container -> Container -> LSTM (with and without SR): every nested
+  //    ContainerModel::Reset runs an extra DSP::Reset -> prewarm() at DEFAULT.
   for (const double expectedSr : {48000.0, -1.0})
   {
     CAPTURE(expectedSr);
-    nlohmann::json containerJson = {
+    auto makeInner = [&](float b0, float b1) {
+      nlohmann::json inner = {
+        {"version", "0.5.4"},
+        {"architecture", "SlimmableContainer"},
+        {"config",
+         {{"submodels", nlohmann::json::array({{{"max_value", 0.5}, {"model", makeLstmJson(b0, expectedSr)}},
+                                               {{"max_value", 1.0}, {"model", makeLstmJson(b1, expectedSr)}}})}}},
+        {"weights", nlohmann::json::array()},
+      };
+      if (expectedSr > 0.0)
+        inner["sample_rate"] = expectedSr;
+      return inner;
+    };
+    nlohmann::json nestedJson = {
       {"version", "0.5.4"},
       {"architecture", "SlimmableContainer"},
       {"config",
-       {{"submodels", nlohmann::json::array({{{"max_value", 0.5}, {"model", makeLstmJson(9.4f, expectedSr)}},
-                                             {{"max_value", 1.0}, {"model", makeLstmJson(9.5f, expectedSr)}}})}}},
+       {{"submodels", nlohmann::json::array({{{"max_value", 0.5}, {"model", makeInner(9.2f, 9.4f)}},
+                                             {{"max_value", 1.0}, {"model", makeInner(9.3f, 9.5f)}}})}}},
       {"weights", nlohmann::json::array()},
     };
     if (expectedSr > 0.0)
-      containerJson["sample_rate"] = expectedSr;
-    const nam::dspData conf = fillDspData(containerJson);
+      nestedJson["sample_rate"] = expectedSr;
+    const nam::dspData conf = fillDspData(nestedJson);
 
     const int rawPrewarm = static_cast<int>(0.5 * expectedSr);
     const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
     const int legacyPerPrewarm = volum::nam_cache::RoundedPrewarmCount(prewarmSamples, kLegacyNamDefaultMaxBufferSize);
-    auto renderLegacySubmodel = [&](float forgetBias, int legacyPrewarmPasses) {
+    auto renderLegacyNested = [&](float forgetBias, int legacyPrewarmPasses) {
       std::vector<float> w = makeLstmWeights(forgetBias);
       auto lstm = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, w, expectedSr);
       volum::nam_cache::FeedPrewarmZeros(*lstm, legacyPrewarmPasses * legacyPerPrewarm, kLegacyNamDefaultMaxBufferSize);
@@ -1294,8 +1335,10 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       return renderResampling(wrapped);
     };
 
+    // Full (1.0): inner create(2) + outer create_dsp(1) + outer/inner Reset(2) = 5 passes at 4096.
+    // Lite (0.0 before Reset): inner create(2) + SetSlimmableSize(sr,0)(3) + outer/inner Reset(2) = 7 passes.
     for (const auto [slimSize, bias, passes] :
-         std::vector<std::tuple<double, float, int>>{{1.0, 9.5f, 3}, {0.0, 9.4f, 4}})
+         std::vector<std::tuple<double, float, int>>{{1.0, 9.5f, 5}, {0.0, 9.4f, 7}})
     {
       bool singlePrewarm = true;
       volum::nam_cache::LegacyLstmPrewarmPlan plan;
@@ -1303,9 +1346,9 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       CHECK_FALSE(singlePrewarm);
       ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
       combined.Reset(48000.0, kBlockSize);
-      CHECK(SameBits(renderResampling(combined), renderLegacySubmodel(bias, passes)));
+      CHECK(SameBits(renderResampling(combined), renderLegacyNested(bias, passes)));
     }
-    // Live switch to Lite AFTER Reset via BuildDspFromData
+    // Live switch to Lite AFTER Reset: inner create(2) + SetSlimmableSize(sr,128) inner Reset(1) = 3 passes at 4096.
     {
       bool singlePrewarm = true;
       volum::nam_cache::LegacyLstmPrewarmPlan plan;
@@ -1314,7 +1357,205 @@ TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for nested L
       ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
       combined.Reset(48000.0, kBlockSize);
       combined.SetSlimmableSize(0.0);
-      CHECK(SameBits(renderResampling(combined), renderLegacySubmodel(9.4f, 1)));
+      CHECK(SameBits(renderResampling(combined), renderLegacyNested(9.4f, 3)));
     }
+  }
+
+  // 4) Real SlimmableWavenet -> condition_dsp(LSTM): no-op slice change
+  //    (allowed_channels=[1]) must NOT inject extra zeros, while a real slice
+  //    change (allowed_channels=[1, 2]) must compensate the newly created LSTM.
+  {
+    nlohmann::json noOpSlimWn = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"condition_dsp", makeLstmJson(9.5f, -1.0)},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false},
+                                           {"slimmable",
+                                            {{"method", "slice_channels_uniform"},
+                                             {"kwargs", {{"allowed_channels", nlohmann::json::array({1})}}}}}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    const nam::dspData conf = fillDspData(noOpSlimWn);
+
+    // Reference: WaveNet with condition_dsp(LSTM) at -1 SR (no rebuild on Lite because allowed_channels=[1]).
+    auto wc = nam::wavenet::parse_config_json(noOpSlimWn["config"], -1.0);
+    std::vector<float> lstmW = makeLstmWeights(9.5f);
+    auto legacyCond = std::make_unique<nam::lstm::LSTM>(1, 1, 1, 1, 1, lstmW, -1.0);
+    volum::nam_cache::FeedPrewarmZeros(*legacyCond, kLegacyNamDefaultMaxBufferSize, kLegacyNamDefaultMaxBufferSize);
+    wc.condition_dsp = std::move(legacyCond);
+    auto legacyWn = wc.create(kWaveNetWeights, -1.0);
+    legacyWn->Reset(48000.0, kLegacyNamDefaultMaxBufferSize);
+    ResamplingNAM legacyWrapped(std::move(legacyWn), 48000.0);
+    legacyWrapped.Reset(48000.0, kBlockSize);
+    const auto legacyOut = renderResampling(legacyWrapped);
+
+    for (const double slimSize : {1.0, 0.0})
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, slimSize, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      CHECK(SameBits(renderResampling(combined), legacyOut));
+    }
+    // Live post-Reset no-op SetSlimmableSize(0.0) must also match legacyOut.
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, 1.0, &singlePrewarm, &plan);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(48000.0, kBlockSize);
+      combined.SetSlimmableSize(0.0);
+      CHECK(SameBits(renderResampling(combined), legacyOut));
+    }
+  }
+
+  // 5) WaveNet -> condition_dsp(SlimmableContainer -> WaveNet): ContainerModel
+  //    does not forward SetMaxBufferSize, so ResamplingNAM must cap encapsulated
+  //    block size at <= 128 for Reset and Process even when host block is 256/512
+  //    (both native 48 kHz and resampled 44.1 kHz).
+  {
+    nlohmann::json childWn = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"sample_rate", 48000.0},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    nlohmann::json condContainer = {
+      {"version", "0.5.4"},
+      {"architecture", "SlimmableContainer"},
+      {"sample_rate", 48000.0},
+      {"config", {{"submodels", nlohmann::json::array({{{"max_value", 1.0}, {"model", childWn}}})}}},
+      {"weights", nlohmann::json::array()},
+    };
+    nlohmann::json outerWn = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"sample_rate", 48000.0},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"condition_dsp", condContainer},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    const nam::dspData conf = fillDspData(outerWn);
+
+    for (const auto [hostSr, hostBlk] : std::vector<std::pair<double, int>>{{48000.0, 256}, {44100.0, 512}})
+    {
+      bool singlePrewarm = true;
+      volum::nam_cache::LegacyLstmPrewarmPlan plan;
+      auto raw = volum::nam_cache::BuildDspFromData(conf, 1.0, &singlePrewarm, &plan);
+      CHECK_FALSE(singlePrewarm);
+      CHECK(plan.maxEncapsulatedBlockSizeCap == NAM_DEFAULT_MAX_BUFFER_SIZE);
+      ResamplingNAM combined(std::move(raw), 48000.0, singlePrewarm, std::move(plan));
+      combined.Reset(hostSr, hostBlk);
+
+      std::vector<NAM_SAMPLE> in(static_cast<size_t>(hostBlk));
+      std::vector<NAM_SAMPLE> out(static_cast<size_t>(hostBlk), 0.0);
+      for (int i = 0; i < hostBlk; ++i)
+        in[static_cast<size_t>(i)] = static_cast<NAM_SAMPLE>(0.15 * std::sin(0.05 * i));
+      combined.process(in.data(), out.data(), hostBlk);
+      bool allFinite = true;
+      for (NAM_SAMPLE s : out)
+        allFinite = allFinite && std::isfinite(s);
+      CHECK(allFinite);
+
+      // Compare against chunk-safe 128-frame run of the same model at native rate.
+      if (hostSr == 48000.0)
+      {
+        bool spRef = true;
+        volum::nam_cache::LegacyLstmPrewarmPlan refPlan;
+        auto refRaw = volum::nam_cache::BuildDspFromData(conf, 1.0, &spRef, &refPlan);
+        ResamplingNAM ref(std::move(refRaw), 48000.0, spRef, std::move(refPlan));
+        ref.Reset(48000.0, 128);
+        std::vector<NAM_SAMPLE> refOut(static_cast<size_t>(hostBlk), 0.0);
+        for (int off = 0; off < hostBlk; off += 128)
+          ref.process(in.data() + off, refOut.data() + off, 128);
+        CHECK(SameBits(out, refOut));
+      }
+    }
+  }
+
+  // 6) Outer SlimmableContainer without sample_rate metadata (-1) wrapping a
+  //    44.1 kHz feed-forward child must preserve ContainerModel's legacy
+  //    effective rate (-1 -> 48 kHz fallback), resampling, and latency.
+  {
+    nlohmann::json child44k = {
+      {"version", "0.5.4"},
+      {"architecture", "WaveNet"},
+      {"sample_rate", 44100.0},
+      {"config",
+       {{"in_channels", 1},
+        {"head_scale", 1.0},
+        {"layers", nlohmann::json::array({{{"input_size", 1},
+                                           {"condition_size", 1},
+                                           {"head_size", 1},
+                                           {"channels", 1},
+                                           {"kernel_size", 2},
+                                           {"dilations", nlohmann::json::array({1})},
+                                           {"activation", "Tanh"},
+                                           {"gated", false},
+                                           {"head_bias", false}}})}}},
+      {"weights", kWaveNetWeights},
+    };
+    nlohmann::json outerNoSr = {
+      {"version", "0.5.4"},
+      {"architecture", "SlimmableContainer"},
+      {"config", {{"submodels", nlohmann::json::array({{{"max_value", 1.0}, {"model", child44k}}})}}},
+      {"weights", nlohmann::json::array()},
+    };
+    const nam::dspData conf = fillDspData(outerNoSr);
+
+    nam::dspData legacyCopy = conf;
+    auto legacyRaw = nam::get_dsp(legacyCopy);
+    const double legacySr = GetNAMSampleRate(legacyRaw);
+    ResamplingNAM legacyWrapped(std::move(legacyRaw), legacySr);
+    legacyWrapped.Reset(48000.0, kBlockSize);
+
+    bool singlePrewarm = true;
+    volum::nam_cache::LegacyLstmPrewarmPlan plan;
+    auto combinedRaw = volum::nam_cache::BuildDspFromData(conf, 1.0, &singlePrewarm, &plan);
+    CHECK(combinedRaw->GetExpectedSampleRate() == doctest::Approx(NAM_UNKNOWN_EXPECTED_SAMPLE_RATE));
+    const double combinedSr = GetNAMSampleRate(combinedRaw);
+    ResamplingNAM combinedWrapped(std::move(combinedRaw), combinedSr, singlePrewarm, std::move(plan));
+    combinedWrapped.Reset(48000.0, kBlockSize);
+
+    CHECK(combinedWrapped.GetEncapsulatedSampleRate() == doctest::Approx(legacyWrapped.GetEncapsulatedSampleRate()));
+    CHECK(combinedWrapped.GetLatency() == legacyWrapped.GetLatency());
+    CHECK_FALSE(combinedWrapped.HasResampler());
+    CHECK(SameBits(renderResampling(combinedWrapped), renderResampling(legacyWrapped)));
   }
 }

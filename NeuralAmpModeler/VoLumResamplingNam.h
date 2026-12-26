@@ -161,7 +161,11 @@ public:
     // Allocations in the encapsulated model (HACK)
     // Stolen some code from the resampler; it'd be nice to have these exposed as methods? :)
     const double mUpRatio = sampleRate / GetEncapsulatedSampleRate();
-    const auto maxEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
+    const int rawEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
+    const int maxEncapsulatedBlockSize =
+      (mLegacyLstmPlan.maxEncapsulatedBlockSizeCap > 0)
+        ? std::min(rawEncapsulatedBlockSize, mLegacyLstmPlan.maxEncapsulatedBlockSizeCap)
+        : rawEncapsulatedBlockSize;
     mLegacyLstmPlan.BeforeReset(*mEncapsulated);
     // VoLum: feed-forward models (explicitly flagged by BuildDspFromData or
     // reporting a finite FeedForwardReceptiveField) are completely flushed by
@@ -219,6 +223,18 @@ private:
   // the model are not guaranteed to repeat (the plugin scrubs them anyway).
   // Audio thread only: integer compares, no allocation.
   void ProcessEncapsulated(NAM_SAMPLE** input, NAM_SAMPLE** output, const int n)
+  {
+    if (mMaxEncapsulatedBlockSize > 0 && n > mMaxEncapsulatedBlockSize)
+    {
+      volum::dsp_staging::ProcessNamInChunks(
+        n, mMaxEncapsulatedBlockSize, input[0], output[0],
+        [this](NAM_SAMPLE** in, NAM_SAMPLE** out, int chunkFrames) { ProcessEncapsulatedChunk(in, out, chunkFrames); });
+      return;
+    }
+    ProcessEncapsulatedChunk(input, output, n);
+  }
+
+  void ProcessEncapsulatedChunk(NAM_SAMPLE** input, NAM_SAMPLE** output, const int n)
   {
     const NAM_SAMPLE* in = input[0];
     if (mSkipAfter <= 0 || n <= 0 || !std::isfinite(in[0]))
