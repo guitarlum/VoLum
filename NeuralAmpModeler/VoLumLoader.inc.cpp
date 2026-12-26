@@ -276,13 +276,13 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
   // other instance's loader (VoLumSharedDspCache.h).
   auto& dspCache = volum::nam_cache::GlobalDspCache();
 
-  auto makeModel = [&](const std::string& path) {
+  auto makeModel = [&](const std::string& path, const double slimmableSize, bool& singlePrewarm) {
     // Parse without the double build in get_dsp(path, conf), or reuse another
-    // load's parse. Core may consume/move fields during construction, so build
-    // from a copy; the shared entry stays immutable and no lock is held here.
+    // load's parse. BuildDspFromData takes const nam::dspData& and never
+    // mutates the shared entry, building only the requested A2 slice without
+    // create_dsp's redundant prewarm on feed-forward models. No lock is held here.
     const auto shared = volum::nam_cache::AcquireDspData(dspCache, path);
-    nam::dspData cachedConfig = *shared;
-    return nam::get_dsp(cachedConfig);
+    return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm);
   };
 
   for (;;)
@@ -308,65 +308,7 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
 
     try
     {
-      if (request.kind == VoLumLoadKind::Main)
-      {
-        auto model = makeModel(request.fileToLoad);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
-        // VoLum: select the A2 Lite/Full slice (no-op on non-slimmable models)
-        // before Reset so only the chosen slice is prewarmed.
-        result.model->SetSlimmableSize(mVolumLiteMode.load() ? 0.0 : 1.0);
-        result.model->Reset(request.sampleRate, request.blockSize);
-
-        // ampIdx < 0 marks a custom-amp load (files live in the content library,
-        // not the factory rig tree), so skip the factory sibling-prefetch scan.
-        // Cap at one instance's working set minus one and order by likely next
-        // pick, so this prefetch never evicts the model just loaded (other
-        // instances' loads can, once the shared cache is full).
-        if (!mVolumNeedsLoad.load() && request.ampIdx >= 0 && !request.rigsRoot.empty())
-        {
-          const fs::path ampDir = fs::path(request.rigsRoot) / volum::kAmps[request.ampIdx].folderName;
-          std::error_code ec;
-          if (fs::is_directory(ampDir, ec))
-          {
-            std::vector<std::string> siblings;
-            for (const auto& entry : fs::directory_iterator(ampDir, ec))
-            {
-              if (mVolumNeedsLoad.load() || mVolumLoaderStop.load())
-                break;
-              if (!entry.is_regular_file(ec))
-                continue;
-              if (entry.path().extension() != ".nam")
-                continue;
-
-              std::error_code pathEc;
-              const std::string prefetchPath = fs::weakly_canonical(entry.path(), pathEc).string();
-              if (pathEc || prefetchPath.empty() || prefetchPath == request.fileToLoad)
-                continue;
-              siblings.push_back(prefetchPath);
-            }
-
-            const auto toPrefetch = volum::nam_cache::SelectPrefetchPaths(
-              request.fileToLoad, siblings, volum::nam_cache::kPrefetchMaxEntries);
-            // Already-cached picks are moved to the front (lowest priority
-            // first). Skipping them left the previous channel at the back, so
-            // one step on the same cab evicted it.
-            std::unordered_map<std::string, std::string> keys;
-            for (const auto& path : toPrefetch)
-              keys[path] = volum::nam_cache::DspCacheKey(path);
-            const auto plan = volum::nam_cache::PlanPrefetchActions(
-              toPrefetch, [&](const std::string& path) { return dspCache.Contains(keys[path]); });
-            for (const auto& cachedPath : plan.promote)
-              dspCache.Touch(keys[cachedPath]);
-            for (const auto& prefetchPath : plan.fetch)
-            {
-              if (mVolumNeedsLoad.load() || mVolumLoaderStop.load())
-                break;
-              _VolumQueueMainPrefetch(prefetchPath);
-            }
-          }
-        }
-      }
-      else if (request.kind == VoLumLoadKind::MainPrefetch)
+      if (request.kind == VoLumLoadKind::MainPrefetch)
       {
         // VoLum: parse only — do not build/prewarm a DSP that would be discarded.
         // Skipped when cached or being parsed by another instance's loader.
@@ -375,16 +317,16 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
       }
       else
       {
-        auto model = makeModel(request.fileToLoad);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
-        // VoLum: select the A2 Lite/Full slice (no-op on non-slimmable models)
-        // before Reset so only the chosen slice is prewarmed. Covers the SUPPORT
-        // amp and both PRE NAM pedal slots.
-        result.model->SetSlimmableSize(mVolumLiteMode.load() ? 0.0 : 1.0);
+        // Covers MAIN, SUPPORT, and both PRE NAM pedal slots. BuildDspFromData
+        // already applies the outer A2 Lite/Full slice selection before Reset.
+        const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
+        bool singlePrewarm = false;
+        auto model = makeModel(request.fileToLoad, slimSize, singlePrewarm);
+        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, singlePrewarm);
         result.model->Reset(request.sampleRate, request.blockSize);
       }
     }
-    catch (const std::runtime_error& e)
+    catch (const std::exception& e)
     {
       result.error = e.what();
       if (request.kind == VoLumLoadKind::Main)
@@ -399,6 +341,18 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
 
     if (request.kind == VoLumLoadKind::MainPrefetch)
       continue;
+
+    const bool loadSucceeded = result.error.empty();
+    const std::string logPath = result.path;
+    const std::string logError = result.error;
+
+    // VoLum: publish the ready model to the audio thread BEFORE logging and
+    // before scanning sibling files for prefetch so filesystem I/O never delays
+    // the audible model swap.
+    {
+      std::lock_guard<std::mutex> lock(mVolumLoaderMutex);
+      mVolumLoadResults.push_back(std::move(result));
+    }
 
     // Load outcomes are logged here, on the loader thread, and never from
     // _VolumDrainLoaderResults: the drain runs inside ProcessBlock, and every log
@@ -415,20 +369,71 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
         case VoLumLoadKind::Support: kindLabel = "SUPPORT"; break;
         default: kindLabel = "PRE slot " + std::to_string(request.slot); break;
       }
-      if (!result.error.empty())
-        VOLUM_LOG("model", kindLabel + " load FAILED " + result.path + " : " + result.error);
+      if (!logError.empty())
+        VOLUM_LOG("model", kindLabel + " load FAILED " + logPath + " : " + logError);
       else
         // "read", not "loaded": this runs on the worker as soon as the file is
         // parsed. Whether the model reaches the audio graph is decided later, when
         // the audio thread drains the queue and may discard it as superseded. The
         // logging moved here to keep file I/O off that thread, and a line claiming
         // a model was in use when it never was made the log misleading.
-        VOLUM_LOG("model", kindLabel + " read " + result.path);
+        VOLUM_LOG("model", kindLabel + " read " + logPath);
     }
 
+    // ampIdx < 0 marks a custom-amp load (files live in the content library,
+    // not the factory rig tree), so skip the factory sibling-prefetch scan.
+    // Cap at one instance's working set minus one and order by likely next
+    // pick, so this prefetch never evicts the model just loaded (other
+    // instances' loads can, once the shared cache is full).
+    if (request.kind == VoLumLoadKind::Main && loadSucceeded && !mVolumNeedsLoad.load() && !mVolumLoaderStop.load()
+        && request.ampIdx >= 0 && !request.rigsRoot.empty())
     {
-      std::lock_guard<std::mutex> lock(mVolumLoaderMutex);
-      mVolumLoadResults.push_back(std::move(result));
+      try
+      {
+        const fs::path ampDir = fs::path(request.rigsRoot) / volum::kAmps[request.ampIdx].folderName;
+        std::error_code ec;
+        if (fs::is_directory(ampDir, ec))
+        {
+          std::vector<std::string> siblings;
+          for (const auto& entry : fs::directory_iterator(ampDir, ec))
+          {
+            if (mVolumNeedsLoad.load() || mVolumLoaderStop.load())
+              break;
+            if (!entry.is_regular_file(ec))
+              continue;
+            if (entry.path().extension() != ".nam")
+              continue;
+
+            std::error_code pathEc;
+            const std::string prefetchPath = fs::weakly_canonical(entry.path(), pathEc).string();
+            if (pathEc || prefetchPath.empty() || prefetchPath == request.fileToLoad)
+              continue;
+            siblings.push_back(prefetchPath);
+          }
+
+          const auto toPrefetch =
+            volum::nam_cache::SelectPrefetchPaths(request.fileToLoad, siblings, volum::nam_cache::kPrefetchMaxEntries);
+          // Already-cached picks are moved to the front (lowest priority
+          // first). Skipping them left the previous channel at the back, so
+          // one step on the same cab evicted it.
+          std::unordered_map<std::string, std::string> keys;
+          for (const auto& path : toPrefetch)
+            keys[path] = volum::nam_cache::DspCacheKey(path);
+          const auto plan = volum::nam_cache::PlanPrefetchActions(
+            toPrefetch, [&](const std::string& path) { return dspCache.Contains(keys[path]); });
+          for (const auto& cachedPath : plan.promote)
+            dspCache.Touch(keys[cachedPath]);
+          for (const auto& prefetchPath : plan.fetch)
+          {
+            if (mVolumNeedsLoad.load() || mVolumLoaderStop.load())
+              break;
+            _VolumQueueMainPrefetch(prefetchPath);
+          }
+        }
+      }
+      catch (const std::exception&)
+      {
+      }
     }
   }
 }

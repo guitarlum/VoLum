@@ -2203,13 +2203,28 @@ TEST_CASE("VoLum NAM loaders are owned and publish through DSP staging")
   RequireContains(source, "mVolumLoadResults.push_back(std::move(result));");
 }
 
-TEST_CASE("VoLum NAM cache copies dspData before Core consumes cached fields")
+TEST_CASE("VoLum NAM cache builds without mutating shared dspData or redundant prewarms")
 {
   const std::string source = ReadPluginSource();
+  const std::string loader = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLoader.inc.cpp");
+  const std::string namData = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNamDspData.h");
+  const std::string stageModel = MemberFnUntilNext(source, "std::string NeuralAmpModeler::_StageModel(");
 
-  RequireContains(source, "nam::dspData cachedConfig = *shared;");
-  RequireContains(source, "return nam::get_dsp(cachedConfig);");
-  RequireDoesNotContain(source, "return nam::get_dsp(*shared);");
+  // BuildDspFromData takes const nam::dspData& so the shared cache entry is
+  // compile-time immutable and neither path calls nam::get_dsp(*shared) or the
+  // multi-prewarm nam::get_dsp(path) overload. Slice selection happens once
+  // inside BuildDspFromData (no redundant SetSlimmableSize calls), and both
+  // paths catch std::exception to guard against malformed JSON/version errors.
+  RequireContains(namData, "BuildDspFromData(const nam::dspData& conf,");
+  RequireContains(loader, "return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm);");
+  RequireDoesNotContain(loader, "nam::get_dsp(");
+  RequireDoesNotContain(loader, "->SetSlimmableSize(");
+  RequireContains(loader, "catch (const std::exception& e)");
+  RequireContains(stageModel, "volum::nam_cache::AcquireDspData(volum::nam_cache::GlobalDspCache(), modelPath.Get())");
+  RequireContains(stageModel, "volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm)");
+  RequireDoesNotContain(stageModel, "nam::get_dsp(");
+  RequireDoesNotContain(stageModel, "->SetSlimmableSize(");
+  RequireContains(stageModel, "catch (const std::exception& e)");
 }
 
 TEST_CASE("Switching from a custom IR to a baked cab keeps convolving until the swap")
