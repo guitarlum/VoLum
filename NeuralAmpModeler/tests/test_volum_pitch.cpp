@@ -738,3 +738,151 @@ TEST_CASE("VoLumPitch POLY holds pitch across a long sustain (no drift)")
   INFO("early=", fEarly, " late=", fLate);
   CHECK(std::abs(cents(fLate, fEarly)) < 10.0);
 }
+
+TEST_CASE("VoLumPitch <= 50 kHz (44.1 kHz and 48 kHz) is bit-identical to reference kernels")
+{
+  for (double sr : {44100.0, 48000.0})
+  {
+    const size_t n = static_cast<size_t>(sr);
+    std::vector<DSP_SAMPLE> in(n, 0.0);
+    for (int h = 1; h <= 6; ++h)
+      for (size_t i = 0; i < n; ++i)
+      {
+        const double t = static_cast<double>(i) / sr;
+        in[i] += static_cast<DSP_SAMPLE>((0.3 / h) * std::exp(-t * (0.5 + 0.3 * h)) * std::sin(2.0 * M_PI * 110.0 * h * t));
+      }
+
+    struct Case
+    {
+      VoLumPitch::Mode mode;
+      double semi;
+      VoLumPitch::Character ch;
+    };
+    const Case cases[] = {
+      {VoLumPitch::Mode::Transpose, -5.0, VoLumPitch::Character::Drop},
+      {VoLumPitch::Mode::Transpose, 7.0, VoLumPitch::Character::Instant},
+      {VoLumPitch::Mode::Transpose, -12.0, VoLumPitch::Character::Poly},
+      {VoLumPitch::Mode::Transpose, 7.0, VoLumPitch::Character::Poly},
+      {VoLumPitch::Mode::Octaver, 0.0, VoLumPitch::Character::Drop},
+    };
+    for (const Case& c : cases)
+    {
+      std::vector<DSP_SAMPLE> outs[2];
+      for (int ref = 0; ref < 2; ++ref)
+      {
+        VoLumPitch pitch;
+        pitch.DebugSetReferenceKernels(ref == 1);
+        pitch.Configure(sr, kBlock);
+        pitch.Reset();
+        pitch.SetParams(c.mode, c.semi, 1.0, 0.8, 0.8, 1.0, VoLumPitch::Voicing::Modern, 0.0, c.ch);
+        outs[ref] = runStream(pitch, in);
+      }
+      REQUIRE(outs[0].size() == outs[1].size());
+      double maxDiff = 0.0;
+      for (size_t i = 0; i < outs[0].size(); ++i)
+        maxDiff = std::max(maxDiff, std::abs(static_cast<double>(outs[0][i]) - static_cast<double>(outs[1][i])));
+      INFO("sr=", sr, " mode=", static_cast<int>(c.mode), " semi=", c.semi, " ch=", static_cast<int>(c.ch));
+      CHECK(maxDiff == 0.0);
+    }
+  }
+}
+
+TEST_CASE("VoLumPitch high sample rates (96 kHz and 192 kHz) stay finite on edge inputs and rapid rate switches")
+{
+  const std::vector<double> rateSeq = {48000.0, 192000.0, 44100.0, 96000.0, 176400.0, 88200.0, 192000.0, 48000.0};
+  VoLumPitch pitch;
+  for (double sr : rateSeq)
+  {
+    pitch.Configure(sr, 256);
+    pitch.Reset();
+    for (auto ch : {VoLumPitch::Character::Drop, VoLumPitch::Character::Instant, VoLumPitch::Character::Poly})
+    {
+      pitch.SetParams(VoLumPitch::Mode::Transpose, -7.0, 1.0, 0.8, 0.8, 0.5, VoLumPitch::Voicing::Modern, 0.0, ch);
+      const size_t n = static_cast<size_t>(0.12 * sr);
+      // Silence, unit impulse, low 41.2 Hz, high 1318.5 Hz, and NaN/Inf injection.
+      for (int kind = 0; kind < 5; ++kind)
+      {
+        std::vector<DSP_SAMPLE> in(n, 0.0);
+        if (kind == 1 && !in.empty())
+          in[in.size() / 4] = 1.0;
+        else if (kind == 2 || kind == 3)
+        {
+          const double f = (kind == 2) ? 41.2 : 1318.51;
+          for (size_t i = 0; i < n; ++i)
+            in[i] = static_cast<DSP_SAMPLE>(0.5 * std::sin(2.0 * M_PI * f * static_cast<double>(i) / sr));
+        }
+        else if (kind == 4 && in.size() > 64)
+        {
+          for (size_t i = 0; i < n; ++i)
+            in[i] = static_cast<DSP_SAMPLE>(0.3 * std::sin(2.0 * M_PI * 110.0 * static_cast<double>(i) / sr));
+          in[17] = static_cast<DSP_SAMPLE>(std::nan(""));
+          in[33] = static_cast<DSP_SAMPLE>(INFINITY);
+          in[49] = static_cast<DSP_SAMPLE>(-INFINITY);
+        }
+        auto out = runStream(pitch, in);
+        double peak = 0.0;
+        for (DSP_SAMPLE v : out)
+        {
+          REQUIRE(std::isfinite(static_cast<double>(v)));
+          peak = std::max(peak, std::abs(static_cast<double>(v)));
+        }
+        INFO("sr=", sr, " ch=", static_cast<int>(ch), " kind=", kind, " peak=", peak);
+        CHECK(peak < 8.0);
+      }
+    }
+  }
+}
+
+TEST_CASE("VoLumPitch high sample rates (96 kHz and 192 kHz) preserve pitch accuracy")
+{
+  for (double sr : {96000.0, 192000.0})
+  {
+    const double base = 110.0;
+    const size_t n = static_cast<size_t>(1.2 * sr);
+    std::vector<DSP_SAMPLE> in(n);
+    for (size_t i = 0; i < n; ++i)
+      in[i] = static_cast<DSP_SAMPLE>(0.5 * std::sin(2.0 * M_PI * base * static_cast<double>(i) / sr));
+
+    for (auto ch : {VoLumPitch::Character::Drop, VoLumPitch::Character::Instant, VoLumPitch::Character::Poly})
+    {
+      for (int semi : {-7, 7})
+      {
+        VoLumPitch pitch;
+        pitch.Configure(sr, kBlock);
+        pitch.Reset();
+        pitch.SetParams(VoLumPitch::Mode::Transpose, static_cast<double>(semi), 1.0, 0.0, 0.0, 0.0,
+                        VoLumPitch::Voicing::Modern, 0.0, ch);
+        auto out = runStream(pitch, in);
+        const double target = base * std::pow(2.0, semi / 12.0);
+        const size_t from = static_cast<size_t>(pitch.Latency()) + static_cast<size_t>(0.5 * sr);
+        const size_t len = static_cast<size_t>(0.25 * sr);
+        const int minLag = std::max(8, static_cast<int>(sr / (target * 2.0)));
+        const int maxLag = static_cast<int>(sr / (target * 0.5));
+        // Estimate output frequency at `sr` via normalized-peak autocorrelation.
+        std::vector<double> r(static_cast<size_t>(maxLag) + 1, 0.0);
+        double rMax = 0.0;
+        for (int lag = minLag; lag <= maxLag; ++lag)
+        {
+          double acc = 0.0;
+          for (size_t i = 0; i < len; ++i)
+            acc += static_cast<double>(out[from + i]) * static_cast<double>(out[from + i + static_cast<size_t>(lag)]);
+          r[static_cast<size_t>(lag)] = acc;
+          rMax = std::max(rMax, acc);
+        }
+        double measured = sr / static_cast<double>(minLag);
+        for (int lag = minLag + 1; lag < maxLag; ++lag)
+        {
+          if (r[static_cast<size_t>(lag)] >= 0.8 * rMax
+              && r[static_cast<size_t>(lag)] >= r[static_cast<size_t>(lag) - 1]
+              && r[static_cast<size_t>(lag)] >= r[static_cast<size_t>(lag) + 1])
+          {
+            measured = sr / static_cast<double>(lag);
+            break;
+          }
+        }
+        INFO("sr=", sr, " ch=", static_cast<int>(ch), " semi=", semi, " target=", target, " measured=", measured);
+        CHECK(std::abs(cents(measured, target)) < 35.0);
+      }
+    }
+  }
+}

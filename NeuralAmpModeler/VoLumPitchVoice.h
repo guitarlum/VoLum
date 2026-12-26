@@ -75,6 +75,31 @@ public:
     mCandWin.assign(static_cast<size_t>(std::max(maxCandSpan, 1)), 0.0);
     mCandSq.assign(mCandWin.size(), 0.0);
 
+    // Coarse-to-fine WSOLA scratch for sample rates above 50 kHz: box-average down to
+    // ~24 kHz for the coarse lag scan, then refine the top distinct peaks at full host
+    // sample rate. At <= 50 kHz (44.1 / 48 kHz), mWsolaDecim == 1 and the exact full-rate
+    // scan runs bit-for-bit identically.
+    mWsolaDecim = (mSampleRate > PitchTracker::kDecimateAboveSampleRate)
+                    ? std::max(2, static_cast<int>(std::lround(mSampleRate / 24000.0)))
+                    : 1;
+    if (mWsolaDecim > 1)
+    {
+      const int maxCoarseWin = std::max(1, worst.corrWin / mWsolaDecim);
+      const int maxCoarseSpan = std::max(1, maxCandSpan / mWsolaDecim + 2);
+      const int maxCoarseLags = std::max(1, maxCoarseSpan - maxCoarseWin + 2);
+      mCoarseRefWin.assign(static_cast<size_t>(maxCoarseWin), 0.0);
+      mCoarseCandWin.assign(static_cast<size_t>(maxCoarseSpan), 0.0);
+      mCoarseCandSq.assign(static_cast<size_t>(maxCoarseSpan), 0.0);
+      mCoarseCorr.assign(static_cast<size_t>(maxCoarseLags), -2.0);
+    }
+    else
+    {
+      mCoarseRefWin.clear();
+      mCoarseCandWin.clear();
+      mCoarseCandSq.clear();
+      mCoarseCorr.clear();
+    }
+
     mPeriodUpdate = std::max(1, static_cast<int>(std::lround(mSampleRate * 0.01)));
     SetCharacter(Character::Drop);
     Reset();
@@ -452,11 +477,45 @@ private:
            && static_cast<size_t>(lagMax - lagMin + 1) <= mCorrScratch.size();
   }
 
+  // Extract `count` consecutive ring samples at delays `startDelay + 0 .. startDelay + count - 1`.
+  // Used on the > 50 kHz coarse-to-fine path so 192 kHz splices do not execute 12k floor/mod loops.
+  bool _ExtractLinearFromRing(double startDelay, int count, double* dst) const
+  {
+    const size_t n = mBuf.size();
+    if (n == 0 || count <= 0 || !std::isfinite(startDelay))
+      return false;
+    const double sz = static_cast<double>(n);
+    double rp = static_cast<double>(mWrite) - startDelay;
+    if (!std::isfinite(rp))
+      return false;
+    rp = std::fmod(rp, sz);
+    if (rp < 0.0)
+      rp += sz;
+    if (rp >= sz)
+      rp -= sz;
+    const double fl = std::floor(rp);
+    size_t i0 = static_cast<size_t>(fl);
+    if (i0 >= n)
+      i0 %= n;
+    const double frac = rp - fl;
+    const double oneMinusFrac = 1.0 - frac;
+    const double* b = mBuf.data();
+    for (int i = 0; i < count; ++i)
+    {
+      const size_t i1 = (i0 + 1 >= n) ? 0 : i0 + 1;
+      dst[i] = b[i0] * oneMinusFrac + b[i1] * frac;
+      i0 = (i0 == 0) ? n - 1 : i0 - 1;
+    }
+    return true;
+  }
+
   // Extract-once WSOLA: overlapping candidate windows share interpolating ring
   // reads, so the nested `_ReadAtDelay(dc + j)` loop was ~search*corrWin ring
   // walks per splice (POLY: ~590k up, ~1.2M down). Fill the span once with the
   // same reader, then run the identical j-loop sum order from that linear buffer.
   // Same winner, same alignment; the cost is the interpolations, not the FMAs.
+  // Above 50 kHz, runs coarse-to-fine scan (box-averaged coarse search + full-rate
+  // refinement around the top distinct peaks) to prevent O(sr^2) splice spikes.
   double _WsolaRefineRange(double cand, int lagMin, int lagMax, bool preferNearest)
   {
     const int win = mCorrWin;
@@ -465,24 +524,350 @@ private:
     const int span = (lagMax - lagMin) + win;
     if (span <= 0 || static_cast<size_t>(span) > mCandWin.size())
       return cand; // never reachable with Configure()'s sizing; fail safe, no alloc
+
+    const bool useCoarseToFine = !mReferenceKernels && mWsolaDecim > 1;
     double rn = 0.0;
-    for (int j = 0; j < win; ++j)
+    if (useCoarseToFine)
     {
-      const double v = _ReadAtDelay(mDelay + j);
-      mRefWin[static_cast<size_t>(j)] = v;
-      rn += v * v;
+      if (!std::isfinite(cand) || !std::isfinite(mDelay))
+        return std::isfinite(cand) ? cand : static_cast<double>(mLatency);
+      if (!_ExtractLinearFromRing(mDelay, win, mRefWin.data())
+          || !_ExtractLinearFromRing(cand + static_cast<double>(lagMin), span, mCandWin.data()))
+        return cand;
+      for (int j = 0; j < win; ++j)
+      {
+        const double v = mRefWin[static_cast<size_t>(j)];
+        rn += v * v;
+      }
+      if (!std::isfinite(rn))
+        return cand;
+      rn = std::sqrt(rn) + 1e-9;
     }
-    rn = std::sqrt(rn) + 1e-9;
-    for (int i = 0; i < span; ++i)
-      mCandWin[static_cast<size_t>(i)] = _ReadAtDelay(cand + static_cast<double>(lagMin + i));
+    else
+    {
+      for (int j = 0; j < win; ++j)
+      {
+        const double v = _ReadAtDelay(mDelay + j);
+        mRefWin[static_cast<size_t>(j)] = v;
+        rn += v * v;
+      }
+      rn = std::sqrt(rn) + 1e-9;
+      for (int i = 0; i < span; ++i)
+        mCandWin[static_cast<size_t>(i)] = _ReadAtDelay(cand + static_cast<double>(lagMin + i));
+    }
     double bestC = -2.0;
     int bestLag = 0;
     bool any = false;
     if (mReferenceKernels)
       _WsolaScanReference(cand, lagMin, lagMax, win, rn, bestC, bestLag, any);
+    else if (useCoarseToFine)
+      _WsolaScanCoarseToFine(cand, lagMin, lagMax, win, rn, preferNearest, bestC, bestLag, any);
     else
       _WsolaScan(cand, lagMin, lagMax, win, rn, bestC, bestLag, any);
     return _WsolaPick(cand, lagMin, lagMax, preferNearest, bestC, bestLag, any);
+  }
+
+  // Coarse-to-fine WSOLA for sample rates > 50 kHz:
+  // 1. Box-average reference & valid candidate span by mWsolaDecim into pre-allocated scratch.
+  // 2. Run the lag-blocked coarse correlation scan.
+  // 3. Pick the top 3 distinct coarse local peaks (plus up to 2 nearest near-best peaks when
+  //    preferNearest is true so upshift group-delay alignment is preserved).
+  // 4. Merge refinement intervals (radius = mWsolaDecim) and evaluate exact full-rate
+  //    correlations over those intervals only. Zero heap allocations.
+  void _WsolaScanCoarseToFine(double cand, int lagMin, int lagMax, int win, double rn, bool preferNearest,
+                              double& bestC, int& bestLag, bool& any)
+  {
+    const int totalLags = lagMax - lagMin + 1;
+    const double dcMin = static_cast<double>(mXfade) + 1.0;
+    int validLagMin = lagMin;
+    while (validLagMin <= lagMax && cand + static_cast<double>(validLagMin) < dcMin)
+      ++validLagMin;
+    if (validLagMin > lagMax)
+    {
+      std::fill(mCorrScratch.begin(), mCorrScratch.begin() + static_cast<size_t>(totalLags), -2.0);
+      return;
+    }
+
+    const int validLags = lagMax - validLagMin + 1;
+    const int decim = mWsolaDecim;
+    const int cwin = win / decim;
+    const int validOffset = validLagMin - lagMin;
+    const int validSpan = (validLags - 1) + win;
+    const int cspan = validSpan / decim;
+    const int clags = cspan - cwin + 1;
+    if (decim <= 1 || cwin < 8 || clags <= 8 || static_cast<size_t>(cwin) > mCoarseRefWin.size()
+        || static_cast<size_t>(cspan) > mCoarseCandWin.size() || static_cast<size_t>(clags) > mCoarseCorr.size())
+    {
+      _WsolaScan(cand, lagMin, lagMax, win, rn, bestC, bestLag, any);
+      return;
+    }
+
+    std::fill(mCorrScratch.begin(), mCorrScratch.begin() + static_cast<size_t>(totalLags), -2.0);
+
+    const double invDecim = 1.0 / static_cast<double>(decim);
+    double crn = 0.0;
+    for (int i = 0; i < cwin; ++i)
+    {
+      double acc = 0.0;
+      const int base = i * decim;
+      for (int m = 0; m < decim; ++m)
+        acc += mRefWin[static_cast<size_t>(base + m)];
+      const double v = acc * invDecim;
+      mCoarseRefWin[static_cast<size_t>(i)] = v;
+      crn += v * v;
+    }
+    if (!std::isfinite(crn))
+      return;
+    crn = std::sqrt(crn) + 1e-9;
+
+    for (int i = 0; i < cspan; ++i)
+    {
+      double acc = 0.0;
+      const int base = validOffset + i * decim;
+      for (int m = 0; m < decim; ++m)
+        acc += mCandWin[static_cast<size_t>(base + m)];
+      const double v = acc * invDecim;
+      mCoarseCandWin[static_cast<size_t>(i)] = v;
+#if defined(VOLUM_PITCH_SSE2)
+      mCoarseCandSq[static_cast<size_t>(i)] = v * v;
+#endif
+    }
+
+    double dot[kWsolaBlock];
+    double sn[kWsolaBlock];
+    double coarseBestC = -2.0;
+    for (int c = 0; c < clags;)
+    {
+      const int count = std::min(kWsolaBlock, clags - c);
+      pitch_kernels::WindowCorrelations(
+        mCoarseRefWin.data(), mCoarseCandWin.data() + c, mCoarseCandSq.data() + c, cwin, count, dot, sn);
+      for (int b = 0; b < count; ++b, ++c)
+      {
+        const double denom = crn * (std::sqrt(std::max(0.0, sn[b])) + 1e-9);
+        const double cc = (denom > 0.0) ? (dot[b] / denom) : -2.0;
+        const double finiteCc = std::isfinite(cc) ? cc : -2.0;
+        mCoarseCorr[static_cast<size_t>(c)] = finiteCc;
+        if (finiteCc > coarseBestC)
+          coarseBestC = finiteCc;
+      }
+    }
+    if (coarseBestC <= -1.5)
+      return;
+
+    // Top 3 distinct coarse local maxima (separated by >= 2 coarse bins so one wide peak
+    // does not consume multiple refinement slots).
+    constexpr int kTopPeaks = 3;
+    int topIdx[kTopPeaks] = {};
+    double topVal[kTopPeaks] = {-2.0, -2.0, -2.0};
+    int numTop = 0;
+    for (int c = 0; c < clags; ++c)
+    {
+      const double v = mCoarseCorr[static_cast<size_t>(c)];
+      if ((c > 0 && v < mCoarseCorr[static_cast<size_t>(c - 1)])
+          || (c + 1 < clags && v < mCoarseCorr[static_cast<size_t>(c + 1)]))
+        continue;
+      int adjSlot = -1;
+      for (int j = 0; j < numTop; ++j)
+      {
+        if (std::abs(c - topIdx[j]) <= 1)
+        {
+          adjSlot = j;
+          break;
+        }
+      }
+      if (adjSlot >= 0)
+      {
+        if (v > topVal[adjSlot])
+        {
+          topIdx[adjSlot] = c;
+          topVal[adjSlot] = v;
+          while (adjSlot > 0 && topVal[adjSlot] > topVal[adjSlot - 1])
+          {
+            std::swap(topIdx[adjSlot], topIdx[adjSlot - 1]);
+            std::swap(topVal[adjSlot], topVal[adjSlot - 1]);
+            --adjSlot;
+          }
+        }
+        continue;
+      }
+      if (numTop < kTopPeaks)
+      {
+        int pos = numTop++;
+        topIdx[pos] = c;
+        topVal[pos] = v;
+        while (pos > 0 && topVal[pos] > topVal[pos - 1])
+        {
+          std::swap(topIdx[pos], topIdx[pos - 1]);
+          std::swap(topVal[pos], topVal[pos - 1]);
+          --pos;
+        }
+      }
+      else if (v > topVal[kTopPeaks - 1])
+      {
+        int pos = kTopPeaks - 1;
+        topIdx[pos] = c;
+        topVal[pos] = v;
+        while (pos > 0 && topVal[pos] > topVal[pos - 1])
+        {
+          std::swap(topIdx[pos], topIdx[pos - 1]);
+          std::swap(topVal[pos], topVal[pos - 1]);
+          --pos;
+        }
+      }
+    }
+
+    struct LagInterval
+    {
+      int lo = 0;
+      int hi = 0;
+    };
+    constexpr int kMaxIntervals = kTopPeaks + 2;
+    LagInterval intervals[kMaxIntervals];
+    int numIntervals = 0;
+    const int radius = decim;
+    auto addPeak = [&](int c) {
+      if (numIntervals >= kMaxIntervals)
+        return;
+      const int center = validLagMin + c * decim;
+      intervals[numIntervals++] = {std::max(validLagMin, center - radius), std::min(lagMax, center + radius)};
+    };
+    for (int j = 0; j < numTop; ++j)
+      addPeak(topIdx[j]);
+
+    // When preferNearest is active (upshift), also refine the nearest coarse local maxima
+    // close to coarseBestC so _WsolaPick finds the closest well-aligned lag.
+    if (preferNearest)
+    {
+      const double nearFloor = coarseBestC - (kAlignTol + 0.06);
+      int nearIdx[2] = {-1, -1};
+      int nearDist[2] = {0, 0};
+      int numNear = 0;
+      for (int c = 0; c < clags; ++c)
+      {
+        const double v = mCoarseCorr[static_cast<size_t>(c)];
+        if (v < nearFloor)
+          continue;
+        if ((c > 0 && v < mCoarseCorr[static_cast<size_t>(c - 1)])
+            || (c + 1 < clags && v < mCoarseCorr[static_cast<size_t>(c + 1)]))
+          continue;
+        const int dist = std::abs(validLagMin + c * decim);
+        bool dup = false;
+        for (int j = 0; j < numNear; ++j)
+        {
+          if (std::abs(c - nearIdx[j]) <= 1)
+          {
+            if (dist < nearDist[j])
+            {
+              nearIdx[j] = c;
+              nearDist[j] = dist;
+            }
+            dup = true;
+            break;
+          }
+        }
+        if (dup)
+          continue;
+        if (numNear < 2)
+        {
+          int pos = numNear++;
+          nearIdx[pos] = c;
+          nearDist[pos] = dist;
+          if (pos == 1 && nearDist[1] < nearDist[0])
+          {
+            std::swap(nearIdx[0], nearIdx[1]);
+            std::swap(nearDist[0], nearDist[1]);
+          }
+        }
+        else if (dist < nearDist[1])
+        {
+          nearIdx[1] = c;
+          nearDist[1] = dist;
+          if (nearDist[1] < nearDist[0])
+          {
+            std::swap(nearIdx[0], nearIdx[1]);
+            std::swap(nearDist[0], nearDist[1]);
+          }
+        }
+      }
+      for (int j = 0; j < numNear; ++j)
+        addPeak(nearIdx[j]);
+    }
+
+    if (numIntervals == 0)
+      return;
+
+    // Sort intervals by `lo` and merge overlaps/adjacencies so no full-rate lag is scanned twice.
+    for (int i = 1; i < numIntervals; ++i)
+    {
+      const LagInterval key = intervals[i];
+      int j = i - 1;
+      while (j >= 0 && intervals[j].lo > key.lo)
+      {
+        intervals[j + 1] = intervals[j];
+        --j;
+      }
+      intervals[j + 1] = key;
+    }
+    int merged = 0;
+    for (int i = 1; i < numIntervals; ++i)
+    {
+      if (intervals[i].lo <= intervals[merged].hi + 1)
+        intervals[merged].hi = std::max(intervals[merged].hi, intervals[i].hi);
+      else
+        intervals[++merged] = intervals[i];
+    }
+    numIntervals = merged + 1;
+
+#if defined(VOLUM_PITCH_SSE2)
+    int sqFilledEnd = 0;
+#endif
+    for (int iv = 0; iv < numIntervals; ++iv)
+    {
+      const int lo = intervals[iv].lo;
+      const int hi = intervals[iv].hi;
+#if defined(VOLUM_PITCH_SSE2)
+      const int sqStart = std::max(sqFilledEnd, lo - lagMin);
+      const int sqEnd = (hi - lagMin) + win;
+      for (int i = sqStart; i < sqEnd; ++i)
+      {
+        const double v = mCandWin[static_cast<size_t>(i)];
+        mCandSq[static_cast<size_t>(i)] = v * v;
+      }
+      if (sqEnd > sqFilledEnd)
+        sqFilledEnd = sqEnd;
+#endif
+      int lag = lo;
+      while (lag <= hi)
+      {
+        const int count = std::min(kWsolaBlock, hi - lag + 1);
+        const size_t offset = static_cast<size_t>(lag - lagMin);
+        pitch_kernels::WindowCorrelations(
+          mRefWin.data(), mCandWin.data() + offset, mCandSq.data() + offset, win, count, dot, sn);
+        for (int b = 0; b < count; ++b, ++lag)
+        {
+          const size_t slot = static_cast<size_t>(lag - lagMin);
+          const double dc = cand + lag;
+          if (dc < dcMin)
+          {
+            mCorrScratch[slot] = -2.0;
+            continue;
+          }
+          const double cc = dot[b] / (rn * (std::sqrt(std::max(0.0, sn[b])) + 1e-9));
+          if (!std::isfinite(cc))
+          {
+            mCorrScratch[slot] = -2.0;
+            continue;
+          }
+          mCorrScratch[slot] = cc;
+          if (cc > bestC)
+          {
+            bestC = cc;
+            bestLag = lag;
+            any = true;
+          }
+        }
+      }
+    }
   }
 
   static constexpr int kWsolaBlock = pitch_kernels::kWsolaBlock;
@@ -717,6 +1102,11 @@ private:
   std::vector<double> mCorrScratch;
   std::vector<double> mCandWin;
   std::vector<double> mCandSq; // mCandWin squared, for the SSE2 splice scan
+  int mWsolaDecim = 1;
+  std::vector<double> mCoarseRefWin;
+  std::vector<double> mCoarseCandWin;
+  std::vector<double> mCoarseCandSq;
+  std::vector<double> mCoarseCorr;
   size_t mWrite = 0;
   unsigned long long mWriteCount = 0;
 

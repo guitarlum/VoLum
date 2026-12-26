@@ -16,8 +16,9 @@
 
 // The pitch tracker (DROP / INSTANT / Octaver) and the POLY splice search each ran as one burst
 // inside a single audio callback: 1.5-9 ms, past a 64-frame buffer. They now compute several lags
-// per pass and the Octaver's two voices share one tracker. The sound contract is exact: every
-// render must carry the 1.3.0 engine's bits.
+// per pass, the Octaver's two voices share one tracker, and sample rates above 50 kHz decimate the
+// tracker window (~48 kHz) and run coarse-to-fine WSOLA. At <= 50 kHz (44.1 / 48 kHz), every render
+// keeps the 1.3.0 engine's exact bits.
 
 #if defined(__SANITIZE_ADDRESS__)
   #define VOLUM_PITCH_BURST_SANITIZED 1
@@ -138,7 +139,6 @@ std::vector<PedalCase> PedalCases()
     {"transpose poly -12 48k/64", 48000.0, 64, M::Transpose, -12.0, V::Modern, Character::Poly},
     {"transpose poly +7 48k/64", 48000.0, 64, M::Transpose, 7.0, V::Modern, Character::Poly},
     {"octaver modern 44.1k/96", 44100.0, 96, M::Octaver, 0.0, V::Modern, Character::Instant},
-    {"transpose instant -7 96k/256", 96000.0, 256, M::Transpose, -7.0, V::Modern, Character::Instant},
   };
 }
 
@@ -214,7 +214,6 @@ const char* LinuxPinnedHash(const std::string& name)
     {"transpose poly -12 48k/64", "75a0d82fc570d89c658879014436fa2c34b9032218b858b8c8d45cdf3c92bc93"},
     {"transpose poly +7 48k/64", "cbccb47c0e46a34890c989dcc426067e6bdfbba66b3c3ec50ffc286c732d6fe6"},
     {"octaver modern 44.1k/96", "0cbb9dedd0455a0328ecfc8a3f229621699b56a423b4c4df4b747036db587416"},
-    {"transpose instant -7 96k/256", "6690fd9973cb8b8783025947ed87ad4edd9b66f7ec95c3f135f04ca35bba2810"},
     {"mode switches", "c0089ee0c700aaadf5bed4f7f863993b1ecbcba79d76d355e6e6fc30c7b0deda"},
   };
   for (const Pin& p : pins)
@@ -260,7 +259,6 @@ const char* PinnedHash(const std::string& name)
     {"transpose poly -12 48k/64", "de0ba450f7e7be421f872a80700e03ee280c77033d9ea46d813c09d9c018eaee"},
     {"transpose poly +7 48k/64", "3f78aa8275600be1010da24405fd7b2ce3b273dc00df7dfa8212922034527e5b"},
     {"octaver modern 44.1k/96", "b7409bea55bce15582447632f505cce73e68c322530c5acaa59f8f40312c1c6c"},
-    {"transpose instant -7 96k/256", "3fb08a438c9cbd9d64dc942cc2313a7e827e3f0d9fc427425bc4e14dc6145a80"},
     {"mode switches", "fe46316a939e7fd7a7ff1b7c30b1ef5efeeb1774d0d46fc23e3f2eaa1ca30da0"},
   };
   for (const Pin& p : pins)
@@ -334,14 +332,15 @@ TEST_CASE("Pitch burst: Octaver replays several period updates per host block ex
 
 TEST_CASE("Pitch burst: blocked tracker matches the one-lag-at-a-time oracle")
 {
-  // Covers voiced notes, the silent slot (energy gate) and noise (weak peak), at three rates.
+  // Covers voiced notes, the silent slot (energy gate) and noise (weak peak), at <= 50 kHz rates
+  // where the tracker stays bit-identical to the full-rate oracle. High sample rates (> 50 kHz)
+  // intentionally decimate and are pinned by the high-SR accuracy test below.
   struct Rate
   {
     double sampleRate;
     Character character;
   };
-  for (const Rate& rate :
-       {Rate{48000.0, Character::Drop}, Rate{44100.0, Character::Instant}, Rate{96000.0, Character::Instant}})
+  for (const Rate& rate : {Rate{48000.0, Character::Drop}, Rate{44100.0, Character::Instant}})
   {
     const std::vector<double> in = MakeProgram(rate.sampleRate, 3.3);
     const size_t block = 97;
@@ -617,5 +616,261 @@ TEST_CASE("Pitch burst: reported latency is unchanged")
     pitch.SetParams(
       VoLumPitch::Mode::Transpose, -5.0, 1.0, 0.8, 0.8, 1.0, VoLumPitch::Voicing::Modern, 0.0, Character::Instant);
     CHECK(pitch.Latency() == r.instant);
+  }
+}
+
+TEST_CASE("Pitch burst: 96 kHz and 192 kHz decimated tracker accuracy across 41-1320 Hz")
+{
+  using dsp::effect::PitchTracker;
+  CHECK(PitchTracker::DecimationFactorFor(44100.0) == 1);
+  CHECK(PitchTracker::DecimationFactorFor(48000.0) == 1);
+  CHECK(PitchTracker::DecimationFactorFor(88200.0) == 2);
+  CHECK(PitchTracker::DecimationFactorFor(96000.0) == 2);
+  CHECK(PitchTracker::DecimationFactorFor(176400.0) == 4);
+  CHECK(PitchTracker::DecimationFactorFor(192000.0) == 4);
+
+  for (double sr : {88200.0, 96000.0, 176400.0, 192000.0})
+  {
+    PitchTracker tracker;
+    tracker.Configure(sr);
+    const size_t ringN = 1u << 16;
+    std::vector<double> ring(ringN, 0.0);
+    std::uint32_t rng = 0x12345678u;
+    auto nextNoise = [&rng]() {
+      rng = rng * 1664525u + 1013904223u;
+      return 1e-3 * (static_cast<double>((rng >> 8) & 0x00ffffffu) / static_cast<double>(0x00ffffffu) * 2.0 - 1.0);
+    };
+
+    int cases = 0;
+    int grossErrors = 0;
+    double maxErrTruthCents = 0.0;
+    double maxErrRefCents = 0.0;
+    for (double f0 = 41.2; f0 <= 1320.0; f0 *= std::pow(2.0, 1.0 / 12.0))
+    {
+      for (double h2 : {0.3, 1.2})
+      {
+        double ph = 0.0;
+        for (size_t i = 0; i < ringN; ++i)
+        {
+          ph += 2.0 * kPi * f0 / sr;
+          ring[i] = 0.3 * std::sin(ph) + 0.3 * h2 * std::sin(2.0 * ph + 0.3) + 0.08 * std::sin(3.0 * ph) + nextNoise();
+        }
+        const size_t write = ringN - 1;
+        const double prev = sr / 100.0;
+        const auto est = tracker.Estimate(ring, write, 1u << 24, prev);
+        const auto ref = tracker.EstimateReference(ring, write, 1u << 24, prev);
+        ++cases;
+        REQUIRE(est.bestLag > 0);
+        REQUIRE(std::isfinite(est.period));
+        const double truth = sr / f0;
+        const double errTruth = std::fabs(1200.0 * std::log2(est.period / truth));
+        const double errRef = std::fabs(1200.0 * std::log2(est.period / ref.period));
+        if (errTruth >= 100.0)
+          ++grossErrors;
+        maxErrTruthCents = std::max(maxErrTruthCents, errTruth);
+        maxErrRefCents = std::max(maxErrRefCents, errRef);
+      }
+    }
+    INFO("sr=" << sr << " cases=" << cases << " grossErrors=" << grossErrors
+               << " maxErrTruthCents=" << maxErrTruthCents << " maxErrRefCents=" << maxErrRefCents);
+    CHECK(cases >= 120);
+    CHECK(grossErrors == 0);
+    CHECK(maxErrTruthCents <= 0.2);
+    CHECK(maxErrRefCents <= 0.2);
+  }
+}
+
+TEST_CASE("Pitch burst: 96 kHz and 192 kHz POLY coarse-to-fine lag agreement and audio quality")
+{
+  for (double sr : {96000.0, 192000.0})
+  {
+    const auto g = GranularVoice::SpliceGeometryFor(Character::Poly, sr);
+    const std::vector<double> in = MakeProgram(sr, 1.5, true);
+    const size_t block = 256;
+    const size_t blocks = in.size() / block;
+    const size_t startBlock = static_cast<size_t>(0.25 * sr) / block;
+    const size_t stride = std::max<size_t>(1, (blocks - startBlock) / 25);
+
+    // 1. Direct lag-agreement & correlation-loss comparison against full-rate reference scan.
+    {
+      GranularVoice voice;
+      voice.Configure(sr, static_cast<int>(block));
+      voice.SetCharacter(Character::Poly);
+      voice.SetRatio(std::pow(2.0, -7.0 / 12.0));
+      voice.Reset();
+      std::vector<DSP_SAMPLE> out(block);
+      int trials = 0, exactLag = 0;
+      double maxCorrLoss = 0.0;
+      for (size_t b = 0; b < blocks; ++b)
+      {
+        voice.Process(in.data() + b * block, out.data(), block);
+        if (b < startBlock || (b - startBlock) % stride != 0)
+          continue;
+        const double cand = voice.DebugDelay();
+        struct Range
+        {
+          int lagMin, lagMax;
+          bool preferNearest;
+        };
+        for (const Range& r : {Range{-g.search, g.search, false}, Range{0, g.search, true}})
+        {
+          const size_t count = static_cast<size_t>(r.lagMax - r.lagMin + 1);
+          const double refPick = voice.DebugWsolaRefineRangeReference(cand, r.lagMin, r.lagMax, r.preferNearest);
+          const int refLag = static_cast<int>(std::llround(refPick - cand));
+          const std::vector<double> refCorr(voice.DebugCorrScratch().begin(), voice.DebugCorrScratch().begin() + count);
+          const double refCc = refCorr[static_cast<size_t>(refLag - r.lagMin)];
+
+          const double fastPick = voice.DebugWsolaRefineRange(cand, r.lagMin, r.lagMax, r.preferNearest);
+          const int fastLag = static_cast<int>(std::llround(fastPick - cand));
+          REQUIRE(fastLag >= r.lagMin);
+          REQUIRE(fastLag <= r.lagMax);
+          const double fastCc = refCorr[static_cast<size_t>(fastLag - r.lagMin)];
+          const double loss = std::max(0.0, refCc - fastCc);
+          ++trials;
+          if (fastLag == refLag)
+            ++exactLag;
+          maxCorrLoss = std::max(maxCorrLoss, loss);
+        }
+      }
+      INFO("sr=" << sr << " trials=" << trials << " exactLag=" << exactLag << " maxCorrLoss=" << maxCorrLoss);
+      REQUIRE(trials >= 30);
+      CHECK(static_cast<double>(exactLag) / static_cast<double>(trials) >= 0.90);
+      CHECK(maxCorrLoss <= 0.02);
+    }
+
+    // 2. End-to-end POLY splice alignment, bounded output, and waveform continuity at 96k/192k.
+    for (double semi : {-12.0, -7.0, 7.0})
+    {
+      GranularVoice voice;
+      voice.Configure(sr, static_cast<int>(block));
+      voice.SetCharacter(Character::Poly);
+      voice.SetRatio(std::pow(2.0, semi / 12.0));
+      voice.DebugSetMeasureSpliceCorr(true);
+      voice.Reset();
+      std::vector<DSP_SAMPLE> out(in.size(), 0.0);
+      for (size_t off = 0; off < in.size(); off += block)
+        voice.Process(in.data() + off, out.data() + off, std::min(block, in.size() - off));
+
+      double peak = 0.0;
+      double maxStep = 0.0;
+      for (size_t i = 0; i < out.size(); ++i)
+      {
+        const double v = static_cast<double>(out[i]);
+        REQUIRE(std::isfinite(v));
+        peak = std::max(peak, std::fabs(v));
+        if (i > 0)
+          maxStep = std::max(maxStep, std::fabs(v - static_cast<double>(out[i - 1])));
+      }
+      INFO("sr=" << sr << " semi=" << semi << " splices=" << voice.SpliceStarts()
+                 << " meanCorr=" << voice.MeanSpliceCorr() << " peak=" << peak << " maxStep=" << maxStep);
+      CHECK(voice.SpliceStarts() > 3);
+      CHECK(voice.MeanSpliceCorr() > 0.85);
+      CHECK(peak > 0.05);
+      CHECK(peak < 4.0);
+      // Waveform continuity: no hard step click approaching full peak amplitude.
+      CHECK(maxStep < 0.5);
+    }
+  }
+}
+
+TEST_CASE("Pitch burst: 96 kHz and 192 kHz tracker and POLY splice bursts stay far below full-rate reference"
+          * doctest::skip(kSkipTiming))
+{
+  using dsp::effect::PitchTracker;
+  for (double sr : {96000.0, 192000.0})
+  {
+    const std::vector<double> in = MakeProgram(sr, 1.0, true);
+
+    // Tracker single-estimate speedup vs full-rate EstimateReference.
+    {
+      PitchTracker tracker;
+      tracker.Configure(sr);
+      std::vector<double> ring(1u << 16, 0.0);
+      const size_t copyN = std::min(ring.size(), in.size());
+      std::copy(in.begin(), in.begin() + static_cast<long>(copyN), ring.begin());
+      std::vector<double> liveUs, refUs;
+      const double prev = sr / 110.0;
+      for (int i = 0; i < 12; ++i)
+      {
+        const size_t write = static_cast<size_t>(copyN - 1 - static_cast<size_t>(i) * 256);
+        auto timeOne = [&](bool reference) {
+          const auto t0 = std::chrono::steady_clock::now();
+          auto est = reference ? tracker.EstimateReference(ring, write, 1u << 24, prev)
+                               : tracker.Estimate(ring, write, 1u << 24, prev);
+          const double dt = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+          REQUIRE(est.bestLag >= 0);
+          return dt;
+        };
+        double tl = 0.0, tr = 0.0;
+        if (i % 2 == 0)
+        {
+          tl = timeOne(false);
+          tr = timeOne(true);
+        }
+        else
+        {
+          tr = timeOne(true);
+          tl = timeOne(false);
+        }
+        if (i >= 2)
+        {
+          liveUs.push_back(tl);
+          refUs.push_back(tr);
+        }
+      }
+      const double ratio = Median(liveUs) / std::max(1e-3, Median(refUs));
+      INFO("tracker sr=" << sr << " live median=" << Median(liveUs) << " us, ref median=" << Median(refUs)
+                         << " us, ratio=" << ratio);
+      CHECK(ratio <= (sr >= 150000.0 ? 0.15 : 0.45));
+    }
+
+    // POLY WSOLA single-splice speedup vs full-rate DebugWsolaRefineRangeReference.
+    {
+      const auto g = GranularVoice::SpliceGeometryFor(Character::Poly, sr);
+      GranularVoice voice;
+      voice.Configure(sr, 256);
+      voice.SetCharacter(Character::Poly);
+      voice.SetRatio(std::pow(2.0, -7.0 / 12.0));
+      voice.Reset();
+      std::vector<DSP_SAMPLE> out(256);
+      const size_t warmBlocks = static_cast<size_t>(0.3 * sr) / 256;
+      for (size_t b = 0; b < warmBlocks; ++b)
+        voice.Process(in.data() + b * 256, out.data(), 256);
+
+      std::vector<double> liveUs, refUs;
+      for (int i = 0; i < 12; ++i)
+      {
+        voice.Process(in.data() + (warmBlocks + static_cast<size_t>(i)) * 256, out.data(), 256);
+        const double cand = voice.DebugDelay();
+        auto timeOne = [&](bool reference) {
+          const auto t0 = std::chrono::steady_clock::now();
+          const double picked = reference ? voice.DebugWsolaRefineRangeReference(cand, -g.search, g.search, false)
+                                          : voice.DebugWsolaRefineRange(cand, -g.search, g.search, false);
+          const double dt = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+          REQUIRE(std::isfinite(picked));
+          return dt;
+        };
+        double tl = 0.0, tr = 0.0;
+        if (i % 2 == 0)
+        {
+          tl = timeOne(false);
+          tr = timeOne(true);
+        }
+        else
+        {
+          tr = timeOne(true);
+          tl = timeOne(false);
+        }
+        if (i >= 2)
+        {
+          liveUs.push_back(tl);
+          refUs.push_back(tr);
+        }
+      }
+      const double ratio = Median(liveUs) / std::max(1e-3, Median(refUs));
+      INFO("POLY WSOLA sr=" << sr << " live median=" << Median(liveUs) << " us, ref median=" << Median(refUs)
+                            << " us, ratio=" << ratio);
+      CHECK(ratio <= (sr >= 150000.0 ? 0.15 : 0.35));
+    }
   }
 }
