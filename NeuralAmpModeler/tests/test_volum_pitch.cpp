@@ -4,6 +4,7 @@
 #define _USE_MATH_DEFINES
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 #ifndef M_PI
@@ -739,9 +740,10 @@ TEST_CASE("VoLumPitch POLY holds pitch across a long sustain (no drift)")
   CHECK(std::abs(cents(fLate, fEarly)) < 10.0);
 }
 
-TEST_CASE("VoLumPitch <= 50 kHz (44.1 kHz and 48 kHz) is bit-identical to reference kernels")
+TEST_CASE("VoLumPitch <= 50 kHz (44.1 kHz, 48 kHz, and 50 kHz boundary) is bit-identical to reference kernels")
 {
-  for (double sr : {44100.0, 48000.0})
+  CHECK(dsp::effect::PitchTracker::DecimationFactorFor(50000.0) == 1);
+  for (double sr : {44100.0, 48000.0, 50000.0})
   {
     const size_t n = static_cast<size_t>(sr);
     std::vector<DSP_SAMPLE> in(n, 0.0);
@@ -778,11 +780,87 @@ TEST_CASE("VoLumPitch <= 50 kHz (44.1 kHz and 48 kHz) is bit-identical to refere
         outs[ref] = runStream(pitch, in);
       }
       REQUIRE(outs[0].size() == outs[1].size());
-      double maxDiff = 0.0;
+      size_t firstDiff = outs[0].size();
       for (size_t i = 0; i < outs[0].size(); ++i)
-        maxDiff = std::max(maxDiff, std::abs(static_cast<double>(outs[0][i]) - static_cast<double>(outs[1][i])));
+      {
+        if (std::memcmp(&outs[0][i], &outs[1][i], sizeof(DSP_SAMPLE)) != 0)
+        {
+          firstDiff = i;
+          break;
+        }
+      }
       INFO("sr=", sr, " mode=", static_cast<int>(c.mode), " semi=", c.semi, " ch=", static_cast<int>(c.ch));
-      CHECK(maxDiff == 0.0);
+      CHECK(firstDiff == outs[0].size());
+    }
+  }
+}
+
+TEST_CASE("VoLumPitch consecutive rate switches across DROP, Octaver, and POLY keep latency and buffers in sync")
+{
+  const std::vector<double> rateSeq = {192000.0, 50001.0, 96000.0, 48000.0, 192000.0};
+
+  // Direct GranularVoice DROP rate switch without changing character (regression for stale mCorrWin
+  // overflowing mRefWin on 192000 -> 50001 Hz when SetCharacter(Drop) returned early).
+  {
+    dsp::effect::GranularVoice voice;
+    for (double sr : rateSeq)
+    {
+      voice.Configure(sr, kBlock);
+      voice.SetRatio(std::pow(2.0, -5.0 / 12.0));
+      CHECK(voice.Latency() == dsp::effect::GranularVoice::LatencyFor(dsp::effect::GranularVoice::Character::Drop, sr));
+      const size_t n = static_cast<size_t>(0.35 * sr);
+      std::vector<DSP_SAMPLE> in(n), out(n, 0.0);
+      for (size_t i = 0; i < n; ++i)
+        in[i] = static_cast<DSP_SAMPLE>(0.4 * std::sin(2.0 * M_PI * 110.0 * static_cast<double>(i) / sr));
+      for (size_t off = 0; off < n; off += kBlock)
+        voice.Process(in.data() + off, out.data() + off, std::min<size_t>(kBlock, n - off));
+      double peak = 0.0;
+      for (DSP_SAMPLE v : out)
+      {
+        REQUIRE(std::isfinite(static_cast<double>(v)));
+        peak = std::max(peak, std::abs(static_cast<double>(v)));
+      }
+      INFO("GranularVoice DROP sr=", sr, " peak=", peak);
+      CHECK(peak > 0.05);
+      CHECK(peak < 4.0);
+    }
+  }
+
+  // Full VoLumPitch consecutive rate switches staying in each mode/character.
+  struct ModeCfg
+  {
+    VoLumPitch::Mode mode;
+    double semi;
+    VoLumPitch::Character ch;
+  };
+  const ModeCfg configs[] = {
+    {VoLumPitch::Mode::Transpose, -5.0, VoLumPitch::Character::Drop},
+    {VoLumPitch::Mode::Octaver, 0.0, VoLumPitch::Character::Drop},
+    {VoLumPitch::Mode::Transpose, -7.0, VoLumPitch::Character::Poly},
+    {VoLumPitch::Mode::Transpose, 7.0, VoLumPitch::Character::Poly},
+  };
+  for (const ModeCfg& cfg : configs)
+  {
+    VoLumPitch pitch;
+    for (double sr : rateSeq)
+    {
+      pitch.Configure(sr, kBlock);
+      pitch.SetParams(cfg.mode, cfg.semi, 1.0, 0.7, 0.7, 0.5, VoLumPitch::Voicing::Modern, 0.0, cfg.ch);
+      CHECK(pitch.Latency() == VoLumPitch::LatencyFor(cfg.mode, cfg.ch, sr));
+      const size_t n = static_cast<size_t>(0.35 * sr);
+      std::vector<DSP_SAMPLE> in(n);
+      for (size_t i = 0; i < n; ++i)
+        in[i] = static_cast<DSP_SAMPLE>(0.4 * std::sin(2.0 * M_PI * 110.0 * static_cast<double>(i) / sr));
+      auto out = runStream(pitch, in);
+      double peak = 0.0;
+      for (DSP_SAMPLE v : out)
+      {
+        REQUIRE(std::isfinite(static_cast<double>(v)));
+        peak = std::max(peak, std::abs(static_cast<double>(v)));
+      }
+      INFO("VoLumPitch sr=", sr, " mode=", static_cast<int>(cfg.mode), " ch=", static_cast<int>(cfg.ch), " peak=", peak);
+      CHECK(peak > 0.05);
+      CHECK(peak < 6.0);
     }
   }
 }
