@@ -12,10 +12,14 @@
 // only adds the small main-amp core block + the two id strings, so the field
 // list stays in lock-step with the rest of the settings code.
 
+#include <charconv>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <string>
 
+#include "VoLumCustomModel.h"
 #include "VoLumUserSettingsIO.h"
 
 #if __has_include(<nlohmann/json.hpp>)
@@ -223,6 +227,203 @@ inline bool AmpSettingsEqual(const VoLumAmpSettings& a, const VoLumAmpSettings& 
     return false;
   // AmpSettingsToJson's own id fields
   return a.activeIrId == b.activeIrId && a.supportActiveIrId == b.supportActiveIrId;
+}
+
+// Exact persisted equality matching AmpSettingsToJson(a) == AmpSettingsToJson(b)
+// (includes postValid, which AmpSettingsEqual intentionally ignores for preset
+// dirty tracking).
+inline bool AmpSettingsPersistedEqual(const VoLumAmpSettings& a, const VoLumAmpSettings& b)
+{
+  return a.postValid == b.postValid && AmpSettingsEqual(a, b);
+}
+
+namespace detail
+{
+
+// Append an RFC 8259 JSON-quoted string directly into `out`. Returns false on
+// ill-formed UTF-8, matching nlohmann::json::dump()'s rejection contract.
+inline bool AppendJsonString(std::string& out, const std::string& s)
+{
+  out.push_back('"');
+  const std::size_t n = s.size();
+  std::size_t i = 0;
+  std::size_t runStart = 0;
+  auto flushRun = [&](std::size_t end) {
+    if (end > runStart)
+      out.append(s.data() + runStart, end - runStart);
+  };
+  while (i < n)
+  {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c >= 0x20 && c < 0x80 && c != '"' && c != '\\')
+    {
+      ++i;
+      continue;
+    }
+    if (c >= 0x80)
+    {
+      const std::size_t seqLen = custom::Utf8ValidSequenceLength(s, i);
+      if (seqLen == 0)
+        return false;
+      i += seqLen;
+      continue;
+    }
+    flushRun(i);
+    switch (c)
+    {
+      case '"': out.append("\\\"", 2); break;
+      case '\\': out.append("\\\\", 2); break;
+      case '\b': out.append("\\b", 2); break;
+      case '\f': out.append("\\f", 2); break;
+      case '\n': out.append("\\n", 2); break;
+      case '\r': out.append("\\r", 2); break;
+      case '\t': out.append("\\t", 2); break;
+      default:
+      {
+        static constexpr char kHex[] = "0123456789abcdef";
+        const char esc[6] = {'\\', 'u', '0', '0', kHex[(c >> 4) & 0xF], kHex[c & 0xF]};
+        out.append(esc, 6);
+        break;
+      }
+    }
+    ++i;
+    runStart = i;
+  }
+  flushRun(n);
+  out.push_back('"');
+  return true;
+}
+
+inline void AppendJsonBool(std::string& out, bool v)
+{
+  if (v)
+    out.append("true", 4);
+  else
+    out.append("false", 5);
+}
+
+inline void AppendJsonInt(std::string& out, int v)
+{
+  char buf[24];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), v);
+  out.append(buf, static_cast<std::size_t>(res.ptr - buf));
+}
+
+inline void AppendJsonDouble(std::string& out, double v)
+{
+  if (!std::isfinite(v))
+  {
+    out.append("null", 4);
+    return;
+  }
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L                                                       \
+  && (!defined(__APPLE__)                                                                                              \
+      || (defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)                                                       \
+          && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 130300))
+  char buf[64];
+  const auto res = std::to_chars(buf, buf + sizeof(buf), v);
+  const std::size_t len = static_cast<std::size_t>(res.ptr - buf);
+  out.append(buf, len);
+  // Preserve JSON float token type on round-trip (matching nlohmann::json::dump),
+  // e.g. 5.0 -> "5.0" rather than integer "5".
+  bool hasFracOrExp = false;
+  for (std::size_t i = 0; i < len; ++i)
+  {
+    if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E')
+    {
+      hasFracOrExp = true;
+      break;
+    }
+  }
+  if (!hasFracOrExp)
+    out.append(".0", 2);
+#else
+  // macOS builds targeting < 13.3 cannot call floating-point std::to_chars
+  // (libc++ availability). Fall back to public nlohmann::json(double).dump().
+  out.append(nlohmann::json(v).dump());
+#endif
+}
+
+struct CompactJsonObjectEmitter
+{
+  std::string& out;
+  bool first = true;
+
+  template <std::size_t N>
+  void BeginKey(const char (&key)[N])
+  {
+    if (!first)
+      out.push_back(',');
+    first = false;
+    out.push_back('"');
+    out.append(key, N - 1);
+    out.append("\":", 2);
+  }
+
+  template <std::size_t N>
+  bool Field(const char (&key)[N], bool v)
+  {
+    BeginKey(key);
+    AppendJsonBool(out, v);
+    return true;
+  }
+
+  template <std::size_t N>
+  bool Field(const char (&key)[N], int v)
+  {
+    BeginKey(key);
+    AppendJsonInt(out, v);
+    return true;
+  }
+
+  template <std::size_t N>
+  bool Field(const char (&key)[N], double v)
+  {
+    BeginKey(key);
+    AppendJsonDouble(out, v);
+    return true;
+  }
+
+  template <std::size_t N>
+  bool Field(const char (&key)[N], const std::string& v)
+  {
+    BeginKey(key);
+    return AppendJsonString(out, v);
+  }
+
+  template <std::size_t N, typename ElemFn>
+  bool ObjectArray(const char (&key)[N], int count, ElemFn&& emitElem)
+  {
+    BeginKey(key);
+    out.push_back('[');
+    for (int i = 0; i < count; ++i)
+    {
+      if (i > 0)
+        out.push_back(',');
+      out.push_back('{');
+      CompactJsonObjectEmitter sub{out, true};
+      if (!emitElem(i, sub))
+        return false;
+      out.push_back('}');
+    }
+    out.push_back(']');
+    return true;
+  }
+};
+
+} // namespace detail
+
+// Direct compact JSON writer sharing the Visit*Fields schema with
+// AmpSettingsToJson without allocating intermediate nlohmann::json DOM nodes.
+inline bool AppendAmpSettingsJson(std::string& out, const VoLumAmpSettings& s)
+{
+  out.push_back('{');
+  detail::CompactJsonObjectEmitter e{out, true};
+  if (!VisitAmpCoreFields(s, e) || !VisitPreFields(s, e) || !VisitDualAmpFields(s, e) || !VisitPostFields(s, e)
+      || !e.Field("activeIrId", s.activeIrId) || !e.Field("supportActiveIrId", s.supportActiveIrId))
+    return false;
+  out.push_back('}');
+  return true;
 }
 
 // SetList blanks the selection. It must not force the dirty bit off:

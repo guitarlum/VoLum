@@ -79,7 +79,10 @@ inline bool ReplaceFileAtomically(const std::filesystem::path& tmp, const std::f
 #endif
 }
 
-inline bool WriteJsonAtomically(const std::filesystem::path& target, const nlohmann::json& json, std::error_code& ec)
+namespace detail
+{
+inline bool WriteStringAtomically(const std::filesystem::path& target, const std::string& content, bool binary,
+                                  std::error_code& ec)
 {
   ec.clear();
   if (target.empty())
@@ -94,6 +97,51 @@ inline bool WriteJsonAtomically(const std::filesystem::path& target, const nlohm
     std::filesystem::create_directories(parent, ec);
     if (ec)
       return false;
+  }
+
+  const auto tmp = MakeAtomicJsonTempPath(target);
+  {
+    const auto mode = binary ? (std::ios::out | std::ios::binary | std::ios::trunc) : (std::ios::out | std::ios::trunc);
+    std::ofstream out(tmp, mode);
+    if (!out)
+    {
+      ec = std::make_error_code(std::errc::io_error);
+      return false;
+    }
+    if (!content.empty())
+      out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.close();
+    if (!out.good())
+    {
+      ec = std::make_error_code(std::errc::io_error);
+      std::error_code removeEc;
+      std::filesystem::remove(tmp, removeEc);
+      return false;
+    }
+  }
+
+  if (!ReplaceFileAtomically(tmp, target, ec))
+  {
+    std::error_code removeEc;
+    std::filesystem::remove(tmp, removeEc);
+    return false;
+  }
+  return true;
+}
+} // namespace detail
+
+inline bool WriteBytesAtomically(const std::filesystem::path& target, const std::string& bytes, std::error_code& ec)
+{
+  return detail::WriteStringAtomically(target, bytes, /*binary=*/true, ec);
+}
+
+inline bool WriteJsonAtomically(const std::filesystem::path& target, const nlohmann::json& json, std::error_code& ec)
+{
+  ec.clear();
+  if (target.empty())
+  {
+    ec = std::make_error_code(std::errc::invalid_argument);
+    return false;
   }
 
   // dump() throws nlohmann::type_error on invalid UTF-8 anywhere in the document,
@@ -112,32 +160,7 @@ inline bool WriteJsonAtomically(const std::filesystem::path& target, const nlohm
     return false;
   }
 
-  const auto tmp = MakeAtomicJsonTempPath(target);
-  {
-    std::ofstream out(tmp, std::ios::out | std::ios::trunc);
-    if (!out)
-    {
-      ec = std::make_error_code(std::errc::io_error);
-      return false;
-    }
-    out << serialized;
-    out.close();
-    if (!out.good())
-    {
-      ec = std::make_error_code(std::errc::io_error);
-      std::error_code removeEc;
-      std::filesystem::remove(tmp, removeEc);
-      return false;
-    }
-  }
-
-  if (!ReplaceFileAtomically(tmp, target, ec))
-  {
-    std::error_code removeEc;
-    std::filesystem::remove(tmp, removeEc);
-    return false;
-  }
-  return true;
+  return detail::WriteStringAtomically(target, serialized, /*binary=*/false, ec);
 }
 
 } // namespace volum
