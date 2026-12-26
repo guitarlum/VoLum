@@ -408,6 +408,10 @@ public:
       layer = nullptr;
     for (auto& layer : mCustomArtLayers)
       layer = nullptr;
+    for (auto& layer : mStompLayers)
+      layer = nullptr;
+    mStompKeys = {};
+    mLastTickVisualKey = {};
     mStageMainLayer = nullptr;
     mStageSupportLayer = nullptr;
     mStageMainKey = {};
@@ -419,6 +423,13 @@ public:
       rowText.name.Reset();
       rowText.amp.Reset();
     }
+  }
+
+  void Hide(bool hide) override
+  {
+    IControl::Hide(hide);
+    if (!hide)
+      mLastTickVisualKey = {};
   }
 
   // OnIdle calls this only while PLAY is shown, so art motion (like the light)
@@ -447,7 +458,21 @@ public:
         mArtDebugClock += std::clamp(dt, 0.f, volumart::kMaxMotionDt)
                           * (volumart::kClockRateFloor + (1.f - volumart::kClockRateFloor) * a);
     }
-    SetDirty(false);
+    const volum::PlaySurfaceTickInputs tickInputs{
+      mPhase,
+      volum::PlayGlowAmount(mLight),
+      mInPeak,
+      mArtMotion.m.IsRest(),
+      mMainArtSlot.moreWork || (mDual && mSupportArtSlot.moreWork),
+      mArtDebug.on,
+      mArtPerf,
+      mFakeStrum,
+      mSlots.empty(),
+    };
+    const volum::PlaySurfaceVisualKey visualKey = volum::MakePlaySurfaceVisualKey(tickInputs);
+    if (volum::PlaySurfaceTickNeedsRepaint(mLastTickVisualKey, visualKey))
+      SetDirty(false);
+    mLastTickVisualKey = visualKey;
   }
 
   void Draw(IGraphics& g) override
@@ -1477,12 +1502,36 @@ private:
     // pedal cards. Eight identical footswitch rings gave the board no identity
     // beyond the caption, and the Opus D board is motif-first.
     const IRECT motif(r.L + 6.f, r.T + 5.f, r.R - 6.f, r.B - 26.f);
+    // Cache each pedal's static well+motif artwork in an ILayerPtr keyed by
+    // engaged/hover-wash state, pixel-enclosing rect, and backing DPI scale.
+    // Drawing the opaque well inside the layer guarantees alpha == 1 on every
+    // texel, avoiding NanoVG FBO double-premultiplication darkening.
+    const float backingScale = g.GetScreenScale() * g.GetDrawScale();
+    const bool hoverWash = hovered && !on;
+    const volum::StompLayerKey want =
+      volum::MakeStompLayerKey(i, !on, hoverWash, motif.L, motif.T, motif.R, motif.B, backingScale);
+    auto& layer = mStompLayers[(size_t)i];
+    auto& cachedKey = mStompKeys[(size_t)i];
+    if (!g.CheckLayer(layer) || !volum::StompLayerMatches(cachedKey, want))
+    {
+      const float invScale = 1.f / std::max(backingScale, 1e-3f);
+      const IRECT layerRect(want.pixelL * invScale, want.pixelT * invScale, want.pixelR * invScale,
+                            want.pixelB * invScale);
+      g.StartLayer(this, layerRect);
+      DrawInsetWell(g, r, 2.f);
+      if (hoverWash)
+        g.FillRect(VoLumColors::SEL_BG_SOFT, r);
+      // Variant stays 0: the PLAY caption is the fixed "PITCH" from the spec, so a
+      // motif that switched to the Octaver chevrons would contradict its own label.
+      DrawEffectMotif(g, motif, kStompFocus[i], !on);
+      layer = g.EndLayer();
+      cachedKey = want;
+    }
     // Clip: the motifs bloom and glow past their rect (a lit NAM 1 threw gold
     // nodes into the NAM 2 well), and wells here sit 4 px apart.
     g.PathClipRegion(motif);
-    // Variant stays 0: the PLAY caption is the fixed "PITCH" from the spec, so a
-    // motif that switched to the Octaver chevrons would contradict its own label.
-    DrawEffectMotif(g, motif, kStompFocus[i], !on);
+    if (layer && g.CheckLayer(layer))
+      g.DrawLayer(layer);
     g.PathClipRegion();
     // An effect the current rig cannot reach (NAM 2 in mono) reads as furniture,
     // not as a stomp you failed to hit: veil the motif rather than hide it.
@@ -1977,8 +2026,11 @@ private:
   bool mFakeStrum = false; // VOLUM_PLAY_FAKE_PEAK=strum
   double mFakeStrumClock = 0.0;
   volum::PlayLight mLight;
+  volum::PlaySurfaceVisualKey mLastTickVisualKey;
   volum::StageArtKey mStageMainKey;
   volum::StageArtKey mStageSupportKey;
+  std::array<ILayerPtr, FxCount> mStompLayers{};
+  std::array<volum::StompLayerKey, FxCount> mStompKeys{};
 
   static constexpr int kArtPerfWindow = 120;
   StageArtSlot mMainArtSlot;

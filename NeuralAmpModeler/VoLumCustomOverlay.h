@@ -18,8 +18,10 @@
 #include "VoLumListMenu.h"
 #include "VoLumConfirmDialog.h"
 #include "VoLumScroll.h"
+#include "VoLumStageArtCache.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -128,6 +130,7 @@ public:
   // ampIdx/ampName only matter for Presets; pedalSlot only for Pedals.
   void ShowManage(ManageKind kind, int ampIdx = 0, const char* ampName = nullptr, int pedalSlot = -1)
   {
+    ClearArtTileLayers();
     mScreen = volum::custom::Screen::Presets; // "Presets" enum == the Manage list screen
     mManageKind = kind;
     mAmpIdx = ampIdx;
@@ -501,11 +504,16 @@ public:
     SetDirty(false);
   }
 
+  void OnRescale() override { ClearArtTileLayers(); }
+
   void Hide(bool hide) override
   {
     IControl::Hide(hide);
     if (hide)
+    {
       ResetTransient();
+      ClearArtTileLayers();
+    }
   }
 
 private:
@@ -1990,6 +1998,41 @@ private:
 
     const int selectedArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
     const IRECT artClip = artViewport.GetPadded(3.f);
+    const float backingScale = g.GetScreenScale() * g.GetDrawScale();
+    const float invScale = 1.f / std::max(backingScale, 1e-3f);
+    // Build missing visible tile layers before PathClipRegion(artClip): StartLayer/EndLayer
+    // mutates the clip region. Filling HERO_BG inside each layer keeps every texel opaque
+    // (alpha == 1) so NanoVG FBO blits avoid double-premultiplication darkening.
+    for (int a = 0; a < kNumCustomArts; a++)
+    {
+      const auto box =
+        volum::artpicker::TileRect(a, artViewport.L, artViewport.T, artViewport.W(), mBuilderArtScroll, kNumCustomArts);
+      const IRECT t(box.L, box.T, box.R, box.B);
+      if (t.B < artClip.T || t.T > artClip.B)
+        continue;
+      const IRECT swatchArt = t.GetPadded(-7.f);
+      const IRECT swatchClip(std::max(swatchArt.L, artClip.L), std::max(swatchArt.T, artClip.T),
+                             std::min(swatchArt.R, artClip.R), std::min(swatchArt.B, artClip.B));
+      if (swatchClip.W() <= 0.5f || swatchClip.H() <= 0.5f)
+        continue;
+      const volum::CustomArtTileKey want =
+        volum::MakeCustomArtTileKey(a, swatchArt.L, swatchArt.W(), swatchArt.H(), backingScale);
+      auto& layer = mArtTileLayers[(size_t)a];
+      auto& cachedKey = mArtTileKeys[(size_t)a];
+      if (!g.CheckLayer(layer) || !volum::CustomArtTileMatches(cachedKey, want))
+      {
+        const float dx = static_cast<float>(want.subXMilli) * 0.001f * invScale;
+        const IRECT layerBounds(0.f, 0.f, static_cast<float>(want.pixelW) * invScale,
+                                static_cast<float>(want.pixelH) * invScale);
+        const IRECT localSwatch(dx, 0.f, dx + swatchArt.W(), swatchArt.H());
+        g.StartLayer(this, layerBounds);
+        g.FillRect(VoLumColors::HERO_BG, layerBounds);
+        DrawCustomAmpArt(g, localSwatch, a);
+        layer = g.EndLayer();
+        cachedKey = want;
+      }
+    }
+
     g.PathClipRegion(artClip);
     for (int a = 0; a < kNumCustomArts; a++)
     {
@@ -2008,7 +2051,18 @@ private:
       if (swatchClip.W() > 0.5f && swatchClip.H() > 0.5f)
       {
         g.PathClipRegion(swatchClip);
-        DrawCustomAmpArt(g, swatchArt, a);
+        const auto& layer = mArtTileLayers[(size_t)a];
+        if (layer && g.CheckLayer(layer))
+        {
+          const float dx = static_cast<float>(mArtTileKeys[(size_t)a].subXMilli) * 0.001f * invScale;
+          const IRECT lb = layer->Bounds();
+          const IRECT dest(swatchArt.L - dx, swatchArt.T, swatchArt.L - dx + lb.W(), swatchArt.T + lb.H());
+          g.DrawBitmap(layer->GetBitmap(), dest, 0, 0, nullptr);
+        }
+        else
+        {
+          DrawCustomAmpArt(g, swatchArt, a);
+        }
         g.PathClipRegion(artClip);
       }
       g.DrawRoundRect(selArt ? VoLumColors::GOLD : VoLumColors::TEAL_DIM, t, 6.f, nullptr, selArt ? 1.8f : 1.f);
@@ -2228,12 +2282,21 @@ private:
   IRECT mManageTrack;
   volum::scroll::ScrollMetrics mManageScrollM;
   volum::scroll::Interaction mManageBar;
+  void ClearArtTileLayers()
+  {
+    for (auto& layer : mArtTileLayers)
+      layer = nullptr;
+    mArtTileKeys = {};
+  }
+
   float mBuilderFileScroll = 0.f; // builder file-manifest scroll offset (px)
   float mBuilderArtScroll = 0.f; // builder art-gallery scroll offset (px)
   IRECT mBuilderArtViewport;
   IRECT mBuilderArtTrack;
   volum::scroll::ScrollMetrics mBuilderArtScrollM;
   volum::scroll::Interaction mBuilderArtBar;
+  std::array<ILayerPtr, volum::custom::kNumCustomArts> mArtTileLayers{};
+  std::array<volum::CustomArtTileKey, volum::custom::kNumCustomArts> mArtTileKeys{};
 
   BuilderSavedCallback mBuilderSaved;
   ChangedCallback mChanged;

@@ -130,6 +130,97 @@ inline float PlayCoronaOpacity(float glow, float idlePulse)
   return 0.05f + 0.03f * std::clamp(idlePulse, 0.f, 1.f) * (1.f - g) + 0.40f * g;
 }
 
+inline constexpr int kPlayMeterSegments = 18;
+
+// Matches IColor::SetOpacity(float): static_cast<int>(Clip(alpha, 0, 1) * 255).
+inline int PlayAlphaByte(float alpha)
+{
+  return static_cast<int>(std::clamp(alpha, 0.f, 1.f) * 255.f);
+}
+
+// Exact count of lit segments drawn by VoLumPlaySurfaceControl::DrawMeter.
+// Uses the identical `(k / segments) <= clamped` predicate so float boundary
+// quantization can never disagree with the drawn ladder.
+inline int PlayMeterLitSegments(float level, int segments = kPlayMeterSegments)
+{
+  const float clamped = std::clamp(level, 0.f, 1.f);
+  int lit = 0;
+  for (int k = 1; k <= segments; ++k)
+  {
+    if (static_cast<float>(k) / static_cast<float>(segments) <= clamped)
+      lit = k;
+  }
+  return lit;
+}
+
+// Snapshot of every visible property VoLumPlaySurfaceControl::Tick() can change
+// while the surface is at rest. When `resting` holds and two consecutive ticks
+// share the same key, Tick() has no visible change to draw and skips SetDirty.
+struct PlaySurfaceVisualKey
+{
+  bool valid = false;
+  bool resting = false;
+  bool empty = false;
+  int coronaAlpha = -1;
+  int coronaOuterAlpha = -1;
+  int emptyHaloAlpha0 = -1;
+  int emptyHaloAlpha1 = -1;
+  int emptyHaloAlpha2 = -1;
+  int inMeterLit = -1;
+
+  bool operator==(const PlaySurfaceVisualKey& o) const
+  {
+    return valid == o.valid && resting == o.resting && empty == o.empty && coronaAlpha == o.coronaAlpha
+           && coronaOuterAlpha == o.coronaOuterAlpha && emptyHaloAlpha0 == o.emptyHaloAlpha0
+           && emptyHaloAlpha1 == o.emptyHaloAlpha1 && emptyHaloAlpha2 == o.emptyHaloAlpha2
+           && inMeterLit == o.inMeterLit;
+  }
+  bool operator!=(const PlaySurfaceVisualKey& o) const { return !(*this == o); }
+};
+
+struct PlaySurfaceTickInputs
+{
+  float phase = 0.f;
+  float glow = 0.f;
+  float inPeak = 0.f;
+  bool artAtRest = true;
+  bool artPreparing = false;
+  bool artDebug = false;
+  bool artPerf = false;
+  bool fakeStrum = false;
+  bool slotsEmpty = false;
+};
+
+inline PlaySurfaceVisualKey MakePlaySurfaceVisualKey(const PlaySurfaceTickInputs& in)
+{
+  PlaySurfaceVisualKey key;
+  key.valid = true;
+  key.empty = in.slotsEmpty;
+  key.resting = in.artAtRest && in.glow <= 0.f && !in.artPreparing && !in.artDebug && !in.artPerf && !in.fakeStrum;
+  key.inMeterLit = PlayMeterLitSegments(in.inPeak);
+  if (in.slotsEmpty)
+  {
+    const float breathe = PlayIdlePulse(in.phase);
+    key.emptyHaloAlpha0 = PlayAlphaByte(0.040f + 0.030f * breathe);
+    key.emptyHaloAlpha1 = PlayAlphaByte(0.045f + 0.035f * breathe);
+    key.emptyHaloAlpha2 = PlayAlphaByte(0.055f + 0.040f * breathe);
+  }
+  else
+  {
+    const float corona = PlayCoronaOpacity(in.glow, PlayIdlePulse(in.phase));
+    key.coronaAlpha = PlayAlphaByte(corona);
+    key.coronaOuterAlpha = PlayAlphaByte(corona * 0.45f);
+  }
+  return key;
+}
+
+inline bool PlaySurfaceTickNeedsRepaint(const PlaySurfaceVisualKey& prev, const PlaySurfaceVisualKey& next)
+{
+  if (!prev.valid || !next.valid || !next.resting)
+    return true;
+  return prev != next;
+}
+
 // Debug-only VOLUM_PLAY_FAKE_PEAK: "-12" or "-12dB" is dBFS, "0.83" is the
 // dB-norm itself. Anything else (or no variable) leaves the live input alone.
 inline bool ParsePlayFakePeak(const char* text, float& norm)
