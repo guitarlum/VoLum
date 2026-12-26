@@ -182,17 +182,32 @@ public:
 
   void Draw(IGraphics& g) override
   {
+    if (!mCaptureHint.empty())
+    {
+      DrawHintLine(g, mCaptureHint, mRECT);
+      return;
+    }
     if (mHintText.empty())
     {
       g.DrawText(IText(12.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Far),
-                 "Drag values to adjust    /    Double-click to reset", mRECT);
+                 "Drag right or up to increase    /    Double-click to reset", mRECT);
       return;
     }
 
-    const IRECT ink = mRECT.GetPadded(-18.f, 0.f, -18.f, 0.f);
-    const IText text(10.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
-    const std::string fitted = FitTextToWidth(g, text, mHintText.c_str(), ink.W());
-    g.DrawText(text, fitted.c_str(), ink);
+    const auto split = mHintText.find('\n');
+    if (split == std::string::npos)
+      DrawHintLine(g, mHintText, mRECT);
+    else
+    {
+      DrawHintLine(g, mHintText.substr(0, split), mRECT.GetFromTop(12));
+      DrawHintLine(g, mHintText.substr(split + 1), mRECT.GetFromBottom(12));
+    }
+  }
+
+  void SetCaptureHint(const char* name)
+  {
+    mCaptureHint = name;
+    SetDirty(false);
   }
 
   void SetHintText(const char* hintText)
@@ -202,5 +217,14 @@ public:
   }
 
 private:
-  std::string mHintText;
+  static void DrawHintLine(IGraphics& g, const std::string& line, const IRECT& ink)
+  {
+    IText text(11.f, VoLumColors::GOLD_DIM, "Josefin-Sans");
+    IRECT measured;
+    g.MeasureText(text, line.c_str(), measured);
+    if (measured.W() > ink.W())
+      text.mSize = std::max(9.5f, text.mSize * ink.W() / measured.W());
+    g.DrawText(text, FitTextToWidth(g, text, line.c_str(), ink.W()).c_str(), ink);
+  }
+  std::string mHintText, mCaptureHint;
 };

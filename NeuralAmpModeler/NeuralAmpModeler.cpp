@@ -2633,9 +2633,9 @@ std::string NeuralAmpModeler::_GetVoLumKnobHintText(int paramIdx) const
     return {};
 
   WDL_String line;
-  line.SetFormatted(
-    512, "%s  |  Up/Down adjust  |  Left/Right knob  |  Tab target  |  Enter exact  |  Del reset  |  Esc clear",
-    pParam->GetName());
+  line.SetFormatted(512,
+                    "%s  |  Up/Down adjust  |  Left/Right knob\nTab target  |  Enter exact  |  Del reset  |  Esc clear",
+                    pParam->GetName());
   return line.Get();
 }
 

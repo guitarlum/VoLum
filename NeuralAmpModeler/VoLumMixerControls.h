@@ -16,7 +16,41 @@ public:
   {
     // Roughly 150 logical pixels for full travel, even in a 19 px row.
     SetGearing(8.);
-    SetTooltip("Drag or scroll to adjust. Shift/Ctrl fine. Enter for an exact value.");
+    SetTooltip("Drag right or up to increase. Shift/Ctrl fine. Right-click or Enter for an exact value.");
+  }
+  // iPlug routes right-clicks on bound controls here before OnMouseDown.
+  // Let VST3 keep its automation menu; other builds can open the editor directly.
+  void CreateContextMenu(IPopupMenu& menu) override
+  {
+#if defined(VST3_API) || defined(VST3C_API)
+    menu.AddItem("Enter exact value");
+#else
+    (void)menu;
+    PromptExactValueEntry();
+#endif
+  }
+  void OnContextSelection(int item) override
+  {
+    if (item == 0)
+      PromptExactValueEntry();
+  }
+  void OnMouseDown(float x, float y, const IMouseMod& mod) override
+  {
+    mDrag = {};
+    if (mod.R)
+    {
+      PromptExactValueEntry();
+      return;
+    }
+    NAMKnobControl::OnMouseDown(x, y, mod);
+  }
+  void OnMouseDrag(float x, float y, float dx, float dy, const IMouseMod& mod) override
+  {
+    if (mod.R)
+      return;
+    const float delta = mDrag.VerticalDelta(dx, dy);
+    if (delta != 0.f)
+      NAMKnobControl::OnMouseDrag(x, y, 0.f, delta, mod);
   }
   void OnRescale() override {}
   void OnResize() override
@@ -61,13 +95,17 @@ public:
     const float width = std::min(52.f, measured.W() + 2);
     if (measured.W() > width)
       text.mSize *= width / measured.W();
-    const IText name(11.5f, focus ? color : VoLumColors::TEXT_MED, "Josefin-Sans", EAlign::Near);
+    IText name(11.5f, focus ? color : VoLumColors::TEXT_MED, "Josefin-Sans", EAlign::Near);
     const IRECT ink = mRECT.GetPadded(-2, 0, -2, -1);
+    g.MeasureText(name, label, measured);
+    if (measured.W() > ink.W() - width)
+      name.mSize = std::max(9.5f, name.mSize * (ink.W() - width - 1.f) / measured.W());
     g.DrawText(text, value.Get(), ink);
     g.DrawText(name, FitTextToWidth(g, name, label, ink.W() - width).c_str(), ink);
   }
 
 private:
+  volum::dial::TrimDrag mDrag;
   const char* mLabel;
   const char* mUnit;
 };
@@ -138,7 +176,12 @@ public:
     const bool on = GetValue() > .5;
     g.DrawRoundRect(VoLumColors::FRAME, mRECT, 3);
     DrawVoLumSelection(g, mRECT, on, mMouseIsOver, VoLumSelectionStyle::Brass);
-    g.DrawText(IText(11.5f, SelectionInkColor(VoLumSelectionStyle::Brass, on), "Josefin-Bold"), mLabel, mRECT);
+    IText text(11.5f, SelectionInkColor(VoLumSelectionStyle::Brass, on), "Josefin-Bold");
+    IRECT measured;
+    g.MeasureText(text, mLabel, measured);
+    if (measured.W() > mRECT.W() - 4)
+      text.mSize *= (mRECT.W() - 4) / measured.W();
+    g.DrawText(text, mLabel, mRECT);
   }
   void OnMouseDown(float, float, const IMouseMod&) override
   {

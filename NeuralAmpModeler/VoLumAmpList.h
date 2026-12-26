@@ -8,6 +8,7 @@
 #include "VoLumCustomContentApi.h"
 #include "VoLumFractalArt.h"
 #include "VoLumSecondPress.h"
+#include "VoLumTuningFace.h"
 #include <chrono>
 #include <functional>
 #include <vector>
@@ -17,9 +18,10 @@ class VoLumAmpListControl : public IControl
 public:
   using SelectionCallback = std::function<void(int)>;
   using Action = std::function<void()>;
-  VoLumAmpListControl(const IRECT& bounds, SelectionCallback select, Action library)
+  VoLumAmpListControl(const IRECT& bounds, SelectionCallback select, SelectionCallback support, Action library)
   : IControl(bounds)
   , mCallback(std::move(select))
+  , mSupportCallback(std::move(support))
   , mLibrary(std::move(library))
   {
     static_assert(volum::dial::kCount == volum::kAmpCount, "Every amp needs a station");
@@ -43,7 +45,12 @@ public:
   void SetCustomSelected(int idx)
   {
     mSweep = {};
-    mCustomSelected = idx;
+    mTuning.main.custom = idx;
+    RevealCustom(idx);
+    SetDirty(false);
+  }
+  void RevealCustom(int idx)
+  {
     if (idx >= 0)
     {
       const auto row = volum::dial::ShelfCell(idx, mScrollOffset);
@@ -52,37 +59,52 @@ public:
       if (row.B > volum::dial::kShelfBottom)
         Scroll(mScrollOffset + row.B - volum::dial::kShelfBottom + 2.f);
     }
-    SetDirty(false);
   }
   void SetSelected(int idx)
   {
     // A restored project or MIDI recall supersedes any pending pointer dwell.
     mSweep = {};
-    mSelected = idx;
-    mCustomSelected = -1;
+    mTuning.main = {idx, -1};
     SetDirty(false);
   }
-  int GetSelected() const { return mSelected; }
-  int GetCustomSelected() const { return mCustomSelected; }
+  void SetLanes(bool dual, bool support, int factory, int custom)
+  {
+    if (mTuning.support != support || mTuning.dual != dual)
+    {
+      mSweep = {};
+      mScrubbing = false;
+    }
+    mTuning.dual = dual;
+    mTuning.support = support;
+    mTuning.partner = {factory, custom};
+    SetDirty(false);
+  }
+  int GetSelected() const { return mTuning.main.factory; }
+  int GetCustomSelected() const { return mTuning.main.custom; }
+  int TargetCode() const { return mTuning.Target().Code(); }
   int GetCustomCount() const { return static_cast<int>(mCustomNames.size()); }
   bool CanPreview(const std::filesystem::path& file) { return mPreview.Readable(file); }
 
   void Select(int code)
   {
     using namespace volum::dial;
-    const int current = mCustomSelected < 0 ? mSelected : kCount + mCustomSelected;
     if (code < 0 || code >= kCount + GetCustomCount())
       return;
     ClearVoLumKnobSelection(this);
-    if (code != current)
+    const auto current = mTuning.Target();
+    if (code != current.Code())
     {
-      mPrevious = mSelected;
-      mPreviousCustom = mCustomSelected < 0 ? "" : volum::custom::CustomAmpIdAt(mCustomSelected);
-      if (code < kCount)
+      auto& previous = mHistory[mTuning.support];
+      previous.factory = current.custom < 0 ? current.factory : -1;
+      previous.custom = current.custom < 0 ? "" : volum::custom::CustomAmpIdAt(current.custom);
+      if (mTuning.support)
+        mSupportCallback(code);
+      else if (code < kCount)
         mCallback(code);
       else
         mCustomSelectCb(code - kCount);
     }
+    mHover = -1;
     mShelf = false;
     SetDirty(false);
     if (auto* ui = GetUI())
@@ -91,14 +113,19 @@ public:
   }
   void Step(int dir)
   {
-    const int next = volum::dial::Step(mSelected, mCustomSelected, GetCustomCount(), dir);
+    const auto target = mTuning.Target();
+    const int next = volum::dial::Step(target.factory, target.custom, GetCustomCount(), dir);
+    const bool keepOpen = mShelf && next >= volum::dial::kCount;
     Select(next);
-    mShelf = next >= volum::dial::kCount;
+    mShelf = keepOpen;
+    if (mShelf)
+      RevealCustom(mTuning.Target().custom);
   }
   int Previous() const
   {
-    const int i = mPreviousCustom.empty() ? -1 : volum::custom::CustomAmpIndexById(mPreviousCustom);
-    return i >= 0 ? volum::dial::kCount + i : mPrevious;
+    const auto& previous = mHistory[mTuning.support];
+    const int i = previous.custom.empty() ? -1 : volum::custom::CustomAmpIndexById(previous.custom);
+    return i >= 0 ? volum::dial::kCount + i : previous.factory;
   }
   std::string PreviousName() const
   {
@@ -116,19 +143,36 @@ public:
     if (pos >= 0)
       Select(volum::dial::kStations[pos].amp);
   }
+  bool CloseShelf()
+  {
+    if (!mShelf)
+      return false;
+    mShelf = false;
+    mHover = -1;
+    SetDirty(false);
+    return true;
+  }
+  bool IsHit(float x, float y) const override { return (mShelf || y < 147.f) && IControl::IsHit(x, y); }
   void Draw(IGraphics& g) override
   {
-    FillVGradient(g, mRECT, VoLumColors::PANEL_TOP, VoLumColors::PANEL_BOT);
-    g.DrawRect(VoLumColors::FRAME, mRECT);
-    DrawCornerAccent(g, mRECT.L + 4, mRECT.T + 4, 7, false, false);
-    DrawCornerAccent(g, mRECT.R - 4, mRECT.B - 4, 7, true, true);
+    const auto panel = mShelf ? mRECT : mRECT.GetFromTop(94);
+    FillVGradient(g, panel, VoLumColors::PANEL_TOP, VoLumColors::PANEL_BOT);
+    g.DrawRect(VoLumColors::FRAME, panel);
+    DrawCornerAccent(g, panel.L + 4, panel.T + 4, 7, false, false);
+    DrawCornerAccent(g, panel.R - 4, panel.B - 4, 7, true, true);
     if (mShelf)
       DrawShelf(g);
     else
+    {
       DrawScale(g);
+      const int preview = mTuning.Preview(mHover, mScrubbing);
+      if (preview >= 0)
+        mFace.Draw(g, this, preview, mTuning.support);
+    }
   }
   void OnRescale() override
   {
+    mFace.art = nullptr;
     for (auto& l : mIconLayers)
       l = nullptr;
     for (auto& l : mCustomArtLayers)
@@ -145,6 +189,7 @@ public:
       if (s >= 0)
       {
         mScrubbing = true;
+        mNeedleX = x;
         Select(kStations[s].amp);
       }
       else if (x >= 777.f)
@@ -155,7 +200,9 @@ public:
           mCustomAddCb();
         else
         {
+          mHover = -1;
           mShelf = true;
+          RevealCustom(mTuning.Target().custom);
           SetDirty(false);
         }
       }
@@ -164,10 +211,7 @@ public:
     if (y < kShelfTop)
     {
       if (x < 140.f)
-      {
-        mShelf = false;
-        SetDirty(false);
-      }
+        CloseShelf();
       else if (x >= 769.f)
         mCustomAddCb();
       return;
@@ -207,8 +251,9 @@ public:
     if (!mScrubbing)
       return;
     const int i = volum::dial::StationAt(x, y);
-    if (i >= 0 && mSweep.pending != i)
+    if (i >= 0 && (x != mNeedleX || i != mHover))
     {
+      mNeedleX = x;
       mSweep.Cross(i, Now());
       mHover = i;
       SetDirty(false);
@@ -216,20 +261,32 @@ public:
   }
   void OnMouseUp(float, float, const IMouseMod&) override
   {
-    mScrubbing = false;
-    CommitSweep(true);
+    if (mScrubbing)
+    {
+      mScrubbing = false;
+      CommitSweep(true);
+      SetDirty(false);
+    }
     if (mDraggingScrollbar)
     {
       mDraggingScrollbar = false;
       SetDirty(false);
     }
   }
-  void OnMouseWheel(float, float, const IMouseMod&, float d) override
+  void OnMouseWheel(float x, float y, const IMouseMod& mod, float d) override
   {
     if (mShelf)
+    {
       Scroll(mScrollOffset - d * volum::dial::kRowHeight);
-    else if (const int steps = mWheel.OnDelta(d))
-      Step(steps > 0 ? -1 : 1);
+      OnMouseOver(x, y, mod);
+    }
+    else if (mod.S)
+    {
+      if (const int steps = mWheel.OnDelta(d))
+        Step(steps > 0 ? -1 : 1);
+    }
+    else
+      mWheel.Reset();
   }
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
@@ -246,7 +303,7 @@ public:
       else
       {
         const auto& s = kStations[i];
-        tip = std::string(volum::kAmps[s.amp].displayName) + " - " + s.voice + " | Drag to audition";
+        tip = std::string(volum::kAmps[s.amp].folderName) + " | Drag or Shift+wheel to audition";
       }
     }
     else if (!mShelf && x >= 851.f && y >= 100.f)
@@ -279,30 +336,15 @@ private:
   void DrawScale(IGraphics& g)
   {
     using namespace volum::dial;
-    const auto band = [&](int first, int last, const char* label) {
-      const float l = StationRect(first).L + 4, r = StationRect(last).R - 4;
-      const IText font(11, VoLumColors::GOLD, "Josefin-Bold");
-      IRECT measured;
-      g.MeasureText(font, label, measured);
-      const float half = measured.W() / 2 + 6, mid = (l + r) / 2;
-      if (l < mid - half)
-      {
-        g.DrawLine(VoLumColors::FRAME, l, 65, mid - half, 65);
-        g.DrawLine(VoLumColors::FRAME, mid + half, 65, r, 65);
-      }
-      g.DrawText(font, label, IRECT(l, 56, r, 74));
-    };
-    band(0, 2, "CLEAN");
-    band(3, 3, "BOTH");
-    band(4, 7, "CRUNCH");
-    band(8, 14, "HIGH GAIN");
+    DrawBands(g);
+    const auto accent = mTuning.support ? VoLumColors::TEAL : VoLumColors::GOLD;
+    const auto style = mTuning.support ? VoLumSelectionStyle::ListTeal : VoLumSelectionStyle::Brass;
     for (int i = 0; i < kCount; ++i)
     {
       const auto& s = kStations[i];
       const auto r = StationRect(i).As<IRECT>();
       const IRECT iconArea(r.L + 7, 77, r.R - 7, 113);
-      const bool selected = mCustomSelected < 0 && s.amp == mSelected;
-      const auto style = VoLumSelectionStyle::Brass;
+      const bool selected = s.amp == TargetCode();
       DrawVoLumSelection(g, r.GetPadded(-1), selected, mHover == i, style);
       if (!g.CheckLayer(mIconLayers[i]))
       {
@@ -317,25 +359,34 @@ private:
       for (int j = -4; j <= 5; ++j)
       {
         const float x = r.MW() + j * 5;
-        g.DrawLine(j == 0 && selected ? VoLumColors::GOLD : VoLumColors::GOLD_DIM.WithOpacity(.63f), x,
-                   j == 0 ? 131 : 136, x, 140, nullptr, j == 0 && selected ? 2.5f : 1.f);
+        g.DrawLine(j == 0 && selected ? accent : VoLumColors::GOLD_DIM.WithOpacity(.63f), x, j == 0 ? 131 : 136, x, 140,
+                   nullptr, j == 0 && selected ? 2.5f : 1.f);
       }
+      if (mTuning.dual && !selected && s.amp == (mTuning.support ? mTuning.main : mTuning.partner).Code())
+        DrawDiamond(g, r.MW(), 136, 3, mTuning.support ? VoLumColors::GOLD : VoLumColors::TEAL);
     }
+    if (mScrubbing)
+      DrawNeedle(g, mNeedleX);
     g.DrawLine(VoLumColors::FRAME, 774, 62, 774, 138);
-    g.DrawText(IText(13, VoLumColors::GOLD, "Josefin-Bold"), "All amps", IRECT(778, 63, 883, 97));
+    if (mTuning.dual)
+      g.DrawText(
+        IText(10, accent, "Josefin-Bold"), mTuning.support ? "TO SUPPORT" : "TO MAIN", IRECT(778, 55, 883, 72));
+    g.DrawText(IText(13, VoLumColors::GOLD, "Josefin-Bold"), "All amps", IRECT(778, mTuning.dual ? 72 : 63, 883, 97));
     g.DrawText(IText(13, VoLumColors::TEAL, "Josefin-Bold"), "Custom", IRECT(778, 101, 851, 135));
     DrawPlusGlyph(g, IRECT(851, 101, 882, 135), VoLumColors::TEAL);
   }
   float ContentHeight() const { return volum::dial::ShelfHeight(GetCustomCount()); }
-  bool Scrollable() const { return volum::amplist::Scrollable(ContentHeight(), 60.f); }
+  bool Scrollable() const { return volum::amplist::Scrollable(ContentHeight(), volum::dial::kShelfHeight); }
   void Scroll(float offset)
   {
-    mScrollOffset = std::clamp(offset, 0.f, std::max(0.f, ContentHeight() - 60.f));
+    mScrollOffset = std::clamp(offset, 0.f, std::max(0.f, ContentHeight() - volum::dial::kShelfHeight));
     SetDirty(false);
   }
   void ScrollbarGeometry(IRECT& track, IRECT& thumb) const
   {
-    const auto metrics = volum::amplist::ComputeScroll(82, 142, 60, ContentHeight(), mScrollOffset);
+    using namespace volum::dial;
+    const auto metrics =
+      volum::amplist::ComputeScroll(kShelfTop, kShelfBottom, kShelfHeight, ContentHeight(), mScrollOffset);
     const float x = volum::dial::ShelfCell(3, 0).R + volum::amplist::kScrollGutter;
     track = IRECT(x, metrics.trackTop, x + 5, metrics.trackTop + metrics.trackH);
     thumb = IRECT(x, metrics.thumbY, x + 5, metrics.thumbY + metrics.thumbH);
@@ -344,18 +395,20 @@ private:
   {
     IRECT track, thumb;
     ScrollbarGeometry(track, thumb);
-    Scroll(volum::amplist::ThumbYToScroll(y - mDragGrabDY, track.T, track.H(), thumb.H(), ContentHeight() - 60.f));
+    Scroll(volum::amplist::ThumbYToScroll(
+      y - mDragGrabDY, track.T, track.H(), thumb.H(), ContentHeight() - volum::dial::kShelfHeight));
   }
   void DrawShelf(IGraphics& g)
   {
     using namespace volum::dial;
     const IText title(13, VoLumColors::GOLD, "Josefin-Bold");
     g.DrawText(title, "<  Factory", IRECT(18, 55, 115, 81));
-    const auto count = std::string("CUSTOM   /   ") + std::to_string(GetCustomCount());
+    const auto count = std::string("CUSTOM   /   ") + std::to_string(GetCustomCount())
+                       + (mTuning.dual ? (mTuning.support ? "   /   SUPPORT" : "   /   MAIN") : "");
     g.DrawText(title, count.c_str(), IRECT(310, 55, 590, 81));
     g.DrawText(IText(13, VoLumColors::TEAL, "Josefin-Bold"), "+  Add amp", IRECT(769, 55, 883, 81));
     const int start = static_cast<int>(mScrollOffset / kRowHeight) * kColumns;
-    const int end = std::min(GetCustomCount(), start + 3 * kColumns);
+    const int end = std::min(GetCustomCount(), start + (kShelfRows + 1) * kColumns);
     if (end == 0)
       g.DrawText(title, "Add your first .nam capture", IRECT(30, 84, 870, 140));
     for (int i = start; i < end; ++i)
@@ -375,15 +428,15 @@ private:
       const auto cell = ShelfCell(i, mScrollOffset).As<IRECT>();
       const int art = std::clamp(mCustomArts[i], 0, (int)mCustomArtLayers.size() - 1);
       const auto style = VoLumSelectionStyle::ListTeal;
-      DrawVoLumSelection(g, cell, mCustomSelected == i, i == mHover, style);
+      const bool selected = mTuning.Target().custom == i;
+      DrawVoLumSelection(g, cell, selected, i == mHover, style);
       const IRECT iconArea(cell.L + 3, cell.T + 3, cell.L + 25, cell.B - 3);
       if (mCustomArtLayers[art])
         g.DrawFittedLayer(mCustomArtLayers[art], iconArea, nullptr);
-      const IText font(12, SelectionInkColor(style, mCustomSelected == i), "Josefin-Bold", EAlign::Near);
+      const IText font(12, SelectionInkColor(style, selected), "Josefin-Bold", EAlign::Near);
       const IRECT name(cell.L + 30, cell.T, cell.R - 50, cell.B);
       g.DrawText(font, FitTextToWidth(g, font, mCustomNames[i].c_str(), name.W()).c_str(), name);
-      DrawPenGlyph(g, cell.GetFromRight(48).GetFromLeft(24), VoLumColors::CREAM_DIM);
-      DrawBinGlyph(g, cell.GetFromRight(24), VoLumColors::CREAM_DIM);
+      DrawShelfActions(g, cell);
     }
     g.PathClipRegion();
     if (Scrollable())
@@ -400,37 +453,20 @@ private:
     g.DrawLine(col, cx, cy - s, cx, cy + s, nullptr, 1.6f);
   }
 
-  // A diagonal pencil: two parallel body lines, an end cap, and a converging
-  // nib at the bottom-left so it reads as a pencil even at ~14px.
-  static void DrawPenGlyph(IGraphics& g, const IRECT& r, const IColor& col)
-  {
-    const float cx = r.MW(), cy = r.MH();
-    const float t = 1.4f;
-    // body (two parallels, bottom-left -> top-right)
-    g.DrawLine(col, cx - 5.f, cy + 4.f, cx + 3.f, cy - 4.f, nullptr, t);
-    g.DrawLine(col, cx - 2.f, cy + 6.f, cx + 5.f, cy - 1.f, nullptr, t);
-    // eraser end cap (top-right)
-    g.DrawLine(col, cx + 3.f, cy - 4.f, cx + 5.f, cy - 1.f, nullptr, t);
-    // nib converging to a point (bottom-left)
-    g.DrawLine(col, cx - 5.f, cy + 4.f, cx - 6.f, cy + 7.f, nullptr, t);
-    g.DrawLine(col, cx - 2.f, cy + 6.f, cx - 6.f, cy + 7.f, nullptr, t);
-  }
-
-  static void DrawBinGlyph(IGraphics& g, const IRECT& r, const IColor& col)
-  {
-    const float cx = r.MW(), cy = r.MH();
-    const IRECT body(cx - 5.f, cy - 3.f, cx + 5.f, cy + 6.f);
-    g.DrawRect(col, body, nullptr, 1.3f);
-    g.DrawLine(col, cx - 7.f, cy - 3.f, cx + 7.f, cy - 3.f, nullptr, 1.3f); // lid
-    g.DrawLine(col, cx - 2.f, cy - 6.f, cx + 2.f, cy - 6.f, nullptr, 1.3f); // handle
-  }
-
-  SelectionCallback mCallback, mCustomSelectCb, mCustomEditCb, mCustomDeleteCb;
+  SelectionCallback mCallback, mSupportCallback, mCustomSelectCb, mCustomEditCb, mCustomDeleteCb;
   Action mLibrary, mCustomAddCb;
-  int mSelected = 0, mCustomSelected = -1, mHover = -1, mPrevious = -1;
+  volum::dial::Tuning mTuning;
+  volum::dial::StationPreview mFace;
+  struct PreviousAmp
+  {
+    int factory = -1;
+    std::string custom;
+  };
+  std::array<PreviousAmp, 2> mHistory;
+  int mHover = -1;
   bool mShelf = false, mDraggingScrollbar = false, mScrubbing = false;
-  float mScrollOffset = 0, mDragGrabDY = 0;
-  std::string mTip, mPreviousCustom;
+  float mScrollOffset = 0, mDragGrabDY = 0, mNeedleX = 0;
+  std::string mTip;
   std::vector<std::string> mCustomNames;
   std::vector<int> mCustomArts;
   std::array<ILayerPtr, volum::dial::kCount> mIconLayers;

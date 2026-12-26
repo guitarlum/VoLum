@@ -22,6 +22,16 @@ using amplist::Scrollable;
 using amplist::ScrollMetrics;
 using amplist::ThumbYToScroll;
 
+inline float WholeRowHeight(float available, float rowHeight, float padding)
+{
+  return padding + std::floor(std::max(0.f, available - padding) / rowHeight) * rowHeight;
+}
+
+inline float NearestRow(float offset, float rowHeight)
+{
+  return std::round(offset / rowHeight) * rowHeight;
+}
+
 inline float WheelDelta(float notches, float rowH)
 {
   return -notches * rowH * 1.5f;

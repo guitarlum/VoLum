@@ -205,7 +205,7 @@ void NeuralAmpModeler::_VolumShowSupportAmpMenu(const IRECT& anchorRect)
 
   const IRECT menuRect(anchorL, menuT, anchorL + menuW, menuT + visH);
 
-  menu->SetMenuRect(menuRect);
+  menu->SetWholeRowMenuRect(menuRect);
   menu->SetRows(rows, selected);
   menu->Hide(false);
 }

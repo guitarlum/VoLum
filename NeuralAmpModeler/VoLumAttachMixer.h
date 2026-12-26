@@ -37,10 +37,10 @@ inline void AttachMixer(IGraphics* ui, const IVStyle& style, const VoLumPedalCar
   // LEVEL is shared. Two controls bound to it made exact entry find a hidden knob.
   trim(0, 3, kPrePitchLevel, "Level", "dB");
   choice(0, 4, kPrePitchVoicing, {"Vintage", "Modern"}, "PITCH_OCTAVER_KNOBS");
-  choice(0, 4, kPrePitchTransChar, {"Instant", "Poly"}, "PITCH_TRANSPOSE_KNOBS", kVoLumPitchCharacterInstant);
+  choice(0, 3, kPrePitchTransChar, {"Instant", "Poly"}, "PITCH_TRANSPOSE_KNOBS", kVoLumPitchCharacterInstant);
   trim(1, 0, kPreCompAmount, "Input");
   trim(1, 1, kPreCompAttack, "Attack", "ms");
-  trim(1, 2, kPreCompRelease, "Rel", "ms");
+  trim(1, 2, kPreCompRelease, "Release", "ms");
   trim(1, 3, kPreCompLevel, "Output", "dB");
   for (int i : {2, 3})
   {
@@ -63,20 +63,20 @@ inline void AttachMixer(IGraphics* ui, const IVStyle& style, const VoLumPedalCar
   choice(5, -1, kDelayMode, {"Digital", "Analog", "Reverse"});
   trim(5, 0, kDelayTime, "Time", "ms", "DELAY_TIME");
   choice(5, 0, kDelayDivision, divisions, "DELAY_DIV");
-  trim(5, 1, kDelayFeedback, "Fdbk", "%");
+  trim(5, 1, kDelayFeedback, "Feedback", "%");
   trim(5, 2, kDelayMix, "Mix", "%");
   trim(5, 3, kDelayTone, "Tone");
   trim(5, 4, kDelayAge, "Grit");
   const auto taps = Row(5, 5).As<IRECT>();
   ui->AttachControl(
-    new VoLumMixerSwitchControl(taps.GetFromLeft(40), kDelayPingPong, "P-P", "Ping-Pong"), -1, "DELAY_PINGPONG");
-  ui->AttachControl(new VoLumMixerSwitchControl(taps.GetFromRight(43), kDelaySync, "Sync", "Tempo Sync"));
+    new VoLumMixerSwitchControl(taps.GetFromLeft(51), kDelayPingPong, "Ping Pong", "Ping-Pong"), -1, "DELAY_PINGPONG");
+  ui->AttachControl(new VoLumMixerSwitchControl(taps.GetFromRight(31), kDelaySync, "Sync", "Tempo Sync"));
   choice(6, -1, kReverbMode, {"Hall", "Plate", "Oktaverb"});
   trim(6, 0, kReverbMix, "Mix", "%");
   trim(6, 1, kReverbDecay, "Decay", "s");
   trim(6, 2, kReverbTone, "Tone");
-  trim(6, 3, kReverbPreDelay, "Pre-dly", "ms");
-  trim(6, 4, kReverbShimmer, "Intens.", "%", "REVERB_SHIMMER");
+  trim(6, 3, kReverbPreDelay, "Pre-delay", "ms");
+  trim(6, 4, kReverbShimmer, "Intensity", "%", "REVERB_SHIMMER");
   choice(6, 5, kReverbSubMode, {"Halo", "Shimmer", "Bloom"}, "REVERB_SHIMMER");
   choice(7, -1, kTremoloMode, {"Optical", "Bias", "Harmonic"});
   trim(7, 0, kTremoloRate, "Rate", "Hz", "TREMOLO_RATE");

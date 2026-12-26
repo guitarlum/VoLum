@@ -28,12 +28,21 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
     if (!dualActive)
       mVolumDualAmpFocusedSupport = false;
     const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
+    if (auto* scale = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
+      scale->As<VoLumAmpListControl>()->SetLanes(
+        dualActive, supportFocus, GetParam(kSupportAmpIdx)->Int(), mVolumCustomSupportIdx);
     _HideControlGroup(pGfx, "AMP_KNOBS", supportFocus);
     _HideControlGroup(pGfx, "SUPPORT_AMP_KNOBS", !supportFocus);
     _HideControlGroup(pGfx, "MAIN_LANE_TOGGLES", supportFocus);
     _HideControlGroup(pGfx, "SUPPORT_LANE_TOGGLES", !supportFocus);
     // Focus is keyboard routing, not visibility. Only a mode can hide a trim.
     const bool transpose = GetParam(kPrePitchMode)->Int() == volum::kVoLumPitchModeTranspose;
+    if (auto* level = pGfx->GetControlWithParamIdx(kPrePitchLevel))
+    {
+      const auto row = volum::dial::Row(0, transpose ? 2 : 3).As<IRECT>();
+      if (level->GetRECT().T != row.T)
+        level->SetTargetAndDrawRECTs(row);
+    }
     _HideControlGroup(pGfx, "PITCH_TRANSPOSE_KNOBS", !transpose);
     _HideControlGroup(pGfx, "PITCH_OCTAVER_KNOBS", transpose);
     _HideControlGroup(pGfx, "REVERB_SHIMMER", GetParam(kReverbMode)->Int() != volum::kVoLumReverbModeOktaverb);

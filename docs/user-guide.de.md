@@ -50,7 +50,7 @@ In BUILD baust du einen Sound.
 
 Der Preset-Name steht in der Mitte der Kopfzeile, mit `<` und `>` zum Durchschalten der Presets. Für eine Kopie klickst du auf **Save as** und gibst einen neuen Namen ein.
 
-**Regler und unterstrichene Werte:** nach oben oder unten ziehen oder das Mausrad nutzen. Ein Doppelklick setzt den Wert zurück. Klicke einmal und drücke `Enter`, um einen genauen Wert einzugeben. Du kannst auch ausgeschaltete Pedale einstellen.
+**Regler und unterstrichene Werte:** nach oben oder unten ziehen oder das Mausrad nutzen. Bei Pedalwerten kannst du auch nach rechts ziehen, um den Wert zu erhöhen, und nach links, um ihn zu senken. Halte `Shift` für die Feineinstellung. Ein Doppelklick setzt den Wert zurück. Für eine genaue Eingabe klickst du einmal und drückst `Enter` oder klickst mit der rechten Maustaste auf einen Pedalwert. Zeigt dein VST3-Host ein Menü an, wähle **Enter exact value**. Du kannst auch ausgeschaltete Pedale einstellen.
 
 ### Jeder Amp merkt sich sein Rig
 
@@ -60,12 +60,12 @@ Mit **Keep FX** behältst du PRE und POST beim Amp-Wechsel bei. Über das jeweil
 
 ## Amps und Cabs
 
-Klicke auf einen Amp oder ziehe über die Skala. Halte kurz an, um einen Amp zu hören, und lass beim gewünschten Amp los. Mit dem Mausrad über der Skala oder `Up` / `Down` schaltest du die Amps durch. **A/B** wechselt zwischen den beiden zuletzt ausprobierten Amps. Zur Orientierung:
+Fahre mit der Maus über einen Amp auf der Skala, um seinen vollständigen Namen, sein Bild und seinen Klangcharakter zu sehen. Der Sound bleibt dabei gleich. Klicke zum Laden oder ziehe den Messingzeiger, halte zum Anhören kurz an und lass beim gewünschten Amp los. Mit `Shift` + Mausrad über der Skala oder `Up` / `Down` schaltest du die Amps durch. Das Mausrad allein wechselt keinen Amp. **A/B** wechselt zwischen den beiden zuletzt ausprobierten Amps der gewählten Seite. Zur Orientierung:
 
 - **Clean, Blues und Boutique:** Sebago Texas Flood (eine Pedal-Plattform im Stil des Dumble Steel String Singer), THC Sunset, Bad Cat Mini Cat.
 - **Vintage und Classic-Rock-Crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
 - **Modern und High Gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
-- **Allrounder:** Der Ampete One vereint eine amerikanische und eine britische Stimme in einem Amp.
+- **Edge:** Der Ampete One vereint eine amerikanische und eine britische Stimme in einem Amp.
 
 **Kanäle:** jeder Amp hat zwei bis sechs Kanäle, einen pro aufgenommener Gain-Einstellung.
 
@@ -100,7 +100,7 @@ Wähle **TRANSPOSE** oder **OCTAVER** (Standard).
 
 ![VoLum Menü für PRE-Pedal-Captures](user-guide-pre-pedal.png)
 
-**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Klicke auf **+ Capture** oder auf den Namen des aktuellen Captures, um ein Pedal auszuwählen. Deine eigenen Pedale stehen unter **CUSTOM**.
+**NAM 1** und **NAM 2** nehmen je ein aufgenommenes Drive-, Boost- oder Fuzz-Pedal auf. Fahre mit der Maus über ein Capture, um den vollständigen Namen in der Fußzeile zu sehen. Klicke auf **+ Capture** oder auf den aktuellen Namen, um ein Pedal auszuwählen. Deine eigenen Pedale stehen unter **CUSTOM**.
 
 Gute Startpunkte: Nuke, Bender, Myth oder Mash für Clean-Amps, Revival Drive an der Grenze zur Verzerrung, Klon, TS, TS+ oder Fatbee für Mid und High Gain.
 
@@ -129,7 +129,7 @@ Die Regler sind **RATE**, **DEPTH**, **TONE**, **WIDTH** (0 % ist mono) und **MI
 
 Wähle **DIGITAL**, **ANALOG** oder **REVERSE**. Die Regler sind **TIME**, **FEEDBACK**, **MIX**, **TONE** und dazu **GRIT**, **WEAR** oder **BLOOM** für den Charakter des Modus.
 
-- **P-P** (Ping-Pong, nur Digital und Analog) lässt die Echos zwischen links und rechts springen. Sie klingen etwas leiser als das normale Delay.
+- **Ping Pong** (nur Digital und Analog) lässt die Echos zwischen links und rechts springen. Sie klingen etwas leiser als das normale Delay.
 - **Sync** macht aus **Time** einen Notenwert (**Div**): 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
 
 ### Reverb
@@ -161,7 +161,7 @@ Dual Amp spielt zwei Amps gleichzeitig: **MAIN** und **SUPPORT**.
 1. Für die Tastatursteuerung wählst du den Amp mit `2` aus.
 2. Klicke die **Dual-Amp**-Taste ("Switch to Dual Amp") oder drücke `Space` (`B` im Plug-in).
 3. Klicke die SUPPORT-Seite an (**Choose support amp**) und wähle den zweiten Amp. **(none)** leert sie wieder.
-4. Klicke MAIN oder SUPPORT (oder drücke `Tab`), um zu wählen, welchen Amp du bearbeitest.
+4. Klicke MAIN oder SUPPORT (oder drücke `Tab`), um zu wählen, welchen Amp du bearbeitest. Auf der Skala steht **TO MAIN** oder **TO SUPPORT**. Ist SUPPORT gewählt, wechseln die Skala, **All amps**, **Custom** und `Up` / `Down` nur den zweiten Amp.
 
 Jede Seite hat ihren eigenen Kanal, ihr Cab oder IR, ihre Regler und einen kleinen **PAN**-Regler. Beim ersten Einschalten geht MAIN nach links und SUPPORT nach rechts.
 
@@ -315,7 +315,7 @@ VoLum lädt deine eigenen NAM-Captures und Impulsantworten. Importe werden in Vo
 3. Gib jeder Datei einen Cab-Slot und einen Kanal. Dateien mit Namen wie `V30-MeinAmp-2.nam` füllen das selbst aus: vorne das Cab (`AMP`, `DI` oder `DIRECT` heißt kein Cab), hinten die Kanalnummer.
 4. Klicke **Save amp**.
 
-Öffne **Custom**, um mit Stift oder Papierkorb einen Amp zu bearbeiten oder zu löschen. Scrolle mit dem Mausrad oder ziehe den Scrollbalken. **Factory** bringt dich zurück zur Amp-Skala.
+Öffne **Custom**, um bis zu 32 Amps auf einmal zu sehen. Mit Stift oder Papierkorb kannst du einen Amp bearbeiten oder löschen. Scrolle mit dem Mausrad oder ziehe den Scrollbalken. Klicke auf einen Amp zum Laden oder schließe die Liste mit **Factory** oder `Esc`, ohne den Amp zu wechseln.
 
 ### Eigene IRs
 

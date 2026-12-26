@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VoLumColorHelpers.h"
+#include "VoLumKeyboardNav.h"
 #include "VoLumSecondPress.h"
 #include "VoLumTriptychLayout.h"
 #include "VoLumTriptychState.h"
@@ -62,13 +63,17 @@ public:
       if (i == 2 || i == 3)
       {
         const int capture = p->GetParam(i == 2 ? kPreNam1Capture : kPreNam2Capture)->Int();
-        const std::string name = p->_VolumGetPreCaptureShortLabel(capture, "+ Capture");
+        const std::string name = capture ? p->_VolumGetPreCaptureLabel(capture) : "+ Capture";
         const auto r = Row(i, -1).As<IRECT>();
         const IColor col = capture ? VoLumColors::AMBER : VoLumColors::TEAL;
         g.FillRoundRect(VoLumColors::HERO_BG, r, 2);
         g.DrawRoundRect(mHover == i ? col : VoLumColors::FRAME, r, 2);
-        const IText text(12, col, "Josefin-Bold", EAlign::Near);
+        IText text(12, col, "Josefin-Bold", EAlign::Near);
         const auto ink = r.GetPadded(-4, 0, -13, 0);
+        IRECT measured;
+        g.MeasureText(text, name.c_str(), measured);
+        if (measured.W() > ink.W())
+          text.mSize = std::max(10.f, text.mSize * ink.W() / measured.W());
         g.PathClipRegion(ink);
         g.DrawText(text, FitTextToWidth(g, text, name.c_str(), ink.W()).c_str(), ink);
         g.PathClipRegion();
@@ -98,6 +103,16 @@ public:
       g.DrawLine(VoLumColors::GOLD, r - 5, 347, r, 342);
     }
     g.DrawText(IText(11, VoLumColors::GOLD, "Michroma-Regular"), "AMP", IRECT(370, 329, 433, 354));
+    // Route the end of PRE up into AMP and back down into POST.
+    const float x = (Strip(3).R + Strip(4).L) / 2.f;
+    for (const float rail : {x - 3, x + 3})
+      g.DrawLine(VoLumColors::GOLD_DIM, rail, 355, rail, 567);
+    for (const float y : {371.f, 458.f, 545.f})
+      for (const float dx : {-2.f, 2.f})
+      {
+        g.DrawLine(VoLumColors::GOLD, x - 3 + dx, y + 3, x - 3, y - 2);
+        g.DrawLine(VoLumColors::GOLD, x + 3 + dx, y - 3, x + 3, y + 2);
+      }
   }
   void OnMouseDown(float x, float y, const IMouseMod&) override
   {
@@ -158,17 +173,24 @@ public:
       auto* p = dynamic_cast<PLUG_CLASS_NAME*>(GetDelegate());
       tip = p->_VolumGetPreCaptureLabel(p->GetParam(next == 2 ? kPreNam1Capture : kPreNam2Capture)->Int());
     }
+    SetCaptureHint(next == 2 || next == 3 ? tip : "");
     SetTooltip(tip);
     SetDirty(false);
   }
   void OnMouseOut() override
   {
     mHover = -1;
+    SetCaptureHint("");
     SetTooltip("");
     SetDirty(false);
   }
 
 private:
+  void SetCaptureHint(const char* text)
+  {
+    if (auto* hint = GetUI()->GetControlWithTag(kCtrlTagVoLumKeyboardHint))
+      hint->As<VoLumKeyboardHintControl>()->SetCaptureHint(text);
+  }
   static IRECT Lock(bool pre) { return pre ? IRECT(10, 330, 76, 354) : IRECT(724, 330, 794, 354); }
   static IRECT Store(bool pre) { return pre ? IRECT(78, 331, 141, 353) : IRECT(658, 331, 721, 353); }
   void _DrawLockIcon(IGraphics& g, const IRECT& r, bool locked, bool hovered)

@@ -34,8 +34,8 @@ struct Rect
 
 inline Rect Strip(int i)
 {
-  const float l = 10.f + i * 98.f + (i >= 4 ? 4.f : 0.f);
-  return {l, 356.f, l + 94.f, 568.f};
+  const float l = 10.f + i * 97.f + (i >= 4 ? 12.f : 0.f);
+  return {l, 356.f, l + 93.f, 568.f};
 }
 inline Rect Card(int i)
 {

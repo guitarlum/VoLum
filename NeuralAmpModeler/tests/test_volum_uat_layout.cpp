@@ -29,7 +29,7 @@ std::filesystem::path RepoRoot()
 
 std::string ReadText(const std::filesystem::path& path)
 {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(path); // Translate CRLF on Windows before matching source lines.
   REQUIRE(in);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
@@ -842,7 +842,9 @@ TEST_CASE("BUILD footer keeps input, status, keyboard hint and resize grip in se
   REQUIRE(footerClass != std::string::npos);
   REQUIRE(hintClass != std::string::npos);
   const std::string footerBody = footer.substr(footerClass, 900);
-  const std::string hintBody = hint.substr(hintClass, 1200);
+  const auto hintEnd = hint.find("\n};", hintClass);
+  REQUIRE(hintEnd != std::string::npos);
+  const std::string hintBody = hint.substr(hintClass, hintEnd - hintClass);
   CHECK(layout.find("VoLumBuildInputControl(IRECT(9, 577, 144, 597)") != std::string::npos);
   CHECK(layout.find("VoLumFooterControl(IRECT(144, 575, 494, 599)") != std::string::npos);
   CHECK(layout.find("VoLumKeyboardHintControl(IRECT(494, 575, 881, 599)") != std::string::npos);
@@ -850,6 +852,8 @@ TEST_CASE("BUILD footer keeps input, status, keyboard hint and resize grip in se
   CHECK(footerBody.find("FitTextToWidth") != std::string::npos);
   CHECK(footerBody.find("void SetStatus(const char* text, bool alert)") != std::string::npos);
   CHECK(hintBody.find("FillRoundRect") == std::string::npos);
+  CHECK(hintBody.find("mRECT.GetFromTop(12)") != std::string::npos);
+  CHECK(hintBody.find("mRECT.GetFromBottom(12)") != std::string::npos);
   CHECK(hintBody.find("FitTextToWidth") != std::string::npos);
   const std::string plugin = ReadText(RepoRoot() / "NeuralAmpModeler" / "NeuralAmpModeler.cpp");
   CHECK(plugin.find("SetStatus(\"Output safety active - lower output or wet mix\", true)") != std::string::npos);

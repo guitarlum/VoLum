@@ -59,7 +59,13 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     kCtrlTagVoLumHeaderPlate);
   pGraphics->AttachControl(new VoLumLogoControl(IRECT(10, 3, 96, 43)));
   auto* scale = new VoLumAmpListControl(
-    IRECT(10, 53, 890, 147), [this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); },
+    IRECT(10, 53, 890, 325), [this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); },
+    [this](int code) {
+      if (code < volum::dial::kCount)
+        _VolumSetSupportAmp(code);
+      else
+        _VolumSetSupportCustom(code - volum::dial::kCount);
+    },
     [this]() {
       auto* ui = GetUI();
       if (!ui)
@@ -74,20 +80,18 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
         rows.push_back({"CUSTOM", -1, false, false, false, false, true});
       for (int i = 0; i < int(custom.size()); ++i)
         rows.push_back({custom[i], i + volum::kAmpCount, false, false, false, true});
-      menu->SetRows(rows, mVolumCustomMainIdx < 0 ? mVolumAmpIdx : mVolumCustomMainIdx + volum::kAmpCount);
+      menu->SetRows(rows, scale->TargetCode());
       menu->SetSelectionStyle(VoLumSelectionStyle::ListTeal);
-      menu->SetMenuRect(IRECT(616, 96, 884, 96 + std::min(490.f, VoLumListMenuControl::MenuHeight(rows.size()))));
+      menu->SetWholeRowMenuRect(
+        IRECT(616, 96, 884, 96 + std::min(490.f, VoLumListMenuControl::MenuHeight(rows.size()))));
       menu->SetCallback([scale](int code) { scale->Select(code); });
       menu->Hide(false);
     });
-  pGraphics->AttachControl(scale, kCtrlTagVoLumAmpList);
   pGraphics->AttachControl(
     new VoLumDialActionsControl(scale, [this]() { _VolumPromptSaveAs(); }), kCtrlTagVoLumDialActions);
-  if (auto* ampListCtrl = pGraphics->GetControlWithTag(kCtrlTagVoLumAmpList))
   {
-    auto* ampList = ampListCtrl->As<VoLumAmpListControl>();
-    ampList->SetCustomAmps(volum::custom::MockCustomAmps(), volum::custom::MockCustomAmpArts());
-    ampList->SetCustomCallbacks(
+    scale->SetCustomAmps(volum::custom::MockCustomAmps(), volum::custom::MockCustomAmpArts());
+    scale->SetCustomCallbacks(
       // The shelf and keyboard select through the same scene transaction.
       [this](int customIdx) { _VolumSelectCustomAmp(customIdx); },
       // + add a custom amp -> open the free-form builder
@@ -502,6 +506,8 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
 
   pGraphics->AttachControl(new VoLumFooterControl(IRECT(144, 575, 494, 599)), kCtrlTagVoLumFooter);
   pGraphics->AttachControl(new VoLumKeyboardHintControl(IRECT(494, 575, 881, 599)), kCtrlTagVoLumKeyboardHint);
+  // The shelf and station preview paint above the amp bay but below all menus.
+  pGraphics->AttachControl(scale, kCtrlTagVoLumAmpList);
   pGraphics->AttachControl(new VoLumListMenuControl(b), kCtrlTagVoLumDialMenu)->Hide(true);
   if (!mVolumLastLoadedFile.empty())
     pGraphics->GetControlWithTag(kCtrlTagVoLumFooter)->As<VoLumFooterControl>()->SetText(mVolumLastLoadedFile.c_str());
@@ -1071,6 +1077,9 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
       const KeyKind kind = volum::keyboard::ClassifyVk(key.VK);
       const KeyConsumer consumer = volum::keyboard::RouteKey(stack, kind);
       const OverlayId top = volum::keyboard::TopOverlay(stack);
+      if (top == OverlayId::None && kind == KeyKind::Escape && !stack.textEntry)
+        if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList); al && al->As<VoLumAmpListControl>()->CloseShelf())
+          return true;
 
       auto hideTag = [&](int tag) {
         if (auto* c = pGfx->GetControlWithTag(tag))

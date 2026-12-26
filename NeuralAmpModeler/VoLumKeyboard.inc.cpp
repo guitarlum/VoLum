@@ -295,7 +295,7 @@ void NeuralAmpModeler::_UpdateVoLumKeyboardFocusHint()
   }
 
   WDL_String line;
-  line.SetFormatted(512, "%s  |  %s  |  Enter edit  |  %s", target, nav, action);
+  line.SetFormatted(512, "%s  |  Enter edit  |  %s\n%s", target, action, nav);
 
   if (auto* pGfx = GetUI())
     if (auto* hint = pGfx->GetControlWithTag(kCtrlTagVoLumKeyboardHint))

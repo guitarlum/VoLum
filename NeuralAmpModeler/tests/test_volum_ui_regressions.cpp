@@ -7,6 +7,7 @@
 #include "../VoLumModeTransition.h"
 #include "../VoLumSecondPress.h"
 #include "../VoLumDialTone.h"
+#include "../VoLumScroll.h"
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +33,9 @@ std::string ReadText(const std::filesystem::path& path)
   REQUIRE(in.good());
   std::ostringstream ss;
   ss << in.rdbuf();
-  return ss.str();
+  auto text = ss.str();
+  text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+  return text;
 }
 
 // Read NeuralAmpModeler.cpp plus its tail-included siblings. They are
@@ -873,7 +876,8 @@ TEST_CASE("Both NAM strips read their own capture and link directly to the picke
 {
   const auto mixer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
   RequireContains(mixer, "i == 2 ? kPreNam1Capture : kPreNam2Capture");
-  RequireContains(mixer, "_VolumGetPreCaptureShortLabel(capture, \"+ Capture\")");
+  RequireContains(mixer, "capture ? p->_VolumGetPreCaptureLabel(capture) : \"+ Capture\"");
+  RequireContains(mixer, "SetCaptureHint(");
   RequireContains(mixer, "plugin->_VolumShowPreCaptureMenu(i - 2, r);");
 }
 
@@ -1070,10 +1074,10 @@ TEST_CASE("Percent value labels render natural percent text")
   RequireContains(source, "volum::dial::AttachMixer(");
   RequireContains(trim, "p->Value() * 100.");
   RequireContains(trim, "\"%.0f%%\"");
-  RequireContains(mixer, "kDelayFeedback, \"Fdbk\", \"%\"");
+  RequireContains(mixer, "kDelayFeedback, \"Feedback\", \"%\"");
   RequireContains(mixer, "kDelayMix, \"Mix\", \"%\"");
   RequireContains(mixer, "kReverbMix, \"Mix\", \"%\"");
-  RequireContains(mixer, "kReverbShimmer, \"Intens.\", \"%\"");
+  RequireContains(mixer, "kReverbShimmer, \"Intensity\", \"%\"");
 }
 
 TEST_CASE("Support hero label remains centered with polarity glyph")
@@ -1753,6 +1757,111 @@ TEST_CASE("PRE pedal capture menu closes from main-area outside click")
   RequireContains(onClear, "for (int tag : kVoLumDropdownTags)");
 }
 
+TEST_CASE("Dial Tone trims send a single dominant drag axis to the native knob gesture")
+{
+  using volum::dial::TrimDrag;
+  TrimDrag drag;
+  CHECK(drag.VerticalDelta(60, 0) == -60);
+  CHECK(drag.VerticalDelta(-8, -30) == 8);
+  CHECK(drag.VerticalDelta(0, -4) == 0);
+  drag = {};
+  CHECK(drag.VerticalDelta(1, -1) == 0);
+  CHECK(drag.VerticalDelta(0, -59) == -60);
+  CHECK(drag.VerticalDelta(-40, 8) == 8);
+  CHECK(TrimDrag{}.VerticalDelta(-10, 10) == 10);
+  CHECK(TrimDrag{}.VerticalDelta(10, -10) == -10);
+  const auto controls = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumMixerControls.h");
+  RequireContains(controls, "mDrag = {};");
+  RequireContains(controls, "mDrag.VerticalDelta(dx, dy)");
+  RequireContains(controls, "NAMKnobControl::OnMouseDrag(x, y, 0.f, delta, mod)");
+  // iPlug intercepts right-click on a bound control before OnMouseDown.
+  RequireContains(controls, "void CreateContextMenu(IPopupMenu& menu) override");
+  RequireContains(controls, "menu.AddItem(\"Enter exact value\");");
+  RequireContains(controls, "void OnContextSelection(int item) override");
+  RequireContains(controls, "PromptExactValueEntry();");
+}
+
+TEST_CASE("Dial Tone preview and unmodified scale wheel cannot audition a station")
+{
+  using namespace volum::dial;
+  Tuning state{{14, -1}, {7, -1}, true, false};
+  CHECK(state.Preview(1, false) == -1);
+  CHECK(state.Preview(14, false) == 14);
+  CHECK(state.Preview(14, true) == -1);
+  CHECK(state.Preview(kCount, false) == -1);
+  CHECK(state.Target().Code() == 14);
+  int next = 0;
+  for (const auto& band : kBands)
+  {
+    CHECK(band.first == next);
+    CHECK(std::string(band.label) != "BOTH");
+    next = band.last + 1;
+  }
+  CHECK(next == kCount);
+  const auto scale = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
+  RequireContains(scale, "mTuning.Preview(mHover, mScrubbing)");
+  RequireContains(scale, "mNeedleX = x;");
+  const auto wheel = scale.find("void OnMouseWheel(");
+  REQUIRE(wheel != std::string::npos);
+  RequireContains(scale.substr(wheel, scale.find("void OnMouseOver(", wheel) - wheel), "if (mod.S)");
+}
+
+TEST_CASE("Dial Tone SUPPORT steps from its own factory or custom position and never retargets MAIN")
+{
+  using namespace volum::dial;
+  Tuning state{{14, -1}, {7, -1}, true, true};
+  auto target = state.Target();
+  CHECK(target.Code() == 7);
+  CHECK(Step(target.factory, target.custom, 50, 1) == kStations[8].amp);
+  CHECK(Step(target.factory, target.custom, 50, -1) == kStations[6].amp);
+  state.partner = {-1, 34};
+  target = state.Target();
+  CHECK(target.Code() == kCount + 34);
+  CHECK(Step(target.factory, target.custom, 50, 1) == kCount + 35);
+  state.dual = false;
+  CHECK(state.Target().Code() == 14);
+  const auto scale = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
+  RequireContains(scale, "mSupportCallback(code)");
+  RequireContains(scale, "Step(target.factory, target.custom, GetCustomCount(), dir)");
+  const auto source = ReadPluginSource();
+  RequireContains(source, "->SetLanes(");
+  RequireContains(source, "dualActive, supportFocus, GetParam(kSupportAmpIdx)->Int(), mVolumCustomSupportIdx");
+  RequireContains(source, "_VolumSetSupportCustom(code - volum::dial::kCount)");
+}
+
+TEST_CASE("Dial Tone support list shows only complete rows after opening, scrolling or dragging")
+{
+  using namespace volum::scroll;
+  CHECK(WholeRowHeight(261, 22, 12) == 254);
+  for (float available : {254.f, 261.f, 400.f})
+  {
+    const float h = WholeRowHeight(available, 22, 12);
+    CHECK(h <= available);
+    CHECK(h + 22 > available);
+    for (float top : {0.f, 11.f, 33.f, 112.9f, 154.f})
+      CHECK(std::fmod(NearestRow(top, 22) + h - 12, 22.f) == 0);
+  }
+  RequireContains(ReadPluginSource(), "menu->SetWholeRowMenuRect(");
+  RequireContains(ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumListMenu.h"), "volum::scroll::NearestRow(");
+}
+
+TEST_CASE("Dial Tone pitch shares one movable Level and the signal divider separates both banks")
+{
+  using namespace volum::dial;
+  CHECK(Strip(4).L - Strip(3).R >= 14);
+  const auto source = ReadPluginSource();
+  RequireContains(source, "Row(0, transpose ? 2 : 3)");
+  const auto mixer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAttachMixer.h");
+  RequireContains(mixer, "choice(0, 3, kPrePitchTransChar");
+  RequireContains(mixer, "\"Ping Pong\"");
+  RequireContains(mixer, "\"Release\"");
+  const auto bus = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  RequireContains(bus, "_VolumGetPreCaptureLabel(capture)");
+  RequireContains(bus, "FitTextToWidth(g, text, name.c_str(), ink.W())");
+  RequireContains(bus, "SetCaptureHint(next == 2 || next == 3 ? tip : \"\")");
+  RequireContains(ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumKeyboardNav.h"), "DrawHintLine(");
+}
+
 TEST_CASE("Dial Tone scale stations are a bijection, and arrows follow their visual order into CUSTOM")
 {
   using namespace volum::dial;
@@ -1837,18 +1946,20 @@ TEST_CASE("Dial Tone shelf keeps 50 profiles selectable, gaps, header and scroll
   CHECK(ShelfHeight(0) == 0);
   CHECK(ShelfHeight(8) == 60);
   CHECK(ShelfHeight(50) == 390);
+  CHECK(kShelfBottom - kShelfTop == 240);
   for (int i = 0; i < 50; i++)
   {
-    const float scroll = std::min(float(i / 4) * 30.f, 330.f);
+    const float scroll = std::min(float(i / 4) * 30.f, 150.f);
     const auto r = ShelfCell(i, scroll);
     CHECK(ShelfAt(r.MW(), r.MH(), scroll, 50) == i);
     CHECK(ShelfAt(r.R, r.MH(), scroll, 50) == -1);
     CHECK(ShelfAt(r.L, r.B, scroll, 50) == -1);
   }
   CHECK(ShelfAt(55, 81, 17, 50) == -1);
-  CHECK(ShelfAt(55, 142, 17, 50) == -1);
-  CHECK(ShelfAt(880, 126, 330, 50) == -1);
-  CHECK(ShelfAt(501, 126, 330, 50) == -1);
+  CHECK(ShelfAt(55, 142, 17, 50) == 8);
+  CHECK(ShelfAt(55, 322, 17, 50) == -1);
+  CHECK(ShelfAt(880, 306, 150, 50) == -1);
+  CHECK(ShelfAt(501, 306, 150, 50) == -1);
   CHECK(ShelfAt(22, 99, 17, 50) == 4);
 }
 
@@ -3949,6 +4060,7 @@ enum class DblDecision
   Repeats, // the second press is a second click, gated to the control's own press
   RepeatsParam, // same, replayed inside the host edit gesture (parameter-bound)
   KnobResets, // knob: double-click resets to default, gated to the knob's own press
+  InheritsKnobReset,
   StockSwitch, // iPlug ISwitchControlBase already maps double-click to a click
   OwnDblClick, // deliberate double-click action of its own
   OwnDblClickGated, // its own double-click action, only after its own press
@@ -3975,6 +4087,7 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"VoLumAmpList.h", "VoLumAmpListControl", DblDecision::Repeats},
     {"VoLumConfirmDialog.h", "VoLumConfirmDialogControl", DblDecision::Drops},
     {"VoLumCoreControls.h", "VoLumKnobSelectionClearControl", DblDecision::Drops},
+    {"VoLumMixerControls.h", "VoLumTrimControl", DblDecision::InheritsKnobReset},
     {"VoLumMixerControls.h", "VoLumMixerChoiceControl", DblDecision::OwnDblClick},
     {"VoLumMixerControls.h", "VoLumMixerSwitchControl", DblDecision::RepeatsParam},
     {"VoLumMixerControls.h", "VoLumDialActionsControl", DblDecision::Repeats},
@@ -4091,6 +4204,12 @@ TEST_CASE("Steppers, arrows, pills and toggles count a fast second click")
         RequireContains(MemberBody(body, "void OnMouseDown("), "mSecondPress.Press();");
         RequireContains(dbl, "mSecondPress.Take()");
         RequireContains(dbl, "IVKnobControl::OnMouseDblClick(x, y, mod)");
+        RequireDoesNotContain(body, "mDblAsSingleClick = true");
+        break;
+      case DblDecision::InheritsKnobReset:
+        RequireContains(body, "public NAMKnobControl");
+        RequireContains(MemberBody(body, "void OnMouseDown("), "NAMKnobControl::OnMouseDown(x, y, mod)");
+        RequireDoesNotContain(body, "OnMouseDblClick");
         RequireDoesNotContain(body, "mDblAsSingleClick = true");
         break;
       case DblDecision::StockSwitch:

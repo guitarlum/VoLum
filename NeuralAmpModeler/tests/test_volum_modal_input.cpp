@@ -24,7 +24,7 @@ std::filesystem::path RepoRoot()
 
 std::string ReadText(const std::filesystem::path& path)
 {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(path); // Translate CRLF on Windows before matching source lines.
   REQUIRE(in);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace volum::dial
 {
@@ -15,6 +16,33 @@ using triptych_layout::Rect;
 using triptych_layout::Row;
 using triptych_layout::Strip;
 using Focus = EVoLumEffectFocus;
+
+// A trim forwards one vertical delta to the existing knob gesture, even on
+// diagonals. Accumulate the first two pixels so a shaky start doesn't pick an axis.
+struct TrimDrag
+{
+  enum class Axis
+  {
+    Undecided,
+    Across,
+    Upright
+  };
+  Axis axis = Axis::Undecided;
+  float x = 0.f, y = 0.f;
+  float VerticalDelta(float dx, float dy)
+  {
+    if (axis == Axis::Undecided)
+    {
+      x += dx;
+      y += dy;
+      if (std::max(std::abs(x), std::abs(y)) < 2.f)
+        return 0.f;
+      axis = std::abs(x) >= std::abs(y) ? Axis::Across : Axis::Upright;
+      return axis == Axis::Across ? -x : y;
+    }
+    return axis == Axis::Across ? -dx : dy;
+  }
+};
 
 struct Station
 {
@@ -39,6 +67,29 @@ inline constexpr std::array<Station, 15> kStations{{{12, "Sebago", "Glassy pedal
                                                     {3, "Herbert", "Heavy lows, tight attack"},
                                                     {6, "Prom.", "Modern saturation"}}};
 inline constexpr int kCount = static_cast<int>(kStations.size());
+struct Band
+{
+  int first, last;
+  const char* label;
+};
+inline constexpr std::array<Band, 4> kBands{{{0, 2, "CLEAN"}, {3, 3, "EDGE"}, {4, 7, "CRUNCH"}, {8, 14, "HIGH GAIN"}}};
+
+struct Lane
+{
+  int factory = -1, custom = -1;
+  int Code() const { return custom < 0 ? factory : kCount + custom; }
+};
+
+struct Tuning
+{
+  Lane main, partner;
+  bool dual = false, support = false;
+  Lane Target() const { return dual && support ? partner : main; }
+  int Preview(int hover, bool scrubbing) const
+  {
+    return !scrubbing && hover >= 0 && hover < kCount && kStations[hover].amp != Target().Code() ? hover : -1;
+  }
+};
 inline int Position(int amp)
 {
   for (int i = 0; i < kCount; ++i)
@@ -88,8 +139,9 @@ struct Sweep
     return result;
   }
 };
-inline constexpr int kColumns = 4;
-inline constexpr float kShelfTop = 82.f, kShelfBottom = 142.f, kRowHeight = 30.f;
+inline constexpr int kColumns = 4, kShelfRows = 8;
+inline constexpr float kShelfTop = 82.f, kRowHeight = 30.f;
+inline constexpr float kShelfHeight = kShelfRows * kRowHeight, kShelfBottom = kShelfTop + kShelfHeight;
 inline float ShelfHeight(int count)
 {
   return ((count + kColumns - 1) / kColumns) * kRowHeight;

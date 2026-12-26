@@ -77,11 +77,17 @@ public:
   void SetMenuRect(const IRECT& r)
   {
     mMenuRect = r;
+    mWholeRows = false;
     mScroll = 0.f;
   }
 
   static constexpr float kRowH = 22.f;
   static float MenuHeight(size_t rowCount) { return 12.f + (float)rowCount * kRowH; }
+  void SetWholeRowMenuRect(const IRECT& bounds)
+  {
+    SetMenuRect(bounds.GetFromTop(volum::scroll::WholeRowHeight(bounds.H(), kRowH, MenuHeight(0))));
+    mWholeRows = true;
+  }
 
   void Draw(IGraphics& g) override
   {
@@ -94,14 +100,15 @@ public:
     const float sbW = scrollable ? 5.f : 0.f;
     ClampScroll();
 
-    g.PathClipRegion(mMenuRect);
-    float rowT = mMenuRect.T + 6.f - mScroll;
+    const IRECT viewport = mWholeRows ? mMenuRect.GetVPadded(-6.f) : mMenuRect;
+    g.PathClipRegion(viewport);
+    float rowT = mMenuRect.T + 6.f - DisplayOffset();
     for (int i = 0; i < (int)mRows.size(); i++)
     {
       const auto& r = mRows[(size_t)i];
       const IRECT row(mMenuRect.L + 8.f, rowT, mMenuRect.R - 8.f - sbW, rowT + kRowH);
       rowT += kRowH;
-      if (row.B < mMenuRect.T || row.T > mMenuRect.B)
+      if (row.B <= viewport.T || row.T >= viewport.B)
         continue;
 
       // Group header (e.g. "CUSTOM"): styled like the PRE-pedal menu - a short
@@ -218,7 +225,7 @@ public:
   {
     if (ContentH() <= mMenuRect.H() + 0.5f)
       return;
-    mScroll -= d * kRowH * 1.5f;
+    mScroll -= d * kRowH * (mWholeRows ? 1.f : 1.5f);
     ClampScroll();
     SetDirty(false);
   }
@@ -237,13 +244,20 @@ private:
     mScroll = std::clamp(mScroll, 0.f, maxScroll);
   }
 
+  // Keep sub-row trackpad motion in mScroll. Painting and hit-testing snap
+  // together, while the thumb remains continuous through slow drags.
+  float DisplayOffset() const { return mWholeRows ? volum::scroll::NearestRow(mScroll, kRowH) : mScroll; }
+
   int RowAtY(float y) const
   {
-    const int idx = (int)((y - (mMenuRect.T + 6.f) + mScroll) / kRowH);
+    if (mWholeRows && (y < mMenuRect.T + 6 || y >= mMenuRect.B - 6))
+      return -1;
+    const int idx = (int)((y - (mMenuRect.T + 6.f) + DisplayOffset()) / kRowH);
     return (idx >= 0 && idx < (int)mRows.size()) ? idx : -1;
   }
 
   IRECT mMenuRect;
+  bool mWholeRows = false;
   VoLumSelectionStyle mStyle = VoLumSelectionStyle::ListTeal;
   std::vector<Row> mRows;
   int mSelectedCode = kNone;

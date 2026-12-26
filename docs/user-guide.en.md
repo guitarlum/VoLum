@@ -50,7 +50,7 @@ BUILD is where you make a tone.
 
 The preset name sits in the middle of the header, with `<` and `>` to step through presets. To save a copy, click **Save as** and type a new name.
 
-**Knobs and underlined values:** drag up or down or use the mouse wheel. Double-click to reset. Click once and press `Enter` to type an exact value. You can edit a pedal while it is off.
+**Knobs and underlined values:** drag up or down or use the mouse wheel. On a pedal value you can also drag right to increase or left to decrease. Hold `Shift` for fine control. Double-click to reset. To type an exact value, click and press `Enter` or right-click a pedal value. If your VST3 host shows a menu, choose **Enter exact value**. You can edit a pedal while it is off.
 
 ### Each Amp Remembers Its Rig
 
@@ -60,12 +60,12 @@ Click **Keep FX** to carry both PRE and POST across amp changes, or use either s
 
 ## Amps And Cabs
 
-Click an amp or drag along the scale. Pause to audition an amp, then release on your choice. Use the wheel over the scale or `Up` / `Down` to step through the amps. **A/B** swaps the last two amps you tried. A rough guide:
+Hover over an amp on the scale to see its full name, artwork and character without changing the sound. Click to load it, or drag the brass needle, pause to listen and release on your choice. Use `Shift` + wheel over the scale or `Up` / `Down` to step through the amps. The wheel alone won't switch amps. **A/B** swaps the last two amps you tried on the focused side. A rough guide:
 
 - **Clean, blues and boutique:** Sebago Texas Flood (a Dumble Steel String Singer-style pedal platform), THC Sunset, Bad Cat Mini Cat.
 - **Vintage and classic-rock crunch:** Orange ORS100, Orange OD120, Marshall JMP 2203, Marshall 2204.
 - **Modern and high gain:** Soldano SLO100, Diezel Herbert, Marshall JVM, H&K TriAmp, Fryette Deliverance, Lichtlaerm Prometheus, Brunetti XL 2.
-- **Do-it-all:** Ampete One pairs an American and a British voice in one amp.
+- **Edge:** Ampete One pairs an American and a British voice in one amp.
 
 **Channels:** every amp has two to six channels, one per captured gain setting.
 
@@ -100,7 +100,7 @@ Pick **TRANSPOSE** or **OCTAVER** (the default).
 
 ![VoLum PRE pedal capture menu](user-guide-pre-pedal.png)
 
-**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Click **+ Capture** or the current capture name to pick a pedal. Your own pedals appear under **CUSTOM**.
+**NAM 1** and **NAM 2** each hold a captured drive, boost or fuzz pedal. Hover over a capture to see its full name in the footer. Click **+ Capture** or the current name to pick a pedal. Your own pedals appear under **CUSTOM**.
 
 Good starting points: Nuke, Bender, Myth or Mash for clean amps, Revival Drive at the edge of breakup, Klon, TS, TS+ or Fatbee for mid and high gain.
 
@@ -129,7 +129,7 @@ The knobs are **RATE**, **DEPTH**, **TONE**, **WIDTH** (0% is mono) and **MIX**.
 
 Pick **DIGITAL**, **ANALOG** or **REVERSE**. The knobs are **TIME**, **FEEDBACK**, **MIX**, **TONE**, plus **GRIT**, **WEAR** or **BLOOM** for the mode's character.
 
-- **P-P** (Ping-Pong, Digital and Analog only) bounces the repeats between left and right. They sound a little quieter than the plain delay.
+- **Ping Pong** (Digital and Analog only) bounces the repeats between left and right. They sound a little quieter than the plain delay.
 - **Sync** turns **Time** into a note division (**Div**): 1/2, 1/4, 1/4., 1/4T, 1/8, 1/8., 1/8T, 1/16.
 
 ### Reverb
@@ -161,7 +161,7 @@ Dual Amp plays two amps at once: **MAIN** and **SUPPORT**.
 1. For keyboard control, focus the amp with `2`.
 2. Click the **Dual Amp** button ("Switch to Dual Amp"), or press `Space` (`B` in a plug-in).
 3. Click the SUPPORT side (**Choose support amp**) and pick the second amp. **(none)** empties it again.
-4. Click MAIN or SUPPORT (or press `Tab`) to choose which amp you edit.
+4. Click MAIN or SUPPORT (or press `Tab`) to choose which amp you edit. Check **TO MAIN** or **TO SUPPORT** on the scale. With SUPPORT selected, the scale, **All amps**, **Custom** and `Up` / `Down` change only the second amp.
 
 Each side has its own channel, cab or IR, knobs and a small **PAN** knob. When you first switch Dual Amp on, MAIN goes left and SUPPORT right.
 
@@ -315,7 +315,7 @@ VoLum loads your own NAM captures and impulse responses. Imports are copied into
 3. Give each file a cab slot and a channel. Files named like `V30-MyAmp-2.nam` fill this in for you: cab first (`AMP`, `DI` or `DIRECT` mean no cab), channel number last.
 4. Click **Save amp**.
 
-Open **Custom** and use the pen and bin icons to edit or delete an amp. Scroll with the wheel or drag the scrollbar. **Factory** returns to the amp scale.
+Open **Custom** to browse up to 32 amps at a time. Use the pen and bin icons to edit or delete an amp. Scroll with the wheel or drag the scrollbar. Pick an amp to load it, or use **Factory** or `Esc` to close the shelf without changing amps.
 
 ### Custom IRs
 
