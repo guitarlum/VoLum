@@ -2212,13 +2212,19 @@ TEST_CASE("VoLum NAM cache builds without mutating shared dspData or redundant p
 
   // BuildDspFromData takes const nam::dspData& so the shared cache entry is
   // compile-time immutable and neither path calls nam::get_dsp(*shared) or the
-  // multi-prewarm nam::get_dsp(path) overload.
+  // multi-prewarm nam::get_dsp(path) overload. Slice selection happens once
+  // inside BuildDspFromData (no redundant SetSlimmableSize calls), and both
+  // paths catch std::exception to guard against malformed JSON/version errors.
   RequireContains(namData, "BuildDspFromData(const nam::dspData& conf,");
-  RequireContains(loader, "return volum::nam_cache::BuildDspFromData(*shared, slimmableSize);");
+  RequireContains(loader, "return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm);");
   RequireDoesNotContain(loader, "nam::get_dsp(");
+  RequireDoesNotContain(loader, "->SetSlimmableSize(");
+  RequireContains(loader, "catch (const std::exception& e)");
   RequireContains(stageModel, "volum::nam_cache::AcquireDspData(volum::nam_cache::GlobalDspCache(), modelPath.Get())");
-  RequireContains(stageModel, "volum::nam_cache::BuildDspFromData(*shared, slimSize)");
+  RequireContains(stageModel, "volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm)");
   RequireDoesNotContain(stageModel, "nam::get_dsp(");
+  RequireDoesNotContain(stageModel, "->SetSlimmableSize(");
+  RequireContains(stageModel, "catch (const std::exception& e)");
 }
 
 TEST_CASE("Switching from a custom IR to a baked cab keeps convolving until the swap")

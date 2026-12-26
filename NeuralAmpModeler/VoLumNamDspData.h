@@ -34,63 +34,107 @@ inline constexpr size_t kPrefetchMaxEntries = kDspCacheMaxEntries - 1;
 
 // Mirror NeuralAmpModelerCore/NAM/get_dsp.cpp get_dsp(path, conf) fill of
 // returnedConfig (exists check, istream >> j, version check, field copy) without
-// the discarded create_dsp / get_dsp(dspData&) builds.
+// the discarded create_dsp / get_dsp(dspData&) builds. Translates JSON and
+// version-parse exceptions to std::runtime_error so callers never see uncaught
+// non-runtime_error exceptions on corrupt files.
 inline void FillDspDataFromNamFile(const std::filesystem::path& configFilename, nam::dspData& out)
 {
-  if (!std::filesystem::exists(configFilename))
-    throw std::runtime_error("Config file doesn't exist!\n");
-  std::ifstream i(configFilename);
-  nlohmann::json j;
-  i >> j;
+  try
+  {
+    if (!std::filesystem::exists(configFilename))
+      throw std::runtime_error("Config file doesn't exist!\n");
+    std::ifstream i(configFilename);
+    nlohmann::json j;
+    i >> j;
 
-  nam::verify_config_version(j["version"].get<std::string>());
+    if (!j.is_object())
+      throw std::runtime_error("Corrupted model file: root JSON value must be an object.");
 
-  auto weightsIt = j.find("weights");
-  if (weightsIt == j.end())
-    throw std::runtime_error("Corrupted model file is missing weights.");
+    nam::verify_config_version(j.at("version").get<std::string>());
 
-  out.version = j["version"].get<std::string>();
-  out.architecture = j["architecture"].get<std::string>();
-  out.config = j["config"];
-  out.metadata = j.value("metadata", nlohmann::json());
-  out.weights = weightsIt->get<std::vector<float>>();
-  out.expected_sample_rate = nam::get_sample_rate_from_nam_file(j);
+    auto weightsIt = j.find("weights");
+    if (weightsIt == j.end())
+      throw std::runtime_error("Corrupted model file is missing weights.");
+
+    out.version = j.at("version").get<std::string>();
+    out.architecture = j.at("architecture").get<std::string>();
+    out.config = j.at("config");
+    out.metadata = j.value("metadata", nlohmann::json());
+    out.weights = weightsIt->get<std::vector<float>>();
+    out.expected_sample_rate = nam::get_sample_rate_from_nam_file(j);
+  }
+  catch (const std::runtime_error&)
+  {
+    throw;
+  }
+  catch (const std::exception& e)
+  {
+    throw std::runtime_error(e.what());
+  }
 }
 
-// Construct a nam::DSP from parsed dspData without mutating `conf` and without
-// nam::create_dsp's construction-time prewarm (the caller must Reset() before
-// audio processing, which prewarms once at the real host block size). For A2
-// SlimmableContainer models, builds only the submodel selected by slimmableSize
-// instead of instantiating and prewarming every slice. Copies outer metadata
-// (loudness, input/output levels, expected sample rate) identically to
-// nam::get_dsp(dspData&).
-inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, const double slimmableSize)
+// Feed-forward architectures whose delay lines are zero-initialized on Reset()
+// and whose finite receptive field is flushed completely by a single Reset()
+// prewarm. Recurrent architectures (LSTM, or WaveNet/SlimmableWavenet with a
+// recurrent condition_dsp) and unknown/container types return false so they
+// retain legacy construction-time + ResetAndPrewarm warmup behavior.
+inline bool IsSinglePrewarmSafeConfig(const std::string& arch, const nlohmann::json& cfg, const int depth = 0)
+{
+  if (depth > 8)
+    return false;
+  if (arch == "ConvNet" || arch == "Linear")
+    return true;
+  if (arch == "WaveNet")
+  {
+    if (!cfg.is_object())
+      return false;
+    const auto condIt = cfg.find("condition_dsp");
+    if (condIt == cfg.end() || condIt->is_null())
+      return true;
+    if (!condIt->is_object())
+      return false;
+    const auto condArchIt = condIt->find("architecture");
+    const auto condCfgIt = condIt->find("config");
+    if (condArchIt == condIt->end() || !condArchIt->is_string() || condCfgIt == condIt->end())
+      return false;
+    return IsSinglePrewarmSafeConfig(condArchIt->get<std::string>(), *condCfgIt, depth + 1);
+  }
+  if (arch == "SlimmableWavenet")
+  {
+    if (!cfg.is_object())
+      return false;
+    const auto& modelJson = cfg.contains("model") ? cfg["model"] : cfg;
+    return IsSinglePrewarmSafeConfig("WaveNet", modelJson, depth + 1);
+  }
+  return false;
+}
+
+// Construct a nam::DSP from parsed dspData without mutating `conf`. For
+// feed-forward models (and A2 SlimmableContainer slices whose selected child is
+// feed-forward), skips nam::create_dsp's construction-time prewarm and builds
+// only the outer slice selected by slimmableSize so the caller's Reset()
+// prewarms once at the real host block size. Recurrent / nested-container /
+// unknown models preserve Core's construction-time prewarm and set
+// *outSinglePrewarmSafe = false so ResamplingNAM::Reset preserves ResetAndPrewarm.
+// Copies outer metadata identically to nam::get_dsp(dspData&).
+inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, const double slimmableSize,
+                                                  bool* outSinglePrewarmSafe = nullptr)
 {
   try
   {
     nam::verify_config_version(conf.version);
 
-    const std::string* arch = &conf.architecture;
-    const nlohmann::json* cfg = &conf.config;
-    const std::vector<float>* weightsPtr = &conf.weights;
     const double expectedSampleRate = conf.expected_sample_rate;
+    std::unique_ptr<nam::DSP> dsp;
+    bool singlePrewarmSafe = false;
 
-    std::string extractedArch;
-    std::optional<std::vector<float>> extractedWeights;
-
-    // Unwrap SlimmableContainer to the single slice selected by slimmableSize,
-    // matching ContainerModel's validation and selection rules.
-    constexpr int kMaxContainerDepth = 8;
-    int depth = 0;
-    while (*arch == "SlimmableContainer")
+    if (conf.architecture == "SlimmableContainer")
     {
-      if (++depth > kMaxContainerDepth)
-        throw std::runtime_error("SlimmableContainer: nesting depth exceeded");
-      if (!cfg->is_object() || !cfg->contains("submodels") || !(*cfg)["submodels"].is_array()
-          || (*cfg)["submodels"].empty())
+      if (!conf.config.is_object() || !conf.config.contains("submodels") || !conf.config["submodels"].is_array()
+          || conf.config["submodels"].empty())
         throw std::runtime_error("SlimmableContainer: 'submodels' must be a non-empty array");
 
-      const auto& subs = (*cfg)["submodels"];
+      const auto& subs = conf.config["submodels"];
       double prevMax = 0.0;
       size_t activeIndex = subs.size() - 1;
       bool picked = false;
@@ -124,26 +168,50 @@ inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, cons
       const auto& subModel = subs[activeIndex]["model"];
       nam::verify_config_version(subModel.at("version").get<std::string>());
 
-      const auto weightsIt = subModel.find("weights");
-      if (weightsIt == subModel.end())
-        throw std::runtime_error("Corrupted model file is missing weights.");
+      const std::string subArch = subModel.at("architecture").get<std::string>();
+      const auto& subCfg = subModel.at("config");
 
-      extractedArch = subModel.at("architecture").get<std::string>();
-      arch = &extractedArch;
-      cfg = &subModel.at("config");
-      if (*arch != "SlimmableContainer")
+      // Unwrap only the outer SlimmableContainer when its selected child is
+      // single-prewarm-safe. Do not call SetSlimmableSize on the unwrapped
+      // child: Core's ContainerModel::SetSlimmableSize only selects the outer
+      // slice and leaves any nested SlimmableModel at its default Full size.
+      if (IsSinglePrewarmSafeConfig(subArch, subCfg))
       {
-        extractedWeights = weightsIt->get<std::vector<float>>();
-        weightsPtr = &(*extractedWeights);
+        const auto weightsIt = subModel.find("weights");
+        if (weightsIt == subModel.end())
+          throw std::runtime_error("Corrupted model file is missing weights.");
+
+        const double subSr = nam::get_sample_rate_from_nam_file(subModel);
+        const double childExpectedSr =
+          (subSr != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE) ? subSr : expectedSampleRate;
+
+        auto modelConfig = nam::parse_model_config_json(subArch, subCfg, childExpectedSr);
+        auto weights = weightsIt->get<std::vector<float>>();
+        dsp = modelConfig->create(std::move(weights), childExpectedSr);
+        singlePrewarmSafe = true;
+      }
+      else
+      {
+        auto modelConfig = nam::parse_model_config_json(conf.architecture, conf.config, expectedSampleRate);
+        std::vector<float> weights = conf.weights;
+        dsp = modelConfig->create(std::move(weights), expectedSampleRate);
+        dsp->prewarm();
+        if (auto* slim = dynamic_cast<nam::SlimmableModel*>(dsp.get()))
+          slim->SetSlimmableSize(slimmableSize);
+        singlePrewarmSafe = false;
       }
     }
-
-    auto modelConfig = nam::parse_model_config_json(*arch, *cfg, expectedSampleRate);
-    std::vector<float> weights = extractedWeights.has_value() ? std::move(*extractedWeights) : *weightsPtr;
-    auto dsp = modelConfig->create(std::move(weights), expectedSampleRate);
-
-    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(dsp.get()))
-      slim->SetSlimmableSize(slimmableSize);
+    else
+    {
+      singlePrewarmSafe = IsSinglePrewarmSafeConfig(conf.architecture, conf.config);
+      auto modelConfig = nam::parse_model_config_json(conf.architecture, conf.config, expectedSampleRate);
+      std::vector<float> weights = conf.weights;
+      dsp = modelConfig->create(std::move(weights), expectedSampleRate);
+      if (!singlePrewarmSafe)
+        dsp->prewarm();
+      if (auto* slim = dynamic_cast<nam::SlimmableModel*>(dsp.get()))
+        slim->SetSlimmableSize(slimmableSize);
+    }
 
     if (!conf.metadata.is_null() && conf.metadata.is_object())
     {
@@ -161,9 +229,16 @@ inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, cons
         dsp->SetOutputLevel(*outputLevel);
     }
 
+    if (outSinglePrewarmSafe != nullptr)
+      *outSinglePrewarmSafe = singlePrewarmSafe;
+
     return dsp;
   }
-  catch (const nlohmann::json::exception& e)
+  catch (const std::runtime_error&)
+  {
+    throw;
+  }
+  catch (const std::exception& e)
   {
     throw std::runtime_error(e.what());
   }

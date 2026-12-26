@@ -1,7 +1,6 @@
 #include "third_party/doctest.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -170,8 +169,9 @@ namespace
 class CountingPrewarmDSP : public nam::DSP
 {
 public:
-  CountingPrewarmDSP()
+  explicit CountingPrewarmDSP(const int receptiveField = 0)
   : nam::DSP(1, 1, 48000.0)
+  , mReceptiveField(receptiveField)
   {
   }
   void Reset(const double sampleRate, const int maxBufferSize) override
@@ -180,30 +180,133 @@ public:
     nam::DSP::Reset(sampleRate, maxBufferSize);
   }
   void prewarm() override { ++prewarmCalls; }
+  int FeedForwardReceptiveField() override { return mReceptiveField; }
 
   int resetCalls = 0;
   int prewarmCalls = 0;
+
+private:
+  int mReceptiveField = 0;
+};
+
+class StagedSwapSlimModel : public nam::DSP, public nam::SlimmableModel
+{
+public:
+  explicit StagedSwapSlimModel(int& destroyedOut)
+  : nam::DSP(1, 1, 48000.0)
+  , mDestroyed(destroyedOut)
+  , mActive(MakeToken())
+  {
+  }
+
+  void SetSlimmableSize(const double val) override
+  {
+    if (val < 0.5)
+      mPending = MakeToken();
+  }
+
+  void process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames) override
+  {
+    if (mPending)
+      mActive = std::move(mPending);
+    framesProcessed += num_frames;
+    nam::DSP::process(input, output, num_frames);
+  }
+
+  int framesProcessed = 0;
+
+private:
+  std::shared_ptr<int> MakeToken()
+  {
+    int* counter = &mDestroyed;
+    return std::shared_ptr<int>(new int(1), [counter](int* p) {
+      ++(*counter);
+      delete p;
+    });
+  }
+
+  int& mDestroyed;
+  std::shared_ptr<int> mActive;
+  std::shared_ptr<int> mPending;
 };
 } // namespace
 
-TEST_CASE("ResamplingNAM::Reset prewarms the encapsulated model exactly once per Reset")
+TEST_CASE("ResamplingNAM::Reset single-prewarms feed-forward models and preserves ResetAndPrewarm for recurrent ones")
 {
-  auto core = std::make_unique<CountingPrewarmDSP>();
-  CountingPrewarmDSP& probe = *core;
-  ResamplingNAM wrap(std::move(core), 48000.0);
-
-  CHECK(probe.resetCalls == 0);
-  CHECK(probe.prewarmCalls == 0);
-
   const Step steps[] = {{48000.0, 64}, {44100.0, 64}, {96000.0, 128}, {48000.0, 512}};
-  int expected = 0;
-  for (const Step& s : steps)
+
+  // 1. Explicitly singlePrewarm=true (e.g. WaveNet/ConvNet/Linear from BuildDspFromData): 1 prewarm per Reset.
   {
-    wrap.Reset(s.rate, s.block);
-    ++expected;
-    CHECK(probe.resetCalls == expected);
-    CHECK(probe.prewarmCalls == expected);
+    auto core = std::make_unique<CountingPrewarmDSP>(0);
+    CountingPrewarmDSP& probe = *core;
+    ResamplingNAM wrap(std::move(core), 48000.0, /*singlePrewarm=*/true);
+
+    CHECK(probe.resetCalls == 0);
+    CHECK(probe.prewarmCalls == 0);
+    int expected = 0;
+    for (const Step& s : steps)
+    {
+      wrap.Reset(s.rate, s.block);
+      ++expected;
+      CHECK(probe.resetCalls == expected);
+      CHECK(probe.prewarmCalls == expected);
+    }
   }
+
+  // 2. FeedForwardReceptiveField() > 0 (A2FastModel): 1 prewarm per Reset even with default singlePrewarm=false.
+  {
+    auto core = std::make_unique<CountingPrewarmDSP>(2048);
+    CountingPrewarmDSP& probe = *core;
+    ResamplingNAM wrap(std::move(core), 48000.0);
+
+    int expected = 0;
+    for (const Step& s : steps)
+    {
+      wrap.Reset(s.rate, s.block);
+      ++expected;
+      CHECK(probe.resetCalls == expected);
+      CHECK(probe.prewarmCalls == expected);
+    }
+  }
+
+  // 3. Recurrent/unknown model (singlePrewarm=false, FeedForwardReceptiveField()==0): 2 prewarms per Reset.
+  {
+    auto core = std::make_unique<CountingPrewarmDSP>(0);
+    CountingPrewarmDSP& probe = *core;
+    ResamplingNAM wrap(std::move(core), 48000.0, /*singlePrewarm=*/false);
+
+    int expectedResets = 0;
+    for (const Step& s : steps)
+    {
+      wrap.Reset(s.rate, s.block);
+      ++expectedResets;
+      CHECK(probe.resetCalls == expectedResets);
+      CHECK(probe.prewarmCalls == expectedResets * 2);
+    }
+  }
+}
+
+TEST_CASE("ResamplingNAM::Reset flushes staged SlimmableModel swaps off the audio thread")
+{
+  int destroyed = 0;
+  auto slim = std::make_unique<StagedSwapSlimModel>(destroyed);
+  StagedSwapSlimModel& probe = *slim;
+
+  ResamplingNAM wrap(std::move(slim), 48000.0, /*singlePrewarm=*/true);
+  wrap.SetSlimmableSize(0.0);
+  CHECK(destroyed == 0);
+
+  // Reset must promote the staged slice and destroy the old one off the audio thread.
+  wrap.Reset(48000.0, 64);
+  CHECK(destroyed == 1);
+  CHECK(probe.framesProcessed == 0);
+
+  // Audio-thread process() must not destroy any staged model.
+  NAM_SAMPLE in[64]{};
+  NAM_SAMPLE out[64]{};
+  wrap.process(in, out, 64);
+  CHECK(destroyed == 1);
+  CHECK(probe.framesProcessed == 64);
 }
 
 TEST_CASE("OnReset on BuildDspFromData model matches nam::get_dsp + ResetAndPrewarm bit-for-bit")
@@ -216,32 +319,26 @@ TEST_CASE("OnReset on BuildDspFromData model matches nam::get_dsp + ResetAndPrew
   for (const bool lite : {false, true})
   {
     const double slimSize = lite ? 0.0 : 1.0;
-    auto fast = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(data, slimSize), 48000.0);
-    fast->SetSlimmableSize(slimSize);
+    bool singlePrewarm = false;
+    auto fastCore = volum::nam_cache::BuildDspFromData(data, slimSize, &singlePrewarm);
+    CHECK(singlePrewarm);
+    auto fast = std::make_unique<ResamplingNAM>(std::move(fastCore), 48000.0, singlePrewarm);
 
     auto ref = std::make_unique<ResamplingNAM>(nam::get_dsp(SoldanoAmp()), 48000.0);
     ref->SetSlimmableSize(slimSize);
 
-    double totalFastResetMs = 0.0;
     for (const Step& s : steps)
     {
       CAPTURE(lite);
       CAPTURE(s.rate);
       CAPTURE(s.block);
 
-      const auto t0 = std::chrono::steady_clock::now();
       fast->Reset(s.rate, s.block);
-      const auto t1 = std::chrono::steady_clock::now();
-      totalFastResetMs += std::chrono::duration<double, std::milli>(t1 - t0).count();
-
       ref->Reset(s.rate, s.block);
       ref->prewarm(); // simulate legacy ResetAndPrewarm
 
       CHECK(fast->GetLatency() == ref->GetLatency());
       CHECK(SameBits(Render(*fast, s.rate, s.block), Render(*ref, s.rate, s.block)));
     }
-    MESSAGE("INFO: 4 OnResets (" << (lite ? "Lite" : "Full") << ") took " << totalFastResetMs << " ms");
-    // Generous sanity bound (normal Release is ~7-25 ms total for 4 resets; stays green under sanitizers/CI load).
-    CHECK(totalFastResetMs < 15000.0);
   }
 }

@@ -276,13 +276,13 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
   // other instance's loader (VoLumSharedDspCache.h).
   auto& dspCache = volum::nam_cache::GlobalDspCache();
 
-  auto makeModel = [&](const std::string& path, const double slimmableSize) {
+  auto makeModel = [&](const std::string& path, const double slimmableSize, bool& singlePrewarm) {
     // Parse without the double build in get_dsp(path, conf), or reuse another
     // load's parse. BuildDspFromData takes const nam::dspData& and never
     // mutates the shared entry, building only the requested A2 slice without
-    // create_dsp's redundant prewarm. No lock is held here.
+    // create_dsp's redundant prewarm on feed-forward models. No lock is held here.
     const auto shared = volum::nam_cache::AcquireDspData(dspCache, path);
-    return volum::nam_cache::BuildDspFromData(*shared, slimmableSize);
+    return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm);
   };
 
   for (;;)
@@ -308,18 +308,7 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
 
     try
     {
-      if (request.kind == VoLumLoadKind::Main)
-      {
-        const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
-        auto model = makeModel(request.fileToLoad, slimSize);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
-        // VoLum: select the A2 Lite/Full slice (no-op when BuildDspFromData
-        // already selected the slice, or on non-slimmable models) before Reset
-        // so only the chosen slice is prewarmed.
-        result.model->SetSlimmableSize(slimSize);
-        result.model->Reset(request.sampleRate, request.blockSize);
-      }
-      else if (request.kind == VoLumLoadKind::MainPrefetch)
+      if (request.kind == VoLumLoadKind::MainPrefetch)
       {
         // VoLum: parse only — do not build/prewarm a DSP that would be discarded.
         // Skipped when cached or being parsed by another instance's loader.
@@ -328,18 +317,16 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
       }
       else
       {
+        // Covers MAIN, SUPPORT, and both PRE NAM pedal slots. BuildDspFromData
+        // already applies the outer A2 Lite/Full slice selection before Reset.
         const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
-        auto model = makeModel(request.fileToLoad, slimSize);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate);
-        // VoLum: select the A2 Lite/Full slice (no-op when BuildDspFromData
-        // already selected the slice, or on non-slimmable models) before Reset
-        // so only the chosen slice is prewarmed. Covers the SUPPORT amp and both
-        // PRE NAM pedal slots.
-        result.model->SetSlimmableSize(slimSize);
+        bool singlePrewarm = false;
+        auto model = makeModel(request.fileToLoad, slimSize, singlePrewarm);
+        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, singlePrewarm);
         result.model->Reset(request.sampleRate, request.blockSize);
       }
     }
-    catch (const std::runtime_error& e)
+    catch (const std::exception& e)
     {
       result.error = e.what();
       if (request.kind == VoLumLoadKind::Main)
@@ -444,7 +431,7 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
           }
         }
       }
-      catch (const std::runtime_error&)
+      catch (const std::exception&)
       {
       }
     }

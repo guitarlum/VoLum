@@ -27,6 +27,7 @@ using iplug::DEFAULT_BLOCK_SIZE;
 #include <memory>
 #include <optional>
 #include <type_traits>
+#include <vector>
 
 // Get the sample rate of a NAM model.
 // Sometimes, the model doesn't know its own sample rate; this wrapper guesses 48k based on the way that most
@@ -45,10 +46,15 @@ inline double GetNAMSampleRate(const std::unique_ptr<nam::DSP>& model)
 class ResamplingNAM : public nam::DSP
 {
 public:
-  // Resampling wrapper around the NAM models
-  ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate)
+  // Resampling wrapper around the NAM models.
+  // Pass singlePrewarm=true when the encapsulated model is known to be
+  // feed-forward (zero-initialized delay lines flushed by a single Reset()
+  // prewarm); recurrent/unknown models keep ResetAndPrewarm().
+  ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate,
+                const bool singlePrewarm = false)
   : nam::DSP(1, 1, expected_sample_rate)
   , mEncapsulated(std::move(encapsulated))
+  , mSinglePrewarm(singlePrewarm)
   {
     // Assign the encapsulated object's processing function to this object's member so that the resampler can use it:
     auto ProcessBlockFunc = [&](NAM_SAMPLE** input, NAM_SAMPLE** output, int numFrames) {
@@ -148,10 +154,18 @@ public:
     // Stolen some code from the resampler; it'd be nice to have these exposed as methods? :)
     const double mUpRatio = sampleRate / GetEncapsulatedSampleRate();
     const auto maxEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
-    // VoLum: DSP::Reset (and ContainerModel/SlimmableWavenet::Reset) already
-    // calls prewarm() once at maxEncapsulatedBlockSize; calling ResetAndPrewarm
-    // ran a second full prewarm immediately after.
-    mEncapsulated->Reset(sampleRate, maxEncapsulatedBlockSize);
+    // VoLum: feed-forward models (explicitly flagged by BuildDspFromData or
+    // reporting a finite FeedForwardReceptiveField) are completely flushed by
+    // DSP::Reset()'s single prewarm. Recurrent/unknown models (such as LSTM)
+    // retain ResetAndPrewarm() so their hidden/cell warmup state is bit-exact.
+    if (mSinglePrewarm || mEncapsulated->FeedForwardReceptiveField() > 0)
+      mEncapsulated->Reset(sampleRate, maxEncapsulatedBlockSize);
+    else
+      mEncapsulated->ResetAndPrewarm(sampleRate, maxEncapsulatedBlockSize);
+    // Off audio thread: if the encapsulated model is a SlimmableWavenet with a
+    // staged slice swap from SetSlimmableSize(), promote it now via a 0-frame
+    // process() so the old WaveNet is destroyed here rather than in ProcessBlock.
+    FlushPendingSlimmableSwap();
     mMaxEncapsulatedBlockSize = maxEncapsulatedBlockSize;
     ResetConstantRun();
   };
@@ -242,9 +256,22 @@ private:
     mOutputSettled = false;
   }
 
+  void FlushPendingSlimmableSwap()
+  {
+    if (dynamic_cast<nam::SlimmableModel*>(mEncapsulated.get()) == nullptr)
+      return;
+    const int inCh = std::max(1, mEncapsulated->NumInputChannels());
+    const int outCh = std::max(1, mEncapsulated->NumOutputChannels());
+    NAM_SAMPLE dummy = 0;
+    std::vector<NAM_SAMPLE*> inPtrs(static_cast<size_t>(inCh), &dummy);
+    std::vector<NAM_SAMPLE*> outPtrs(static_cast<size_t>(outCh), &dummy);
+    mEncapsulated->process(inPtrs.data(), outPtrs.data(), 0);
+  }
+
   bool NeedToResample() const { return GetExpectedSampleRate() != GetEncapsulatedSampleRate(); };
   // The encapsulated NAM
   std::unique_ptr<nam::DSP> mEncapsulated;
+  bool mSinglePrewarm = false;
 
   // The resampling wrapper; engaged only after a Reset at a resampling rate.
   std::optional<dsp::ResamplingContainer<NAM_SAMPLE, 1, 12>> mResampler;

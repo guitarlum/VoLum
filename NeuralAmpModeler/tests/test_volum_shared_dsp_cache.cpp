@@ -459,16 +459,21 @@ TEST_CASE("BuildDspFromData is bit-exact against nam::get_dsp + ResetAndPrewarm 
         REQUIRE(refCore != nullptr);
         if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refCore.get()))
           slim->SetSlimmableSize(slimSize);
+
+        // New single-submodel + single-prewarm builder from shared cache entry
+        bool singlePrewarm = false;
+        auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm);
+        REQUIRE(newCore != nullptr);
+        CHECK(singlePrewarm);
+
+        // Verify metadata directly on the encapsulated model before ResamplingNAM copies it.
+        CheckMetadataMatches(*newCore, *refCore);
+
         auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), rate);
-        refWrap->SetSlimmableSize(slimSize);
         refWrap->Reset(rate, 64);
         refWrap->prewarm(); // emulate old ResetAndPrewarm double-prewarm
 
-        // New single-submodel + single-prewarm builder from shared cache entry
-        auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize);
-        REQUIRE(newCore != nullptr);
-        auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), rate);
-        newWrap->SetSlimmableSize(slimSize);
+        auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), rate, singlePrewarm);
         newWrap->Reset(rate, 64);
 
         CheckMetadataMatches(*newWrap, *refWrap);
@@ -508,15 +513,21 @@ TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and examp
 
       auto refCore = nam::get_dsp(path);
       REQUIRE(refCore != nullptr);
-      auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
-      refWrap->SetSlimmableSize(slimSize);
-      refWrap->Reset(48000.0, 64);
-      refWrap->prewarm();
+      if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refCore.get()))
+        slim->SetSlimmableSize(slimSize);
 
-      auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize);
+      bool singlePrewarm = false;
+      auto newCore = volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm);
       REQUIRE(newCore != nullptr);
-      auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0);
-      newWrap->SetSlimmableSize(slimSize);
+      CheckMetadataMatches(*newCore, *refCore);
+
+      const bool refHasFeedForwardRf = refCore->FeedForwardReceptiveField() > 0;
+      auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+      refWrap->Reset(48000.0, 64);
+      if (refHasFeedForwardRf)
+        refWrap->prewarm(); // emulate legacy ResetAndPrewarm on A2 models (others already ran ResetAndPrewarm)
+
+      auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
       newWrap->Reset(48000.0, 64);
 
       CheckMetadataMatches(*newWrap, *refWrap);
@@ -542,11 +553,16 @@ TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and examp
       convData.weights[i] = 0.05f * static_cast<float>(static_cast<int>(i % 7) - 3);
 
     nam::dspData refCopy = convData;
-    auto refWrap = std::make_unique<ResamplingNAM>(nam::get_dsp(refCopy), 48000.0);
-    refWrap->Reset(48000.0, 64);
-    refWrap->prewarm();
+    auto refCore = nam::get_dsp(refCopy);
+    bool singlePrewarm = false;
+    auto newCore = volum::nam_cache::BuildDspFromData(convData, 1.0, &singlePrewarm);
+    CHECK(singlePrewarm);
+    CheckMetadataMatches(*newCore, *refCore);
 
-    auto newWrap = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(convData, 1.0), 48000.0);
+    auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+    refWrap->Reset(48000.0, 64);
+
+    auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
     newWrap->Reset(48000.0, 64);
 
     CheckMetadataMatches(*newWrap, *refWrap);
@@ -564,11 +580,16 @@ TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and examp
     linData.weights = {0.5f, -0.25f, 0.125f, -0.0625f, 0.03f, -0.02f, 0.01f, -0.005f, 0.001f};
 
     nam::dspData refCopy = linData;
-    auto refWrap = std::make_unique<ResamplingNAM>(nam::get_dsp(refCopy), 48000.0);
-    refWrap->Reset(48000.0, 64);
-    refWrap->prewarm();
+    auto refCore = nam::get_dsp(refCopy);
+    bool singlePrewarm = false;
+    auto newCore = volum::nam_cache::BuildDspFromData(linData, 0.0, &singlePrewarm);
+    CHECK(singlePrewarm);
+    CheckMetadataMatches(*newCore, *refCore);
 
-    auto newWrap = std::make_unique<ResamplingNAM>(volum::nam_cache::BuildDspFromData(linData, 0.0), 48000.0);
+    auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+    refWrap->Reset(48000.0, 64);
+
+    auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
     newWrap->Reset(48000.0, 64);
 
     CheckMetadataMatches(*newWrap, *refWrap);
@@ -589,5 +610,228 @@ TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and examp
 
     bad.version = "99.0.0";
     CHECK_THROWS_AS(volum::nam_cache::BuildDspFromData(bad, 1.0), std::runtime_error);
+
+    // Invalid semver string (nam::ParseVersion throws std::invalid_argument internally).
+    bad.version = "not-a-semver";
+    CHECK_THROWS_AS(volum::nam_cache::BuildDspFromData(bad, 1.0), std::runtime_error);
+  }
+}
+
+TEST_CASE("BuildDspFromData preserves slow-decay LSTM state across load and OnReset")
+{
+  nam::activations::Activation::enable_fast_tanh();
+
+  // 1-layer, 1-cell LSTM with forget bias = 9.0, initial cell = 0.5, zero other
+  // gates, unit head weight, zero head bias. Its cell decays slowly enough that
+  // dropping construction prewarm or ResetAndPrewarm shifts output dramatically.
+  nam::dspData lstmData;
+  lstmData.version = "0.5.4";
+  lstmData.architecture = "LSTM";
+  lstmData.expected_sample_rate = 48000.0;
+  lstmData.metadata = {{"loudness", -16.0}};
+  lstmData.config = {{"num_layers", 1}, {"input_size", 1}, {"hidden_size", 1}};
+  lstmData.weights = {
+    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, // _w (4x2)
+    0.0f, 9.0f, 0.0f, 0.0f, // _b [i, f, g, o]
+    0.0f, // initial h
+    0.5f, // initial c
+    1.0f, // head weight
+    0.0f // head bias
+  };
+
+  nam::dspData refCopy = lstmData;
+  auto refCore = nam::get_dsp(refCopy);
+  bool singlePrewarm = true;
+  auto newCore = volum::nam_cache::BuildDspFromData(lstmData, 1.0, &singlePrewarm);
+  CHECK_FALSE(singlePrewarm);
+  CheckMetadataMatches(*newCore, *refCore);
+
+  // Reference uses ResamplingNAM default (singlePrewarm=false -> ResetAndPrewarm).
+  auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+  auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
+
+  // First Reset (initial load)
+  refWrap->Reset(48000.0, 64);
+  newWrap->Reset(48000.0, 64);
+  const auto refOut1 = RenderResampled(*refWrap, 64, 512);
+  const auto newOut1 = RenderResampled(*newWrap, 64, 512);
+  CHECK(SameBits(newOut1, refOut1));
+  CHECK(std::abs(static_cast<double>(refOut1[0])) > 1e-4);
+
+  // Prove a single-prewarmed LSTM would have diverged (guard against a vacuously matching test).
+  {
+    nam::dspData badCopy = lstmData;
+    auto badWrap = std::make_unique<ResamplingNAM>(nam::get_dsp(badCopy), 48000.0, /*singlePrewarm=*/true);
+    badWrap->Reset(48000.0, 64);
+    CHECK_FALSE(SameBits(RenderResampled(*badWrap, 64, 512), refOut1));
+  }
+
+  // Second Reset (OnReset) must stay bit-exact too.
+  refWrap->Reset(48000.0, 64);
+  newWrap->Reset(48000.0, 64);
+  CHECK(SameBits(RenderResampled(*newWrap, 64, 512), RenderResampled(*refWrap, 64, 512)));
+}
+
+TEST_CASE("BuildDspFromData selects only the outer SlimmableContainer slice and preserves child sample_rate")
+{
+  nam::activations::Activation::enable_fast_tanh();
+
+  auto makeLinearJson = [](float gain, double sr) -> nlohmann::json {
+    nlohmann::json j = {
+      {"version", "0.5.4"},
+      {"architecture", "Linear"},
+      {"config", {{"receptive_field", 4}, {"bias", false}}},
+      {"weights", {gain, 0.0f, 0.0f, 0.0f}},
+    };
+    if (sr > 0.0)
+      j["sample_rate"] = sr;
+    return j;
+  };
+
+  // 1. Nested SlimmableContainer: outer Lite (0.0) selects inner container,
+  // whose own default Full slice (gain 0.75, not 0.25) must stay active.
+  {
+    nlohmann::json innerContainer = {
+      {"version", "0.7.0"},
+      {"architecture", "SlimmableContainer"},
+      {"sample_rate", 48000},
+      {"config",
+       {{"submodels",
+         {
+           {{"max_value", 0.5}, {"model", makeLinearJson(0.25f, 48000.0)}},
+           {{"max_value", 1.0}, {"model", makeLinearJson(0.75f, 48000.0)}},
+         }}}},
+      {"weights", nlohmann::json::array()},
+    };
+
+    nam::dspData outer;
+    outer.version = "0.7.0";
+    outer.architecture = "SlimmableContainer";
+    outer.expected_sample_rate = 48000.0;
+    outer.config = {
+      {"submodels",
+       {
+         {{"max_value", 0.5}, {"model", innerContainer}},
+         {{"max_value", 1.0}, {"model", makeLinearJson(1.0f, 48000.0)}},
+       }},
+    };
+
+    nam::dspData refCopy = outer;
+    auto refCore = nam::get_dsp(refCopy);
+    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refCore.get()))
+      slim->SetSlimmableSize(0.0);
+
+    bool singlePrewarm = true;
+    auto newCore = volum::nam_cache::BuildDspFromData(outer, 0.0, &singlePrewarm);
+    CHECK_FALSE(singlePrewarm);
+
+    auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+    refWrap->Reset(48000.0, 64);
+    auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
+    newWrap->Reset(48000.0, 64);
+    CHECK(SameBits(RenderResampled(*newWrap, 64, 512), RenderResampled(*refWrap, 64, 512)));
+  }
+
+  // 2. SlimmableWavenet nested inside a SlimmableContainer: outer Lite (0.0)
+  // selects the child SlimmableWavenet, which must stay at its default Full
+  // channel count (matching Core ContainerModel::SetSlimmableSize).
+  {
+    const fs::path slimPath = RepoRoot() / "NeuralAmpModelerCore" / "example_models" / "slimmable_wavenet.nam";
+    REQUIRE(fs::exists(slimPath));
+    nlohmann::json slimJson;
+    {
+      std::ifstream in(slimPath);
+      in >> slimJson;
+    }
+
+    nam::dspData outer;
+    outer.version = "0.7.0";
+    outer.architecture = "SlimmableContainer";
+    outer.expected_sample_rate = nam::get_sample_rate_from_nam_file(slimJson);
+    outer.config = {
+      {"submodels",
+       {
+         {{"max_value", 0.5}, {"model", slimJson}},
+         {{"max_value", 1.0}, {"model", makeLinearJson(1.0f, outer.expected_sample_rate)}},
+       }},
+    };
+
+    nam::dspData refCopy = outer;
+    auto refCore = nam::get_dsp(refCopy);
+    if (auto* slim = dynamic_cast<nam::SlimmableModel*>(refCore.get()))
+      slim->SetSlimmableSize(0.0);
+
+    bool singlePrewarm = false;
+    auto newCore = volum::nam_cache::BuildDspFromData(outer, 0.0, &singlePrewarm);
+    CHECK(singlePrewarm);
+
+    auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
+    refWrap->Reset(48000.0, 64);
+    auto newWrap = std::make_unique<ResamplingNAM>(std::move(newCore), 48000.0, singlePrewarm);
+    newWrap->Reset(48000.0, 64);
+    CHECK(SameBits(RenderResampled(*newWrap, 64, 1024), RenderResampled(*refWrap, 64, 1024)));
+  }
+
+  // 3. Outer container with unknown sample_rate (-1) wrapping a child with an
+  // explicit sample_rate (48000): child receives its declared sample rate.
+  {
+    nam::dspData outer;
+    outer.version = "0.7.0";
+    outer.architecture = "SlimmableContainer";
+    outer.expected_sample_rate = NAM_UNKNOWN_EXPECTED_SAMPLE_RATE;
+    outer.config = {
+      {"submodels",
+       {
+         {{"max_value", 0.5}, {"model", makeLinearJson(0.5f, 48000.0)}},
+         {{"max_value", 1.0}, {"model", makeLinearJson(0.9f, 48000.0)}},
+       }},
+    };
+
+    bool singlePrewarm = false;
+    auto dsp = volum::nam_cache::BuildDspFromData(outer, 0.0, &singlePrewarm);
+    REQUIRE(dsp != nullptr);
+    CHECK(singlePrewarm);
+    CHECK(dsp->GetExpectedSampleRate() == 48000.0);
+  }
+}
+
+TEST_CASE("FillDspDataFromNamFile and PrefetchDspData handle malformed files with std::runtime_error")
+{
+  ScratchDir scratch("malformed");
+  SharedDspCache cache(4);
+
+  struct BadCase
+  {
+    const char* name;
+    const char* body;
+  };
+  const BadCase cases[] = {
+    {"truncated.nam", "{\"version\": \"0.5.4\", \"arch"},
+    {"invalid_json.nam", "not json at all!!!"},
+    {"non_object.nam", "[1, 2, 3]"},
+    {"missing_version.nam", "{\"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
+    {"wrong_type_version.nam", "{\"version\": 123, \"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
+    {"invalid_semver.nam", "{\"version\": \"not-a-semver\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
+    {"missing_arch.nam", "{\"version\": \"0.5.4\", \"config\": {}, \"weights\": []}"},
+    {"wrong_type_weights.nam", "{\"version\": \"0.5.4\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": \"oops\"}"},
+  };
+
+  for (const auto& c : cases)
+  {
+    CAPTURE(c.name);
+    const fs::path p = scratch.dir / c.name;
+    {
+      std::ofstream out(p, std::ios::binary);
+      out << c.body;
+    }
+    const std::string pathStr = Utf8(p);
+    nam::dspData data;
+    CHECK_THROWS_AS(volum::nam_cache::FillDspDataFromNamFile(p, data), std::runtime_error);
+    CHECK_THROWS_AS(PrefetchDspData(cache, pathStr), std::runtime_error);
+    // Failed prefetch must release its in-flight claim.
+    const std::string key = DspCacheKey(pathStr);
+    REQUIRE_FALSE(key.empty());
+    CHECK(cache.BeginFetch(key));
+    cache.EndFetch(key);
   }
 }
