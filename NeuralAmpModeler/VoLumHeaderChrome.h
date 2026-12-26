@@ -30,6 +30,8 @@ struct HeaderChrome
   float toggleR = 0.f;
   float presetL = 0.f;
   float presetR = 0.f;
+  float saveL = 0.f; // BUILD only, in the gap between the preset name and the toggle
+  float saveR = 0.f;
   float tunerL = 0.f;
   float tunerR = 0.f;
   float metroL = 0.f;
@@ -63,6 +65,9 @@ inline HeaderChrome LayoutHeaderChrome(float mainL, float mainR, float windowT)
   h.tunerL = h.tunerR - kHeaderTool;
   h.toggleR = h.tunerL - kHeaderToolGap;
   h.toggleL = h.toggleR - kHeaderToggleW;
+
+  h.saveL = h.presetR + 6.f;
+  h.saveR = h.toggleL - 9.f;
 
   h.cabBandT = h.plateB + kHeaderCabGap;
   return h;

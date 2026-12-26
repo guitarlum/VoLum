@@ -211,14 +211,14 @@ struct Rect
   }
 };
 
-// BUILD bay: 92x150 px, right-aligned pixel-flush with the triptych right edge (882),
-// spanning from 4 px above knobRowTop (384) to 4 px below the toggle row (534).
+// BUILD bay: 92 px wide at the right end of the signal line, spanning from 4 px above
+// knobRowTop to 4 px below toggleBottom.
 inline constexpr float kBuildBayW = 92.f;
 inline constexpr float kBuildBayPadV = 4.f;
 
-inline Rect BuildBayRect(float triptychRight, float knobRowTop, float toggleBottom)
+inline Rect BuildBayRect(float right, float knobRowTop, float toggleBottom)
 {
-  return {triptychRight - kBuildBayW, knobRowTop - kBuildBayPadV, triptychRight, toggleBottom + kBuildBayPadV};
+  return {right - kBuildBayW, knobRowTop - kBuildBayPadV, right, toggleBottom + kBuildBayPadV};
 }
 
 // PLAY bay: 76x122 px, right-aligned pixel-flush with the SOUNDS rail right edge

@@ -227,7 +227,11 @@ bool NeuralAmpModeler::_VolumUserToggleParam(int paramIdx)
   SendParameterValueFromDelegate(paramIdx, GetParam(paramIdx)->GetNormalized(), true);
   OnParamChange(paramIdx);
   if (paramIdx == kDualAmpActive)
+  {
     _VolumApplyPendingDualAmpChange();
+    // A second amp was asked for and none is chosen: the next star is it.
+    mVolumPickSupportNext = next && !_VolumHasSupportAmp();
+  }
   // The mouse paths historically called this; the keyboard path skipped it,
   // which is exactly the dual/COMP/DELAY/REVERB "keyboard toggle doesn't mark
   // dirty" bug. Centralising it here keeps both inputs in lock-step.
@@ -453,14 +457,21 @@ void NeuralAmpModeler::_SelectVoLumKnob(int paramIdx)
 
   if (auto* pGfx = GetUI())
   {
-    pGfx->ForAllControlsFunc([paramIdx](IControl* pControl) {
+    // Named as on screen, not by its host parameter name.
+    const char* name = paramIdx == kMainAmpPan      ? "MAIN PAN"
+                       : paramIdx == kSupportAmpPan ? "SUPPORT PAN"
+                                                    : GetParam(paramIdx)->GetName();
+    pGfx->ForAllControlsFunc([paramIdx, &name](IControl* pControl) {
       if (auto* pKnob = dynamic_cast<NAMKnobControl*>(pControl))
       {
-        pKnob->SetSelectedForKeyboard(pKnob->GetParamIdx() == paramIdx);
+        const bool selected = pKnob->GetParamIdx() == paramIdx;
+        pKnob->SetSelectedForKeyboard(selected);
+        if (selected && pKnob->GetKeyboardLabel()[0])
+          name = pKnob->GetKeyboardLabel();
       }
     });
 
-    mVolumSelectedKnobHintText = _GetVoLumKnobHintText(paramIdx);
+    mVolumSelectedKnobHintText = _GetVoLumKnobHintText(name);
 
     if (auto* hint = pGfx->GetControlWithTag(kCtrlTagVoLumKeyboardHint))
       hint->As<VoLumKeyboardHintControl>()->SetHintText(mVolumSelectedKnobHintText.c_str());
@@ -497,6 +508,8 @@ void NeuralAmpModeler::_PromptVoLumKnobExactEntry(int paramIdx, const char* labe
     if (auto* entry = pGfx->GetControlWithTag(kCtrlTagVoLumExactEntry))
     {
       auto* exact = entry->As<VoLumExactEntryControl>();
+      if (exact->JustClosed())
+        return;
       exact->ShowForParam(paramIdx, label);
       exact->StartEntry();
     }

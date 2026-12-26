@@ -10,6 +10,7 @@
 #include "VoLumPresetStep.h"
 #include "VoLumAmpSettingsJson.h"
 #include "VoLumSecondPress.h"
+#include "VoLumTextFit.h"
 
 #include <algorithm>
 #include <cctype>
@@ -39,6 +40,15 @@ public:
   }
 
   void SetRecallCallback(RecallCallback cb) { mRecall = std::move(cb); }
+
+  // The SAVE button beside the bar comes and goes with it.
+  void SetSaveButton(IControl* button) { mSaveButton = button; }
+  void Hide(bool hide) override
+  {
+    IControl::Hide(hide);
+    if (mSaveButton)
+      mSaveButton->Hide(hide);
+  }
 
   // Set the active amp's preset bank. Clears selection (the caller re-selects).
   // Empty list => "No Preset"; dirty is preserved so a follow-up recompute
@@ -124,27 +134,17 @@ public:
     // No caret / no "PRESET" caption: only the two cycle arrows reserve side
     // space. Empty -> "No Preset". Clean -> name. Dirty -> "<name> (unsaved)".
     const IRECT mid = mRECT.GetReducedFromLeft(22.f).GetReducedFromRight(22.f);
-    std::string label;
-    IColor col;
-    if (mEmpty || mName.empty())
-    {
-      label = mDirtyEdit ? "No Preset  (unsaved)" : "No Preset";
-      col = mDirtyEdit ? VoLumColors::AMBER : VoLumColors::CREAM_DIM;
-    }
-    else if (mDirtyEdit)
-    {
-      label = mName + "  (unsaved)";
-      col = VoLumColors::AMBER;
-    }
-    else
-    {
-      label = mName;
-      col = VoLumColors::TEXT_BRIGHT;
-    }
+    const bool none = mEmpty || mName.empty();
+    const IColor col = mDirtyEdit ? VoLumColors::AMBER : (none ? VoLumColors::CREAM_DIM : VoLumColors::TEXT_BRIGHT);
     // Clip to the centre area so a long name can never spill over the arrows.
     const IRECT nameR = mid.GetPadded(-2.f, 0.f, -2.f, 0.f);
+    const IText text(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    // A long name gives way to the "(unsaved)" behind it, never the other way round.
+    const std::string label =
+      volum::textfit::FitBefore(none ? "No Preset" : mName, mDirtyEdit ? "  (unsaved)" : "", nameR.W(),
+                                [&](const char* s) { return MeasureTextWidth(g, text, s); });
     g.PathClipRegion(nameR);
-    g.DrawText(IText(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label.c_str(), nameR);
+    g.DrawText(text, label.c_str(), nameR);
     g.PathClipRegion();
   }
 
@@ -224,5 +224,49 @@ private:
   int mIdx = -1;
   OpenCallback mOpen;
   RecallCallback mRecall;
+  IControl* mSaveButton = nullptr;
   volum::ui::SecondPressGate mSecondPress;
+};
+
+// Ctrl+S as a button. It lights up while there is something to save.
+class VoLumPresetSaveControl : public IControl
+{
+public:
+  VoLumPresetSaveControl(const IRECT& bounds, const VoLumPresetBarControl* bar, std::function<void()> save)
+  : IControl(bounds)
+  , mBar(bar)
+  , mSave(std::move(save))
+  {
+    SetTooltip("Save as a preset (Ctrl+S)");
+  }
+
+  bool IsDirty() override
+  {
+    if (mBar->IsEditDirty() != mUnsaved)
+    {
+      mUnsaved = mBar->IsEditDirty();
+      SetDirty(false);
+    }
+    return IControl::IsDirty();
+  }
+
+  void Draw(IGraphics& g) override
+  {
+    const bool bright = mUnsaved || mMouseIsOver;
+    g.FillRect(mMouseIsOver ? VoLumColors::ITEM_SEL_BG : VoLumColors::BTN_OFF_BG, mRECT);
+    g.DrawRect(mUnsaved ? VoLumColors::AMBER.WithOpacity(0.8f) : VoLumColors::FRAME, mRECT);
+    const IColor ink = mUnsaved ? VoLumColors::AMBER : (bright ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
+    g.DrawText(VoLumType::Label(12.f, ink), "SAVE", mRECT.GetVShifted(1.f));
+  }
+
+  void OnMouseDown(float, float, const IMouseMod&) override
+  {
+    if (mSave)
+      mSave();
+  }
+
+private:
+  const VoLumPresetBarControl* mBar;
+  std::function<void()> mSave;
+  bool mUnsaved = false;
 };

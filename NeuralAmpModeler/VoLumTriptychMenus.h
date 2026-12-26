@@ -1,17 +1,15 @@
 #pragma once
 
-// VoLum dropdown-menu controls used by the triptych.
+// The captured-pedal menu of BUILD's NAM 1 and NAM 2 sections.
 //
 // - VoLumPreCaptureMenuItem: row-model struct describing each PRE-capture
 //   pick (label + capture index + optional group header).
 // - VoLumPreCaptureMenuControl: drop-down picker for the PRE-NAM-1 and
-//   PRE-NAM-2 pedal-card slots.
+//   PRE-NAM-2 slots.
 //
 // The control renders itself with VoLumColors and DrawCornerAccent and routes
-// selection back to the plugin via PLUG_CLASS_NAME helpers. Extracted from
-// VoLumTriptych.h on the 1.0-bugs-hygiene branch. (The Dual Amp support-amp
-// picker now uses the shared VoLumListMenuControl, so the old bespoke
-// VoLumSupportAmpMenuControl was removed.)
+// selection back to the plugin via PLUG_CLASS_NAME helpers. The Dual Amp support
+// picker uses the shared VoLumListMenuControl.
 
 #include "VoLumColorHelpers.h"
 #include "VoLumTriptychState.h"
@@ -124,7 +122,9 @@ public:
           GroupColor(item.group).WithOpacity(0.32f), IRECT(row.L, row.T + 4.f, row.L + 4.f, row.B - 4.f), 2.f);
       if (selected)
         g.FillCircle(VoLumColors::TEAL, row.L + 8.f, row.MH(), 3.f);
-      g.DrawText(selected ? text : dimText, item.label.c_str(), IRECT(row.L + 20.f, row.T, row.R, row.B));
+      const IText& rowText = selected ? text : dimText;
+      g.DrawText(rowText, FitTextToWidth(g, rowText, item.label.c_str(), row.W() - 24.f).c_str(),
+                 IRECT(row.L + 20.f, row.T, row.R, row.B));
     }
     g.PathClipRegion();
 

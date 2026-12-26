@@ -175,11 +175,13 @@ void NeuralAmpModeler::_VolumShowSupportAmpMenu(const IRECT& anchorRect)
   const float panelH = static_cast<float>(pGfx->Height());
   const float anchorL = std::min(anchorRect.L, panelW - menuW - 8.f);
 
-  // Prefer to drop the menu BELOW the support hero so the support panel stays clickable to
+  // Prefer to drop the menu BELOW the SUPPORT tab so the tab stays clickable to
   // dismiss the dropdown. The list scrolls internally, so cap the visible height to whichever
   // gap (below / above) is larger and let the user scroll the rest.
   const float spaceBelow = panelH - (anchorRect.B + 6.f) - 8.f;
-  const float spaceAbove = anchorRect.T - 6.f - 8.f;
+  // The header is drawn over the map, so the list must end below it or its first rows are hidden.
+  const float menuTop = volum::atlas::kMapT + 4.f;
+  const float spaceAbove = anchorRect.T - 6.f - menuTop;
   float menuT;
   float visH;
   if (menuH <= spaceBelow)
@@ -315,37 +317,10 @@ void NeuralAmpModeler::_VolumSyncUiFromState()
   if (!pGfx)
     return;
 
-  // Sidebar + hero follow the MAIN lane's amp identity regardless of which lane
-  // the cab row is showing.
-  if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-  {
-    auto* list = al->As<VoLumAmpListControl>();
-    if (mVolumCustomMainIdx >= 0)
-      list->SetCustomSelected(mVolumCustomMainIdx);
-    else
-      list->SetSelected(mVolumAmpIdx);
-  }
-
-  const char* ampName = _VolumMainAmpDisplayName();
-  if (auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
-  {
-    auto* hero = heroCtrl->As<VoLumHeroImageControl>();
-    if (mVolumCustomMainIdx >= 0)
-      hero->SetCustomArt(true, volum::custom::CustomAmpArt(mVolumCustomMainIdx));
-    else
-    {
-      char ph[4] = {volum::kAmps[mVolumAmpIdx].displayName[0], (char)('0' + (mVolumAmpIdx % 10)), 0, 0};
-      hero->SetCustomArt(false, 0);
-      hero->SetPlaceholder(ph, mVolumAmpIdx);
-    }
-    hero->SetName(ampName);
-  }
-  if (auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
-    if (mVolumExpandedSection == EVoLumSection::AMP)
-      nameCtrl->As<VoLumSubRowTextControl>()->SetName(ampName, mVolumCustomMainIdx >= 0);
-
-  // Cab row + channel stepper for the focused lane.
+  // Cab row + channel stepper for the focused lane. The map and the signal line read
+  // the rest from live state themselves.
   _VolumApplyFocusedLaneCabs();
+  _VolumRefreshBuildView();
 
   // PLAY covers the whole window, so a restore that lands BUILD while the surface
   // is still shown hands every click to a hidden-in-spirit overlay. Deriving the
@@ -356,7 +331,7 @@ void NeuralAmpModeler::_VolumSyncUiFromState()
 
 // UI half of a host state restore. The restore applied the rig on the host's thread
 // with the editor hidden from it, so everything below was skipped there: the control
-// values of every parameter, the layout pass, the SUPPORT stepper, the preset bar and the sidebar/hero/cab-row sync. It
+// values of every parameter, the layout pass, the SUPPORT stepper, the preset bar and the map/cab-row sync. It
 // reads only live state, never a snapshot taken at restore time, so a restore that
 // lands again before this runs, or this running twice, converges on the same UI.
 void NeuralAmpModeler::_VolumResyncUi()
@@ -492,9 +467,7 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
   const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
   const bool showPanKnobs = dualActive && mVolumExpandedSection == EVoLumSection::AMP;
   // Polarity and PAN both belong to the SUPPORT lane only once it has an amp - a
-  // factory amp or a custom support partner. An ungated PAN knob sat on the empty
-  // lane's title strip, directly over the "Choose support amp" call to action, and
-  // ate the clicks meant for it.
+  // factory amp or a custom support partner. An empty lane has nothing to pan or flip.
   const bool showSupportLaneControls = showPanKnobs && _VolumHasSupportAmp();
 
   if (auto* spkRow = pGfx->GetControlWithTag(kCtrlTagVoLumSpeakerRow))
@@ -512,24 +485,8 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
     }
   }
 
-  // PAN knobs follow Dual Amp: shown only in dual mode, and their slot tracks the hero geometry.
-  if (auto* hero = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
-  {
-    auto* heroCtrl = hero->As<VoLumHeroImageControl>();
-    if (auto* mainPanGrp = pGfx)
-    {
-      mainPanGrp->ForControlInGroup("MAIN_PAN_KNOB", [&](IControl* c) {
-        c->SetTargetAndDrawRECTs(heroCtrl->GetMainPanKnobSlot());
-        c->Hide(!showPanKnobs);
-      });
-      mainPanGrp->ForControlInGroup("SUPPORT_PAN_KNOB", [&](IControl* c) {
-        c->SetTargetAndDrawRECTs(heroCtrl->GetSupportPanKnobSlot());
-        c->Hide(!showSupportLaneControls);
-      });
-      mainPanGrp->ForControlInGroup("SUPPORT_POLARITY_TOGGLE", [&](IControl* c) {
-        c->SetTargetAndDrawRECTs(heroCtrl->GetSupportPolarityToggleSlot());
-        c->Hide(!showSupportLaneControls);
-      });
-    }
-  }
+  // PAN and polarity follow Dual Amp; the open AMP section puts them in place.
+  pGfx->ForControlInGroup("MAIN_PAN_KNOB", [&](IControl* c) { c->Hide(!showPanKnobs); });
+  pGfx->ForControlInGroup("SUPPORT_PAN_KNOB", [&](IControl* c) { c->Hide(!showSupportLaneControls); });
+  pGfx->ForControlInGroup("SUPPORT_POLARITY_TOGGLE", [&](IControl* c) { c->Hide(!showSupportLaneControls); });
 }

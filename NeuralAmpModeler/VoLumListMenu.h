@@ -146,7 +146,8 @@ public:
                            ? VoLumColors::CREAM_DIM
                            : (r.action ? VoLumColors::TEAL : (selected ? VoLumColors::CREAM : VoLumColors::CREAM_DIM));
       const float textL = row.L + (selected ? 18.f : (r.group ? 14.f : 12.f));
-      g.DrawText(IText(12.f, col, "Josefin-Bold", EAlign::Near, EVAlign::Middle), r.label.c_str(),
+      const IText rowText(12.f, col, "Josefin-Bold", EAlign::Near, EVAlign::Middle);
+      g.DrawText(rowText, FitTextToWidth(g, rowText, r.label.c_str(), row.R - 4.f - textL).c_str(),
                  IRECT(textL, row.T, row.R, row.B));
       if (r.dividerBelow)
         g.DrawLine(VoLumColors::FRAME, row.L, row.B, row.R, row.B, nullptr, 1.f);

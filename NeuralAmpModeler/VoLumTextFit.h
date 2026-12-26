@@ -11,26 +11,55 @@
 namespace volum::textfit
 {
 
-// Trims `s` (appending an ellipsis) until measure() fits within maxW. Drops
-// whole UTF-8 sequences, never a continuation byte on its own.
+// Trims `s` (appending an ellipsis) until measure() fits within maxW. Drops whole UTF-8
+// sequences: half of one is no text, and the renderer then swallows the ellipsis too.
+// A name that was shortened before (`Mesa 4x...inal`) never ends in two of them.
 template <typename Measure>
 std::string Fit(const char* s, float maxW, Measure&& measure)
 {
   if (!s || !*s)
     return "";
+  const std::string dots = "\xE2\x80\xA6";
   std::string str = s;
   if (measure(str.c_str()) <= maxW)
     return str;
+  const auto withDots = [&dots](const std::string& cut) {
+    const bool has = cut.size() >= dots.size() && cut.compare(cut.size() - dots.size(), dots.size(), dots) == 0;
+    return has ? cut : cut + dots;
+  };
   while (str.size() > 1)
   {
-    str.pop_back();
-    while (!str.empty() && (static_cast<unsigned char>(str.back()) & 0xC0) == 0x80)
+    while (str.size() > 1 && (static_cast<unsigned char>(str.back()) & 0xC0) == 0x80)
       str.pop_back();
-    const std::string cand = str + "\xE2\x80\xA6";
+    str.pop_back();
+    const std::string cand = withDots(str);
     if (measure(cand.c_str()) <= maxW)
       return cand;
   }
-  return str + "\xE2\x80\xA6";
+  return withDots(str);
+}
+
+// Two names on one line. A name that is short leaves its room to the other; when both are
+// long each gets half, so the second one never disappears behind the first.
+template <typename Measure>
+std::string FitPair(const std::string& first, const std::string& second, const std::string& between, float maxW,
+                    Measure&& measure)
+{
+  const std::string whole = first + between + second;
+  if (measure(whole.c_str()) <= maxW)
+    return whole;
+  // Measured with its neighbours: trailing blanks may not count on their own.
+  const float room = maxW - (measure(("x" + between + "x").c_str()) - 2.f * measure("x"));
+  const float secondW = measure(second.c_str());
+  const std::string shown = Fit(first.c_str(), secondW < room * 0.5f ? room - secondW : room * 0.5f, measure);
+  return shown + between + Fit(second.c_str(), room - measure(shown.c_str()), measure);
+}
+
+// A name with a fixed ending: only the name is shortened, so the ending always shows.
+template <typename Measure>
+std::string FitBefore(const std::string& name, const std::string& ending, float maxW, Measure&& measure)
+{
+  return Fit(name.c_str(), maxW, [&](const char* s) { return measure((s + ending).c_str()); }) + ending;
 }
 
 // Greedy word wrap for short UI copy. Every returned line fits maxW when each

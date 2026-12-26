@@ -238,7 +238,9 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   const IRECT uiBounds = GetUI()->GetBounds();
   const float top = anchorRect.B + 6.f;
   const float spaceBelow = uiBounds.B - 6.f - top;
-  const float maxOnScreen = uiBounds.H() - 12.f;
+  // The header is drawn over the map, so the list ends below it.
+  const float highest = uiBounds.T + volum::atlas::kMapT + 4.f;
+  const float maxOnScreen = uiBounds.B - 6.f - highest;
   float menuT, menuH;
   if (fullH <= spaceBelow)
   {
@@ -248,7 +250,7 @@ void NeuralAmpModeler::_VolumShowPreCaptureMenu(int slot, const IRECT& anchorRec
   else
   {
     menuH = std::min(fullH, maxOnScreen);
-    menuT = std::max(uiBounds.T + 6.f, uiBounds.B - 6.f - menuH);
+    menuT = std::max(highest, uiBounds.B - 6.f - menuH);
   }
   const IRECT menuRect(anchorRect.L, menuT, anchorRect.L + menuW, menuT + menuH);
 
@@ -274,11 +276,11 @@ void NeuralAmpModeler::_VolumMarkPresetDirty()
   _VolumRecomputePresetDirty();
 }
 
-// Select a factory amp exactly as clicking its sidebar row does: snapshot the
+// Select a factory amp exactly as clicking its star does: snapshot the
 // outgoing lane, drop any custom MAIN focus, restore *this instance's* saved scene
 // for that amp, reload the capture, and re-derive the chrome.
 //
-// Extracted from the sidebar callback because a delete of the custom amp that is
+// Its own function because a delete of the custom amp that is
 // currently playing has to land on the same state. Reproducing half of it inline
 // was the delete-while-playing bug: the chrome said the factory amp while the audio
 // thread still ran the deleted capture, because nothing set mVolumNeedsLoad.
@@ -315,16 +317,6 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
   auto* pGfx = GetUI();
   if (!pGfx)
     return;
-  auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage)->As<VoLumHeroImageControl>();
-  auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText)->As<VoLumSubRowTextControl>();
-  if (nameCtrl && mVolumExpandedSection == EVoLumSection::AMP)
-    nameCtrl->SetName(volum::kAmps[ampIdx].displayName, true);
-  if (heroCtrl)
-  {
-    char ph[4] = {volum::kAmps[ampIdx].displayName[0], static_cast<char>('0' + (ampIdx % 10)), 0, 0};
-    heroCtrl->SetPlaceholder(ph, ampIdx);
-    heroCtrl->SetName(volum::kAmps[ampIdx].displayName);
-  }
   // Re-derive the whole cab row for this factory amp, rather than only restoring
   // its labels. A custom amp leaves behind more than names: on a gain stage with no
   // DIRECT capture it greys out No Cab and Custom IR, and those two flags are
@@ -333,27 +325,10 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
   // window was closed and reopened.
   _VolumApplyFocusedLaneCabs();
 
-  if (auto* alCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-  {
-    auto* list = alCtrl->As<VoLumAmpListControl>();
-    list->SetSelected(ampIdx); // also clears any custom selection
-  }
-
-  if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
-  {
-    auto* trip = tripCtrl->As<VoLumTriptychControl>();
-    const bool preActive =
-      GetParam(kPreCompActive)->Bool() || GetParam(kPreNam1Active)->Bool() || GetParam(kPreNam2Active)->Bool();
-    trip->SetState(preActive, GetParam(kDelayActive)->Value() || GetParam(kReverbActive)->Value(), ampIdx,
-                   volum::kAmps[ampIdx].displayName,
-                   _VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), "NAM 1"),
-                   _VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), "NAM 2"));
-    mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
-    mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
-    trip->SetDirty(false);
-  }
+  mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
+  mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
+  _VolumRefreshBuildView();
 }
-
 void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
 {
   const auto& names = volum::custom::MockCustomAmps();
@@ -380,25 +355,15 @@ void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
     _VolumApplyCustomMainCabs(customIdx);
     return;
   }
-  if (auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
-  {
-    auto* hero = heroCtrl->As<VoLumHeroImageControl>();
-    hero->SetCustomArt(true, volum::custom::CustomAmpArt(customIdx));
-    hero->SetName(names[(size_t)customIdx].c_str());
-  }
-  if (auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
-    if (mVolumExpandedSection == EVoLumSection::AMP)
-      nameCtrl->As<VoLumSubRowTextControl>()->SetName(names[(size_t)customIdx].c_str(), true);
   _VolumRefreshPresetBar(); // this custom amp's preset bank
-  if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-    al->As<VoLumAmpListControl>()->SetCustomSelected(customIdx);
   // Stage this custom MAIN (routing caches + .nam) even when SUPPORT is still
   // focused - the row write inside that call is gated on focus. Then re-derive
-  // the shared row for whichever lane actually has focus, the way a factory
-  // sidebar click and a preset recall already do. Skipping the second call left
+  // the shared row for whichever lane actually has focus, the way a click on a
+  // factory star and a preset recall already do. Skipping the second call left
   // the previous SUPPORT partner's names / enables / IR chip on screen.
   _VolumApplyCustomMainCabs(customIdx);
   _VolumApplyFocusedLaneCabs();
+  _VolumRefreshBuildView();
 }
 
 // Build the pure planner's input for one lane from live backend state. The only
@@ -542,10 +507,7 @@ void NeuralAmpModeler::_VolumReanchorCustomMain()
     _VolumSelectFactoryAmp(mVolumAmpIdx, /*snapshotOutgoing=*/false);
     return;
   }
-  mVolumCustomMainIdx = idx;
-  if (auto* pGfx = GetUI())
-    if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-      al->As<VoLumAmpListControl>()->SetCustomSelected(idx);
+  mVolumCustomMainIdx = idx; // the map follows by itself
 }
 
 void NeuralAmpModeler::_VolumSetCustomChannelStepper(int customIdx, bool supportLane, int channel)

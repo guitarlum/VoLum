@@ -9,6 +9,9 @@
 // It writes <dir>\<name>.bmp (client pixels, backing scale included) and then
 // <dir>\done.txt holding "<name>.bmp <width> <height>".
 //
+// The request "paints" answers in <dir>\paints.txt with the number of areas painted since
+// the start, and paints nothing itself. Two equal answers prove that an idle editor rests.
+//
 // This works on a locked workstation: the paint runs from the app's own timer
 // into an offscreen FBO, with no desktop composition involved. Controls iPlug
 // draws after the standard list (corner resizer, text entry, popup, bubbles)
@@ -59,6 +62,7 @@ public:
 
   void Draw(iplug::igraphics::IGraphics& g) override
   {
+    ++mPaints; // full-window and last, so every dirty area comes by once
     if (mPending.empty())
       return;
     auto* vg = static_cast<NVGcontext*>(g.GetDrawContext());
@@ -116,11 +120,16 @@ private:
     }
     std::filesystem::remove(req, ec);
     std::filesystem::remove(mDir / "done.txt", ec);
-    return SanitizeName(raw);
+    const std::string name = SanitizeName(raw);
+    if (name != "paints")
+      return name;
+    std::ofstream(mDir / "paints.txt", std::ios::trunc) << mPaints << '\n';
+    return {};
   }
 
   std::filesystem::path mDir;
   std::string mPending;
+  unsigned long long mPaints = 0;
   std::chrono::steady_clock::time_point mNextPoll{};
 };
 

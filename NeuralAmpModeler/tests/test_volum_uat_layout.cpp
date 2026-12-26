@@ -12,6 +12,7 @@
 #include "../VoLumPlayLight.h"
 #include "../VoLumPlayModel.h"
 #include "../VoLumScroll.h"
+#include "../VoLumSignalLineLayout.h"
 #include "../VoLumStageArtCache.h"
 
 #include <algorithm>
@@ -783,6 +784,9 @@ TEST_CASE("Header chrome: name center, PLAY/BUILD on the tool rail")
   CHECK(h.toggleR == doctest::Approx(765.f));
   CHECK(h.presetL == doctest::Approx(419.f));
   CHECK(h.presetR == doctest::Approx(659.f));
+  CHECK(h.saveL > h.presetR);
+  CHECK(h.saveR < h.toggleL);
+  CHECK(h.saveR - h.saveL >= 44.f);
   CHECK(h.tunerL == doctest::Approx(778.f));
   CHECK(h.gearR == doctest::Approx(882.f));
   CHECK(h.toggleR + volum::kHeaderToolGap == doctest::Approx(h.tunerL));
@@ -832,24 +836,30 @@ TEST_CASE("PLAY rail follows the LIVE slot instead of pinning it")
   CHECK(play.find("mCurTip") != std::string::npos);
 }
 
-TEST_CASE("BUILD status row is padded; hint sits under it")
+TEST_CASE("BUILD status row shares one line under the sections, status left and hint right")
 {
-  const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
+  const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");
   const std::string footer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
   const std::string hint = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumKeyboardNav.h");
   const auto footerClass = footer.find("class VoLumFooterControl");
   const auto hintClass = hint.find("class VoLumKeyboardHintControl");
   REQUIRE(footerClass != std::string::npos);
   REQUIRE(hintClass != std::string::npos);
-  const std::string footerBody = footer.substr(footerClass, 900);
-  const std::string hintBody = hint.substr(hintClass, 800);
-  CHECK(layout.find("hintH + 6.f + footerH") == std::string::npos);
-  CHECK(layout.find("footerGap + footerH + hintH") != std::string::npos);
-  CHECK(layout.find("const float footerH = 24.f;") != std::string::npos);
-  CHECK(layout.find("const float hintH = 16.f;") != std::string::npos);
-  CHECK(layout.find("footerArea.T - 6.f - hintH") == std::string::npos);
-  CHECK(layout.find("IRECT hintArea(mainL, footerArea.B, mainR, footerArea.B + hintH)") != std::string::npos);
+  const std::string footerBody = footer.substr(footerClass, 3400);
+  const std::string hintBody = hint.substr(hintClass, 1200);
+  // Clear of the sections above, inside the window, and clear of each other: a long
+  // capture name must not run into the shortcuts.
+  CHECK(volum::line::kStatusT >= volum::line::kSectionB);
+  CHECK(volum::line::kStatusB <= 600.f);
+  CHECK(layout.find("VoLumFooterControl(IRECT(volum::line::kLineL, kStatusT, 290.f, kStatusB))") != std::string::npos);
+  CHECK(layout.find("VoLumKeyboardHintControl(IRECT(290.f, kStatusT, volum::line::kLineR, kStatusB))")
+        != std::string::npos);
+  CHECK(hintBody.find("mRECT.W() - 6.f") != std::string::npos); // the gap between them
+  // A warning is wider than two file names: the hint makes room for all of it.
+  CHECK(layout.find("footer->SetAlertRoom(340.f, [hint](float right) { hint->SetLeft(right); });")
+        != std::string::npos);
   CHECK(footerBody.find("FitTextToWidth") != std::string::npos);
+  CHECK(footerBody.find("volum::textfit::FitPair(") != std::string::npos); // both Dual Amp captures
   CHECK(footerBody.find("void SetStatus(const char* text, bool alert)") != std::string::npos);
   CHECK(hintBody.find("FillRoundRect") == std::string::npos);
   CHECK(hintBody.find("FitTextToWidth") != std::string::npos);

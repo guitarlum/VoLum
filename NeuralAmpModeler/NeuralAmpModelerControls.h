@@ -132,6 +132,7 @@ public:
 
   bool IsSelectedForKeyboard() const { return mKeyboardSelected; }
   const char* GetKeyboardLabel() const { return mKeyboardLabel.c_str(); }
+  void SetKeyboardLabel(const char* label) { mKeyboardLabel = label; }
   IRECT GetKeyboardEntryBounds() const { return mValueBounds.GetCentredInside(132.f, 36.f).GetVShifted(8.f); }
 
   void PromptExactValueEntry()
@@ -363,53 +364,6 @@ public:
     }
 
     g.DrawBitmap(mBitmap, r, 0, 0, nullptr);
-  }
-
-private:
-  volum::ui::SecondPressGate mSecondPress;
-};
-
-class VoLumPowerSwitchControl : public IControl
-{
-public:
-  VoLumPowerSwitchControl(const IRECT& bounds, int paramIdx)
-  : IControl(bounds, paramIdx)
-  {
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    const bool on = GetValue() > 0.5;
-    const IColor track = on ? VoLumColors::GOLD.WithOpacity(0.35f) : VoLumColors::FRAME;
-    const IColor thumb = on ? VoLumColors::GOLD : VoLumColors::TEXT_DIM;
-    const IColor text = on ? VoLumColors::GOLD : VoLumColors::TEXT_DIM;
-
-    g.DrawText(IText(18.f, text, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "⏻",
-               IRECT(mRECT.L, mRECT.T, mRECT.R, mRECT.T + 18.f));
-
-    const IRECT trackR = IRECT(mRECT.MW() - 6.f, mRECT.T + 22.f, mRECT.MW() + 6.f, mRECT.B - 2.f);
-    g.FillRoundRect(IColor(255, 8, 10, 14), trackR, 6.f);
-    g.DrawRoundRect(track, trackR, 6.f);
-
-    const float cy = on ? trackR.T + 8.f : trackR.B - 8.f;
-    g.FillEllipse(thumb, IRECT(mRECT.MW() - 8.f, cy - 8.f, mRECT.MW() + 8.f, cy + 8.f));
-    if (mMouseIsOver)
-      g.DrawEllipse(VoLumColors::TEXT_BRIGHT, IRECT(mRECT.MW() - 10.f, cy - 10.f, mRECT.MW() + 10.f, cy + 10.f));
-  }
-
-  void OnMouseDown(float x, float y, const IMouseMod& mod) override
-  {
-    (void)x;
-    (void)y;
-    (void)mod;
-    const auto pressed = mSecondPress.Press();
-    SetValueFromUserInput(GetValue() > 0.5 ? 0.0 : 1.0);
-  }
-
-  void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
-  {
-    if (mSecondPress.Take())
-      volum::ui::PressAgain(*this, x, y, mod);
   }
 
 private:

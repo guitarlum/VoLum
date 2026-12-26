@@ -5,7 +5,7 @@
 #include "../VoLumHostKnobMarks.h"
 #include "../VoLumModeTransition.h"
 #include "../VoLumSecondPress.h"
-#include "../VoLumTriptychLayout.h"
+#include "../VoLumSignalLineLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +45,16 @@ std::string ReadPluginSource()
   blob += ReadText(root / "NeuralAmpModeler.cpp");
   blob += "\n";
   blob += ReadText(root / "VoLumLayoutBuild.inc.cpp");
+  blob += "\n";
+  blob += ReadText(root / "VoLumNightAtlasMap.inc.cpp");
+  blob += "\n";
+  blob += ReadText(root / "VoLumNightAtlasLine.inc.cpp");
+  blob += "\n";
+  blob += ReadText(root / "VoLumNightAtlasLens.inc.cpp");
+  blob += "\n";
+  blob += ReadText(root / "VoLumLensTips.h");
+  blob += "\n";
+  blob += ReadText(root / "VoLumSignalLineModel.h");
   blob += "\n";
   blob += ReadText(root / "VoLumKeyboard.inc.cpp");
   blob += "\n";
@@ -188,47 +198,34 @@ struct OktaverbSnapshotHarness
       [this](int mode) { currentSubMode = mode; });
   }
 };
-
-// VoLumSupportPolarityControl in the same header has the same replay lines, so the
-// search stays inside the hero class.
-std::string HeroDblClickBody(const std::string& hero)
-{
-  const auto cls = hero.find("class VoLumHeroImageControl");
-  REQUIRE(cls != std::string::npos);
-  const auto dbl = hero.find("void OnMouseDblClick(", cls);
-  REQUIRE(dbl < hero.find("\nclass ", cls));
-  return hero.substr(dbl, hero.find("\n  }", dbl) - dbl);
-}
 } // namespace
 
-TEST_CASE("POST pedal cards refresh active art state from delay and reverb params")
+TEST_CASE("The signal line shows every effect's live state, whoever changed it")
 {
-  const std::string source = ReadPluginSource(); // _UpdateVoLumLayout now in VoLumLayoutRuntime.inc.cpp
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  // The sections used to be pushed on focus changes, so a DELAY switched by the host or
+  // MIDI kept its old picture. They now read the parameters once per tick.
+  const std::string source = ReadPluginSource();
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
 
-  RequireContains(source, "card->SetActiveState(GetParam(kDelayActive)->Bool());");
-  RequireContains(source, "card->SetActiveState(GetParam(kReverbActive)->Bool());");
-  RequireContains(triptych, "{EVoLumEffectFocus::REVERB, \"REVRB\", kReverbActive}");
+  RequireContains(source, "e.on = GetParam(switches.active)->Bool();");
+  const auto poll = section.find("bool IsDirty() override");
+  REQUIRE(poll != std::string::npos);
+  RequireContains(section.substr(poll, 80), "Poll();");
+  RequireContains(section, "const auto next = mView->hooks.effect(mSection);");
+  CHECK(volum::line::SwitchesFor(volum::line::Delay).active == kDelayActive);
+  CHECK(volum::line::SwitchesFor(volum::line::Reverb).active == kReverbActive);
 }
 
-TEST_CASE("POST carries a fourth Chorus card wired to the Throat motif")
+TEST_CASE("Chorus leads the POST half in BUILD and keeps its Throat motif in PLAY")
 {
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  using namespace volum::line;
   const std::string motifs = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptychMotifs.h");
-  const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptychLayout.h");
-  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  const std::string runtime = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutRuntime.inc.cpp");
-  const std::string card = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
 
-  // Quiet strip slot + expanded card + connector, all in bus order (chorus first).
-  RequireContains(triptych, "{EVoLumEffectFocus::CHORUS, \"CHORUS\", kChorusActive}");
-  RequireContains(layout, "Rect chorus;");
-  RequireContains(layout, "Rect connector3;");
-  RequireContains(build, "EVoLumEffectFocus::CHORUS, onPedalClick");
-  RequireContains(build, "kCtrlTagVoLumChainConnector3");
-  RequireContains(runtime, "card->SetActiveState(GetParam(kChorusActive)->Bool());");
-  // The card footer must read the chorus mode, not fall through to "BYPASS".
-  RequireContains(card, "case EVoLumEffectFocus::CHORUS:");
+  CHECK(static_cast<int>(Chorus) == static_cast<int>(Amp) + 1);
+  CHECK(FocusForSection(Chorus) == EVoLumEffectFocus::CHORUS);
+  CHECK(SwitchesFor(Chorus).active == kChorusActive);
+  CHECK(SwitchesFor(Chorus).mode == kChorusMode);
+  CHECK(ModeNames(Chorus).size() == 4);
   // Throat motif: wormhole mouths + straight generators, not another LFO curve.
   RequireContains(motifs, "DrawChorusThroatMotif");
   RequireContains(motifs, "effect == EVoLumEffectFocus::CHORUS");
@@ -362,14 +359,16 @@ TEST_CASE("PLAY rail rows restore the list clip so none escape over the pinned A
   RequireContains(play, "if (row.B > list.T + 0.5f && row.T < list.B - 0.5f)");
 }
 
-TEST_CASE("PLAY hero art maps through FractalCaseForAmp like the BUILD hero")
+TEST_CASE("PLAY hero art maps through FractalCaseForAmp like BUILD's stars and amp section")
 {
   // Passing the raw amp index drew a different fractal in PLAY than in BUILD for
   // the same amp.
   const std::string play = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPlaySurface.h");
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasArt.h");
+  const std::string line = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumSignalLineDraw.h");
 
-  RequireContains(hero, "DrawHeroFractalArt(g, artRect, FractalCaseForAmp(");
+  RequireContains(map, "DrawHeroFractalArt(g, r, FractalCaseForAmp(amp));");
+  RequireContains(line, "DrawHeroFractalArt(g, r, FractalCaseForAmp(a.star));");
   RequireContains(play, "DrawHeroFractalArt(g, paint, FractalCaseForAmp(art));");
 }
 
@@ -749,8 +748,8 @@ TEST_CASE("PLAY speaks BUILD's palette: brass chrome, teal only for SUPPORT and 
   const std::string play = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPlaySurface.h");
   const std::string core = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
 
-  // The same canvas BUILD paints.
-  RequireContains(core, "FillVGradient(g, mRECT, IColor(255, 21, 21, 29), IColor(255, 12, 12, 18));");
+  // The same dark canvas BUILD paints.
+  RequireContains(core, "g.FillRect(IColor(255, 12, 12, 18), mRECT);");
   RequireContains(play, "FillVGradient(g, mRECT, IColor(255, 21, 21, 29), IColor(255, 12, 12, 18));");
   RequireContains(play, "DrawVignette(g, mRECT, 72);");
   RequireDoesNotContain(play, "IColor(255, 20, 26, 36)");
@@ -866,28 +865,25 @@ TEST_CASE("Windows binary version resource matches config.h")
   RequireContains(rc, ("VALUE \"ProductVersion\", \"" + version + "\"").c_str());
 }
 
-TEST_CASE("Collapsed PRE slots show selected pedal short labels")
+TEST_CASE("Closed NAM sections show the selected pedal's short label")
 {
-  const std::string source = ReadPluginSource(); // layout now in VoLumLayoutBuild.inc.cpp
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  const std::string source = ReadPluginSource();
 
-  RequireContains(triptych, "mPreNam1Label = (preNam1Label && preNam1Label[0] != '\\0') ? preNam1Label : \"NAM 1\";");
-  RequireContains(triptych, "preSlots[2].label = mPreNam1Label.c_str();");
-  RequireContains(source, "_VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), \"NAM 1\")");
-  RequireContains(source, "_VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), \"NAM 2\")");
-  RequireContains(triptych, "std::toupper(c)");
-  RequireContains(triptych, "IText labelText(");
+  RequireContains(source, "_VolumGetPreCaptureShortLabel(capture, ShortTitle(section))");
+  CHECK(std::string(volum::line::ShortTitle(volum::line::Nam1)) == "NAM 1");
+  CHECK(std::string(volum::line::ShortTitle(volum::line::Nam2)) == "NAM 2");
 }
 
-TEST_CASE("Long custom prepedal names are truncated and clipped in the quiet slot")
+TEST_CASE("Long custom prepedal names are cut to the room they have on the signal line")
 {
-  const std::string source = ReadPluginSource(); // _UpdateVoLumLayout now in VoLumLayoutRuntime.inc.cpp
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  const std::string source = ReadPluginSource();
+  const std::string draw = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumSignalLineDraw.h");
 
   // Custom prepedal short label is capped (item: long names overflowed the pill).
   RequireContains(source, "volum::custom::ShortCaptureLabel(full);");
-  // Belt-and-suspenders: the quiet-slot label draw is clipped to its own rect.
-  RequireContains(triptych, "g.PathClipRegion(labelR);");
+  // Closed section and the capture plate of the open one.
+  RequireContains(draw, "g.DrawText(style, FitTextToWidth(g, style, text, r.W()).c_str(), r);");
+  RequireContains(draw, "FitTextToWidth(g, style, text.c_str(), ink.W())");
 }
 
 TEST_CASE("Dual amp pan knobs only show in AMP view")
@@ -911,17 +907,20 @@ TEST_CASE("Dual amp pan knobs only show in AMP view")
   RequireContains(source.substr(supportKnob, supportKnobEnd - supportKnob), "c->Hide(!showSupportLaneControls);");
 }
 
-TEST_CASE("The PRE NAM card routes its click through the shared capture-card protocol")
+TEST_CASE("A closed NAM section routes its click through the shared capture-card protocol")
 {
   // The decision itself is covered in test_volum_pre_pedal_captures.cpp. This
   // only pins that the control actually asks - a correct protocol nobody calls
   // is exactly how the empty SUPPORT lane shipped.
-  const std::string card = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
-  RequireContains(card, "volum::DecideCaptureCardClick(mIsFocused, captureIdx > volum::kPreCaptureEmptyIndex)");
-  // Focus before open, or the layout rebuild the focus callback triggers hides
-  // the menu that was just opened.
-  const auto focusCall = card.find("action == volum::CaptureCardClick::FocusThenOpenPicker && mCallback");
-  const auto openCall = card.find("plugin->_VolumShowPreCaptureMenu(captureSlot, mRECT);");
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
+  const auto open = section.find("  void Open()\n");
+  REQUIRE(open != std::string::npos);
+  const std::string body = section.substr(open, section.find("\n  }", open) - open);
+  RequireContains(body, "volum::DecideCaptureCardClick(false, !mEffect.empty)");
+  // Open before the list, or the layout pass that opening triggers hides the menu
+  // that was just shown.
+  const auto focusCall = body.find("mView->hooks.open(mSection);");
+  const auto openCall = body.find("mView->hooks.chooseCapture(mSection, CaptureAnchor());");
   REQUIRE(focusCall != std::string::npos);
   REQUIRE(openCall != std::string::npos);
   CHECK(focusCall < openCall);
@@ -1033,36 +1032,27 @@ TEST_CASE("Keyboard accessibility layer keeps section and target shortcuts")
 
 TEST_CASE("Percent value labels render natural percent text")
 {
-  const std::string exactEntry = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumExactEntry.h");
-  const std::string source = ReadPluginSource(); // layout now in VoLumLayoutBuild.inc.cpp
+  const std::string lens = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
+  const std::string source = ReadPluginSource(); // the settings are listed in VoLumSignalLineModel.h
 
-  RequireContains(exactEntry, "std::strcmp(mSuffix, \"%\") == 0");
-  RequireContains(exactEntry, "const double percent = pParam->Value() * 100.0;");
-  RequireContains(exactEntry, "str.SetFormatted(16, \"%.0f%%\", percent);");
+  RequireContains(lens, "std::strcmp(suffix, \"%\") == 0");
+  RequireContains(lens, "const double percent = param->Value() * 100.0;");
+  RequireContains(lens, "str.SetFormatted(16, \"%.0f%%\", percent);");
   RequireContains(source, "\"FEEDBACK\", kDelayFeedback, \"%\"");
   RequireContains(source, "\"MIX\", kDelayMix, \"%\"");
   RequireContains(source, "\"MIX\", kReverbMix, \"%\"");
   RequireContains(source, "\"INTENSITY\", kReverbShimmer, \"%\"");
 }
 
-TEST_CASE("Support hero label remains centered with polarity glyph")
+TEST_CASE("Long amp names never run past their star, their lane or the partner's plate")
 {
-  // VoLumHeroImageControl + VoLumSupportPolarityControl moved to VoLumHero.h
-  // on the 1.0 hygiene split.
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string lens = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
 
-  RequireContains(hero, "Filled DAW-style polarity glyph");
-  RequireContains(hero, "const float right = lane.R - 8.f;");
-  RequireContains(hero, "const float top = lane.T + 8.f;");
-  RequireContains(hero, "Flip polarity");
-  RequireContains(hero, "Switch to Single Amp");
-  RequireContains(hero, "Switch to Dual Amp");
-  // The lane title is ellipsized to the strip width before drawing (long custom
-  // amp names must not bleed past their lane).
-  RequireContains(hero, "titleStrip.R - kPanKnobSize - 4.f");
-  RequireContains(hero, "FitTextToWidth(g, nameText, name, nameR.W() - 6.f)");
-  RequireContains(hero, "g.DrawText(nameText, fitted.c_str(), nameR);");
-  RequireDoesNotContain(hero, "titleStrip.R - 34.f");
+  RequireContains(map, "FitTextToWidth(g, title, name, 190.f)"); // chosen star
+  RequireContains(map, "FitTextToWidth(g, text, name, width)"); // every other star
+  RequireContains(map, "FitTextToWidth(g, name, NameOf(visitor.id), nameR - nameL)"); // amp on the other page
+  RequireContains(lens, "Flip polarity");
 }
 
 TEST_CASE("Amp settings restore refreshes support channel list")
@@ -1702,7 +1692,7 @@ TEST_CASE("PRE pedal capture menu toggles closed on second click of same pedal")
 {
   const std::string source = ReadPluginSource(); // _VolumShowPreCaptureMenu now in VoLumSceneRig.inc.cpp
   // VoLumPreCaptureMenuControl moved to its own header on the 1.0 hygiene
-  // split (see VoLumTriptych.h umbrella include).
+  // split.
   const std::string menus = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptychMenus.h");
 
   RequireContains(menus, "int GetSlot() const { return mSlot; }");
@@ -1720,38 +1710,6 @@ TEST_CASE("PRE pedal capture menu closes from main-area outside click")
   RequireContains(onClear, "for (int tag : kVoLumDropdownTags)");
 }
 
-TEST_CASE("Collapsed AMP strip block is taller than the PRE/POST blocks")
-{
-  // AMP block is 180 H (vs 140 H for PRE/POST) so it visually anchors the row
-  // when the user is in PRE or POST view. If somebody changes blockH back to
-  // 140 the row loses its centerpiece, so lock the value here.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-
-  RequireContains(triptych, "void _DrawAmpStrip(IGraphics& g, const IRECT& r)");
-  RequireContains(triptych, "const float blockH = 180.f;");
-}
-
-TEST_CASE("Collapsed AMP strip auto-shrinks the spine font to fit long amp names")
-{
-  // The amp name is rotated -90 deg and rendered as a single line. Long
-  // names like "Diezel Herbert Mk1" only fit at smaller sizes, so the
-  // strip MeasureText-probes a descending size table and picks the largest
-  // size that fits. Locking the table prevents accidental regression to a
-  // single fixed size that would clip long names.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-
-  RequireContains(triptych, "static const float kSpineSizes[] = {16.f, 14.f, 12.f, 11.f, 10.f, 9.f, 8.f};");
-  RequireContains(triptych, "g.MeasureText(probe, name, measured);");
-  RequireContains(triptych, "spineText.mAngle = -90.f;");
-}
-
-TEST_CASE("Collapsed AMP strip falls back to 'AMP' label when amp name is empty")
-{
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-
-  RequireContains(triptych, "const char* name = mAmpName.empty() ? \"AMP\" : mAmpName.c_str();");
-}
-
 TEST_CASE("VoLum layer caches use the !g.CheckLayer idiom (re-render only when invalid)")
 {
   // iPlug2 CheckLayer returns true when the layer is still valid (cache hit)
@@ -1764,68 +1722,50 @@ TEST_CASE("VoLum layer caches use the !g.CheckLayer idiom (re-render only when i
   // broke the AMP/POST hover lift when COMP was focused (because COMP's own
   // pedal-card art layer was thrashing on the same pattern). This test
   // pins the correct idiom in place so future cleanup does not flip it back.
-  //
-  // NOTE: The hero-image art layer was intentionally removed when the Dual
-  // Amp UX added per-frame overlays (DUAL chip + per-lane PAN dot). Caching
-  // the hero art behind a layer made those overlays painful to keep in sync,
-  // and the procedural fractal is cheap enough to redraw each frame, so the
-  // hero now draws directly. This test no longer pins that specific cache.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-  const std::string pedalCard = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
-  // mIconLayers lives in VoLumAmpListControl which moved to VoLumAmpList.h on
-  // the 1.0 hygiene split.
-  const std::string ampList = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasArt.h");
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
   const std::string coreControls = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
 
-  RequireContains(triptych, "if (!g.CheckLayer(motifLayer)");
-  RequireContains(
-    pedalCard, "if (!g.CheckLayer(mArtLayer) || mCachedBypassed != bypassed || mCachedVariant != variant)");
-  RequireContains(ampList, "if (!g.CheckLayer(mIconLayers[i]))");
-  RequireDoesNotContain(triptych, "|| g.CheckLayer(");
-  RequireDoesNotContain(pedalCard, "|| g.CheckLayer(");
-  RequireDoesNotContain(ampList, "|| g.CheckLayer(");
+  RequireContains(map, "if (!g.CheckLayer(layer))");
+  RequireContains(section, "if (!g.CheckLayer(mArtLayer))");
+  RequireDoesNotContain(map, "|| g.CheckLayer(");
+  RequireDoesNotContain(section, "|| g.CheckLayer(");
   RequireDoesNotContain(coreControls, "|| g.CheckLayer(");
 }
 
-TEST_CASE("Amp-list scrollbar is draggable and keeps a gutter from the labels")
+TEST_CASE("The custom map's scrollbar is draggable and keeps clear of the names")
 {
-  // Regression: the sidebar scrollbar used to be draw-only (no OnMouseDown
+  // Regression: the amp list's scrollbar used to be draw-only (no OnMouseDown
   // scrollbar zone, no OnMouseDrag), so it could not be grabbed, and rows ran
-  // right up to the bar. Pin the drag handler + the gutter so neither silently
-  // regresses.
-  const std::string ampList = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
-  RequireContains(ampList, "void OnMouseDrag(");
-  RequireContains(ampList, "mDraggingScrollbar = true;");
-  RequireContains(ampList, "kScrollGutter");
+  // right up to the bar.
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  RequireContains(map, "void OnMouseDrag(");
+  RequireContains(map, "mDrag = Drag::Scrollbar;");
+  RequireContains(map, "mRECT.R - half - (custom ? 12.f : 2.f)");
 }
 
-TEST_CASE("Cached thumbnails blit scale-invariant and invalidate on rescale (Q1)")
+TEST_CASE("Cached star art blits scale-invariant and invalidates on rescale (Q1)")
 {
-  // Regression B3: cached row/hero art layers must blit through DrawFittedLayer
+  // Regression B3: cached art layers must blit through DrawFittedLayer
   // (logical bounds, scale-invariant) NOT DrawFittedBitmap (pixel-width
   // denominator -> art rendered at the old resolution after a window resize),
   // and OnRescale() must null the cached layers so they re-render crisp at the
   // new backing scale. This exact invariant regressed once during 1.2.0, so it
   // is pinned with teeth before any refactor pass.
-  const std::string ampList = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpList.h");
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  const std::string art = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasArt.h");
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
 
-  // Scale-invariant blits for the cached sidebar thumbnails + custom art.
-  RequireContains(ampList, "g.DrawFittedLayer(mIconLayers[i], iconArea, nullptr);");
-  RequireContains(ampList, "g.DrawFittedLayer(mCustomArtLayers[art], iconArea, nullptr);");
-  // The cached row thumbnails must never be blitted with DrawFittedBitmap.
-  RequireDoesNotContain(ampList, "DrawFittedBitmap(mIconLayers");
-  RequireDoesNotContain(ampList, "DrawFittedBitmap(mCustomArtLayers");
+  RequireContains(map, "g.DrawFittedLayer(");
+  RequireContains(section, "g.DrawFittedLayer(mArtLayer, art, nullptr);");
+  RequireDoesNotContain(map, "DrawFittedBitmap(");
+  RequireDoesNotContain(section, "DrawFittedBitmap(");
 
-  // OnRescale invalidation in the sidebar list...
-  RequireContains(ampList, "void OnRescale() override");
-  RequireContains(ampList, "for (auto& l : mIconLayers)");
-  RequireContains(ampList, "for (auto& l : mCustomArtLayers)");
-  // ...and in the hero (mono + dual MAIN/SUPPORT art layers).
-  RequireContains(hero, "void OnRescale() override");
-  RequireContains(hero, "mMonoArtLayer = nullptr;");
-  RequireContains(hero, "mMainArtLayer = nullptr;");
-  RequireContains(hero, "mSupportArtLayer = nullptr;");
+  RequireContains(map, "void OnRescale() override { mArt.Drop(); }");
+  RequireContains(art, "for (auto& layer : mSky)");
+  RequireContains(art, "for (auto& set : mFactory)");
+  RequireContains(art, "for (auto& set : mCustom)");
+  RequireContains(section, "void OnRescale() override { mArtLayer = nullptr; }");
 }
 
 TEST_CASE("Custom overlay hover highlight is wired through mHoverAction (Q1/B12)")
@@ -1857,8 +1797,11 @@ TEST_CASE("Mode pickers route selection through the shared DrawVoLumSelection he
   RequireContains(colors, "void DrawVoLumSelection(");
   RequireContains(colors, "AmberPicker");
 
-  // Both amber mode controls route through it (picker = square, pill = rounded).
-  RequireContains(core, "DrawVoLumSelection(g, itemArea, isSelected, static_cast<int>(i) == mHovered,");
+  // The amber picker, the channel buttons and the map's buttons all route through it.
+  const std::string lens = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAtlasMap.h");
+  RequireContains(lens, "DrawVoLumSelection(g, r, on, hot, VoLumSelectionStyle::Brass, 3.f, 0.f);");
+  RequireContains(map, "DrawVoLumSelection(g, r, on, hot, VoLumSelectionStyle::Brass, 3.f, 0.f);");
   RequireContains(core, "DrawVoLumSelection(g, itemArea, isSelected, i == mHovered, VoLumSelectionStyle::AmberPicker,");
   // And neither hand-rolls the amber fill any more.
   RequireDoesNotContain(core, "g.FillRect(VoLumColors::AMBER, itemArea.GetPadded(-1.f));");
@@ -1896,126 +1839,36 @@ TEST_CASE("VST3/AU reopen routes the chunk's custom amp + preset through the def
   RequireContains(plugin, "mVolumLastRecalledPlaySlot = idTail.lastPlaySlot;");
 }
 
-TEST_CASE("AMP rotated spine is drawn directly, not cached behind a layer")
+TEST_CASE("A power pill on a closed section changes the same control as the open section's switch")
 {
-  // Wrapping the rotated DrawText in StartLayer/EndLayer/DrawLayer caused
-  // intermittently-empty spine bitmaps on some hover transitions (the layer
-  // would draw with no glyphs visible while the header still rendered fine).
-  // The rotated text is a single glyph-run draw - cheap enough that caching
-  // is not needed, especially since the auto-shrink font size is already
-  // cached via _ResolveSpineFontSize. Locking this in place prevents a
-  // future "perf optimisation" from resurrecting the regression.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  // The pill used to notify only the host, so the switch in the opened pedal kept its
+  // stale value. It now goes through the control bound to the parameter, inside a host
+  // edit gesture, which refreshes every peer.
+  const std::string source = ReadPluginSource();
+  const std::string body = MemberFnUntilNext(source, "void NeuralAmpModeler::_VolumSetFromLine(");
 
-  RequireContains(triptych, "g.DrawText(spineText, name, spineR);");
-  RequireDoesNotContain(triptych, "mAmpSpineLayer");
-}
-
-TEST_CASE("Mini-pill toggle propagates the new value to peer controls bound to the same param")
-{
-  // _ToggleParam pushes the new value via SendParameterValueFromUI, but that
-  // only notifies the host. Peer controls (e.g. the on/off switch in the
-  // expanded POST view's knob row) keep their stale cached value unless we
-  // explicitly call SetValueFromDelegate on them. Lock the peer refresh in
-  // place so a future cleanup does not drop it and resurrect the bug where
-  // toggling Reverb from AMP view leaves the POST switch visually OFF.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-
-  RequireContains(triptych, "void _ToggleParam(int paramIdx)");
-  RequireContains(triptych, "gfx->ForControlWithParam(paramIdx,");
-  RequireContains(triptych, "pControl->SetValueFromDelegate(normalized, v);");
-}
-
-TEST_CASE("Collapsed AMP strip hover is gated on the visible block, not the strip rect")
-{
-  // mAmpRect is the full 70 W x 196 H strip rect (used for click hit-testing
-  // so clicks near the block still register). mAmpBlockRect is the visible
-  // 70 W x 180 H block; the hover lift only fires when the cursor is over
-  // the block so empty whitespace above/below does not light up.
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
-
-  RequireContains(triptych, "mAmpBlockRect = block;");
-  RequireContains(triptych, "&& mAmpBlockRect.W() > 0");
-  RequireContains(triptych, "&& mAmpBlockRect.Contains(x, y);");
-}
-
-TEST_CASE("Triptych shared layout keeps PRE AMP POST geometry aligned")
-{
-  const auto triptych = volum::triptych_layout::BoundsForCenter(450.f, 100.f);
-  CHECK(triptych.L == doctest::Approx(107.f));
-  CHECK(triptych.R == doctest::Approx(793.f));
-  CHECK(triptych.H() == doctest::Approx(volum::triptych_layout::kTriptychH));
-
-  const auto ampFrames = volum::triptych_layout::ComputeFrames(triptych, EVoLumSection::AMP);
-  CHECK(ampFrames.pre.L == doctest::Approx(107.f));
-  CHECK(ampFrames.pre.R == doctest::Approx(223.f));
-  CHECK(ampFrames.amp.L == doctest::Approx(233.f));
-  CHECK(ampFrames.amp.R == doctest::Approx(667.f));
-  CHECK(ampFrames.post.L == doctest::Approx(677.f));
-  CHECK(ampFrames.post.R == doctest::Approx(793.f));
-
-  const auto postFrames = volum::triptych_layout::ComputeFrames(triptych, EVoLumSection::POST);
-  CHECK(postFrames.pre.L == doctest::Approx(107.f));
-  CHECK(postFrames.amp.L == doctest::Approx(233.f));
-  CHECK(postFrames.amp.R == doctest::Approx(303.f));
-  CHECK(postFrames.post.L == doctest::Approx(313.f));
-  CHECK(postFrames.post.R == doctest::Approx(793.f));
-}
-
-TEST_CASE("Triptych shared layout keeps expanded pedal card geometry aligned")
-{
-  const auto triptych = volum::triptych_layout::BoundsForCenter(450.f, 100.f);
-  const auto preFrames = volum::triptych_layout::ComputeFrames(triptych, EVoLumSection::PRE);
-  const auto preCards = volum::triptych_layout::ComputePreCards(preFrames.pre);
-
-  CHECK(preCards.pitch.L == doctest::Approx(121.f));
-  CHECK(preCards.pitch.R == doctest::Approx(208.74f));
-  CHECK(preCards.comp.L == doctest::Approx(216.74f));
-  CHECK(preCards.comp.R == doctest::Approx(304.48f));
-  CHECK(preCards.nam1.L == doctest::Approx(312.48f));
-  CHECK(preCards.nam2.R == doctest::Approx(573.f));
-  CHECK(preCards.connector1.L == doctest::Approx(preCards.pitch.R));
-  CHECK(preCards.connector1.R == doctest::Approx(preCards.comp.L));
-  CHECK(preCards.connector2.L == doctest::Approx(preCards.comp.R));
-  CHECK(preCards.connector2.R == doctest::Approx(preCards.nam1.L));
-  CHECK(preCards.connector3.L == doctest::Approx(preCards.nam1.R));
-  CHECK(preCards.connector3.R == doctest::Approx(preCards.nam2.L));
-
-  const auto postFrames = volum::triptych_layout::ComputeFrames(triptych, EVoLumSection::POST);
-  const auto postCards = volum::triptych_layout::ComputePostCards(postFrames.post);
-  // Four POST cards in bus order (Chorus -> Delay -> Reverb -> Tremolo). The span
-  // is unchanged from the 3-card layout: only the per-card width shrank.
-  CHECK(postCards.chorus.L == doctest::Approx(327.f));
-  CHECK(postCards.chorus.R == doctest::Approx(432.5f));
-  CHECK(postCards.delay.L == doctest::Approx(442.5f));
-  CHECK(postCards.delay.R == doctest::Approx(548.f));
-  CHECK(postCards.reverb.L == doctest::Approx(558.f));
-  CHECK(postCards.reverb.R == doctest::Approx(663.5f));
-  CHECK(postCards.tremolo.L == doctest::Approx(673.5f));
-  CHECK(postCards.tremolo.R == doctest::Approx(779.f));
-  CHECK(postCards.connector1.L == doctest::Approx(postCards.chorus.R));
-  CHECK(postCards.connector1.R == doctest::Approx(postCards.delay.L));
-  CHECK(postCards.connector2.L == doctest::Approx(postCards.delay.R));
-  CHECK(postCards.connector2.R == doctest::Approx(postCards.reverb.L));
-  CHECK(postCards.connector3.L == doctest::Approx(postCards.reverb.R));
-  CHECK(postCards.connector3.R == doctest::Approx(postCards.tremolo.L));
+  const auto begin = body.find("BeginInformHostOfParamChangeFromUI(");
+  const auto set = body.find("SetValueFromUserInput(");
+  const auto end = body.find("EndInformHostOfParamChangeFromUI(");
+  REQUIRE(begin != std::string::npos);
+  REQUIRE(set != std::string::npos);
+  REQUIRE(end != std::string::npos);
+  CHECK(begin < set);
+  CHECK(set < end);
+  RequireContains(source, "_VolumSetFromLine(param, GetParam(param)->Bool() ? 0.0 : 1.0);");
 }
 
 TEST_CASE("PRE/POST lock UI and settings helpers are wired")
 {
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  const std::string line = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineView.h");
   const std::string settings = ReadPluginSource();
 
-  RequireContains(triptych, "_DrawLockIcon");
-  RequireContains(triptych, "_DrawStoreToAmpIcon");
-  RequireContains(triptych, "arrowStroke");
-  RequireContains(triptych, "PathStroke");
-  RequireContains(triptych, "PathCubicBezierTo");
-  RequireContains(triptych, "_MeasureHeaderLabelWidth");
-  RequireContains(triptych, "mHeaderTooltip");
-  RequireContains(triptych, "_VolumSetPreLocked");
-  RequireContains(triptych, "mPreLockRect");
-  RequireContains(triptych, "mPreStoreRect");
+  RequireContains(line, "volum::glyph::DrawLock(");
+  RequireContains(line, "volum::glyph::DrawStore(");
+  RequireContains(line, "mView->hooks.toggleLock(mPost);");
+  RequireContains(line, "mView->hooks.store(mPost);");
+  RequireContains(settings, "_VolumSetPreLocked(!_VolumIsPreLocked());");
+  RequireContains(settings, "_VolumSetPostLocked(!_VolumIsPostLocked());");
   RequireContains(settings, "_VolumSavePreToSlot");
   RequireContains(settings, "_VolumSavePostToSlot");
   RequireContains(settings, "_VolumRestorePreFromSlot");
@@ -2092,7 +1945,7 @@ TEST_CASE("Deleting content that is playing moves the sounding rig, not just the
   RequireContains(source, "void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)");
   RequireContains(source, "if (snapshotOutgoing)");
   RequireContains(source, "_VolumSelectFactoryAmp(mVolumAmpIdx, /*snapshotOutgoing=*/false);");
-  RequireContains(source, "[this](int ampIdx) { _VolumSelectFactoryAmp(ampIdx); }");
+  RequireContains(MemberFnUntilNext(source, "void NeuralAmpModeler::_VolumPickStar("), "_VolumSelectFactoryAmp(star);");
 
   // The IR teardown is deferred so the lane does not expose a burst of raw,
   // cab-less amp while the baked-cab capture loads (VoLumDspStaging.h).
@@ -2118,19 +1971,49 @@ TEST_CASE("IR staging passes the UTF-8 path into ImpulseResponse")
   RequireDoesNotContain(source, "irPathU8.string()");
 }
 
-TEST_CASE("PRE/POST lock header layout keeps store icon gated and amp-facing")
+TEST_CASE("The card of a closed section cuts its summary line instead of running past its edge")
 {
-  const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
+  const std::string line = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumSignalLine.h");
+  CHECK(line.find("FitTextToWidth(g, line, kind.c_str(), right - l)") != std::string::npos);
+  CHECK(line.find("FitTextToWidth(g, title, name.c_str(), right - l - 34.f)") != std::string::npos);
+}
+TEST_CASE("Every way of choosing an amp in BUILD ends in one rule, and KEEP PEDALS completes both locks")
+{
+  const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");
+  const auto pick = map.find("void NeuralAmpModeler::_VolumPickStar(int star)");
+  const auto focus = map.find("void NeuralAmpModeler::_VolumFocusAmpLane(bool support)");
+  REQUIRE(pick != std::string::npos);
+  REQUIRE(focus > pick);
+  const std::string body = map.substr(pick, focus - pick);
+  CHECK(body.find("_VolumSetSupportCustom(star - kCustomBase)") != std::string::npos);
+  CHECK(body.find("_VolumSetSupportAmp(star)") != std::string::npos);
+  CHECK(body.find("_VolumSelectCustomAmp(star - kCustomBase)") != std::string::npos);
+  CHECK(body.find("_VolumSelectFactoryAmp(star)") != std::string::npos);
+  CHECK(body.find("mVolumPickSupportNext = false;") != std::string::npos); // one star, not the next ones too
+  CHECK(map.find("hooks.pick = [this](int star) { _VolumPickStar(star); };") != std::string::npos);
 
-  RequireContains(triptych, "const float storeW = (locked && dirty) ? iconSize : 0.f;");
-  RequireContains(triptych, "const float groupRight = showChevron ? outChevron.L - 3.f : header.R - 2.f;");
-  RequireContains(triptych, "float x = groupRight - groupW;");
-  RequireContains(triptych, "if (!isPre && storeW > 0.f)");
-  RequireContains(triptych, "if (isPre && storeW > 0.f)");
-  RequireContains(triptych, "Unlock PRE (restore this amp's saved scene)");
-  RequireContains(triptych, "Unlock POST (restore this amp's saved scene)");
-  RequireContains(triptych, "Store PRE to ");
-  RequireContains(triptych, "Store POST to ");
+  const auto keep = map.find("void NeuralAmpModeler::_VolumToggleKeepPedals()");
+  REQUIRE(keep != std::string::npos);
+  const std::string keepBody = map.substr(keep, 300);
+  CHECK(keepBody.find("const bool keep = !(mVolumPreLocked && mVolumPostLocked);") != std::string::npos);
+  CHECK(keepBody.find("_VolumSetPreLocked(keep);") != std::string::npos);
+  CHECK(keepBody.find("_VolumSetPostLocked(keep);") != std::string::npos);
+}
+TEST_CASE("The store arrow is there only while a locked block differs from the amp's own")
+{
+  using namespace volum::line;
+  const std::string source = ReadPluginSource();
+  const std::string line = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineView.h");
+
+  RequireContains(source, "mVolumPreLocked && mVolumPreLockUiDirty");
+  RequireContains(source, "mVolumPostLocked && mVolumPostLockUiDirty");
+  RequireContains(line, "Unlock to go back to this amp's own PRE");
+  RequireContains(line, "Unlock to go back to this amp's own POST");
+  for (const bool post : {false, true})
+  {
+    CHECK(BracketFor(SectionBoxes(Amp), post, false).store.W() == 0.f);
+    CHECK(BracketFor(SectionBoxes(Amp), post, true).store.W() > 0.f);
+  }
 }
 
 TEST_CASE("A chunk truncated inside the per-amp tail leaves every scene alone")
@@ -2316,7 +2199,7 @@ TEST_CASE("Custom SUPPORT cab/channel + IR-direct gate + amp-name helper are wir
   // B/C: a single helper names the MAIN amp (custom or factory) for the spine,
   // sub-row, and preset-manage subtitle.
   RequireContains(source, "const char* NeuralAmpModeler::_VolumMainAmpDisplayName() const");
-  RequireContains(source, "_VolumMainAmpDisplayName(),"); // triptych SetState
+  RequireContains(source, "_VolumStarOfLane(false)"); // the map's MAIN star, custom or factory
   RequireContains(source, "pPlugin->_VolumMainAmpDisplayName());"); // manage-presets subtitle
 
   // D: a custom IR needs a DIRECT capture; the row greys out and selection is
@@ -2777,14 +2660,8 @@ TEST_CASE("Clamping focus off an empty SUPPORT lane re-derives the row it invali
   RequireContains(body, "volum::dualamp::ApplyFocusCommit(");
   RequireContains(body, "_VolumApplyFocusedLaneCabs();");
 
-  // The hero must not re-derive the protocol locally; that divergence is the bug.
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
-  RequireContains(hero, "volum::dualamp::DecideHeroClick(state, hitDualChip, hitSupportHalf)");
-  // Both platforms deliver the second click of a fast double-click as
-  // OnMouseDblClick, so a two-click protocol is unreachable without the replay.
-  RequireContains(HeroDblClickBody(hero), "if (mSecondPress.Take())");
-  RequireContains(HeroDblClickBody(hero), "OnMouseDown(x, y, mod);");
-
+  // The amp section must not re-derive the protocol locally; that divergence is the bug.
+  RequireContains(source, "volum::dualamp::DecideHeroClick(state, dualChip, supportHalf)");
   // A lane whose amp the library no longer contains is not a lane either: a custom
   // support amp deleted from another instance left a stale index behind.
   RequireContains(source, "mVolumCustomSupportIdx < static_cast<int>(volum::custom::MockCustomAmps().size())");
@@ -3162,18 +3039,29 @@ TEST_CASE("Custom lane routing commits with the editor closed")
   RequireContains(apply.substr(commit), "mVolumNeedsLoad.store(true);");
 }
 
-TEST_CASE("Hero lane clicks ask the shared Dual Amp click protocol")
+TEST_CASE("Clicks on the amp section's lanes ask the shared Dual Amp click protocol")
 {
   // The protocol itself, including the empty-lane behaviour that #29 was about,
-  // is covered in test_volum_dual_amp_input.cpp. This only pins that the control
-  // asks: a correct protocol nobody calls is how that bug shipped.
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
-  RequireContains(hero, "volum::dualamp::DecideHeroClick(state, hitDualChip, hitSupportHalf)");
-  // Its own double-click replays as the second click of the protocol; a
-  // double-click whose first press closed a dropdown does not.
-  RequireContains(HeroDblClickBody(hero), "if (mSecondPress.Take())");
-  RequireContains(HeroDblClickBody(hero), "OnMouseDown(x, y, mod);");
-  RequireDoesNotContain(hero, "mDblAsSingleClick = true;");
+  // is covered in test_volum_dual_amp_input.cpp. This only pins that the plugin
+  // asks and carries out every answer: a correct protocol nobody calls is how that
+  // bug shipped.
+  const std::string source = ReadPluginSource();
+  const std::string body = MemberFnUntilNext(source, "void NeuralAmpModeler::_VolumClickAmpLane(");
+  RequireContains(body, "volum::dualamp::DecideHeroClick(state, dualChip, supportHalf)");
+  for (const char* action : {"ToggleDual", "FocusMain", "FocusSupport", "OpenPicker", "DismissPicker"})
+    RequireContains(body, (std::string("ClickAction::") + action + ":").c_str());
+
+  // Both platforms deliver the second click of a fast double-click as OnMouseDblClick,
+  // so a two-click protocol is unreachable without the replay. A double-click whose
+  // first press closed a dropdown does not replay.
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
+  const auto dbl = section.find("void OnMouseDblClick(");
+  REQUIRE(dbl != std::string::npos);
+  const std::string replay = section.substr(dbl, section.find("\n  }", dbl) - dbl);
+  RequireContains(replay, "if (!mSecondPress.Take())");
+  RequireContains(replay, "OnMouseDown(x, y, mod);");
+  RequireContains(section, "mView->hooks.ampClick(false, true, ");
+  RequireContains(section, "mView->hooks.ampClick(true, false, ");
 }
 
 TEST_CASE("Polarity writes the active scene, not the parked factory slot")
@@ -3296,7 +3184,7 @@ TEST_CASE("tier2b a missing IR id is cleared on the scene that recalled it")
 
 TEST_CASE("tier2b sidebar delete tells the user when the library write fails")
 {
-  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
+  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");
   const auto fail = build.find("if (volum::custom::Store().TakeWriteFailure())");
   REQUIRE(fail != std::string::npos);
   const std::string branch = build.substr(fail, 700);
@@ -3358,11 +3246,11 @@ TEST_CASE("tier2c a plugin import preview names the MIDI map replace")
   RequireContains(body, "\"MIDI slots\"");
 }
 
-TEST_CASE("F-89 a committed Pack import rebuilds the sidebar's custom-amp rows and the hero")
+TEST_CASE("F-89 a committed Pack import rebuilds the map's custom amps")
 {
-  // The sidebar list and the hero keep their own copy of each custom amp's name and
-  // art. An import that replaces an amp under the same id changes neither the id nor
-  // the row index, so nothing else rebuilds them: the old name and art stayed.
+  // The map keeps its own copy of each custom amp's name and art. An import that
+  // replaces an amp under the same id changes neither the id nor the index, so nothing
+  // else rebuilds them: the old name and art stayed.
   const std::string actions = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPackActions.inc.cpp");
   const auto start = actions.find("volum::pack::ApplyPack(store, pack, verb");
   REQUIRE(start != std::string::npos);
@@ -3378,9 +3266,10 @@ TEST_CASE("F-89 a committed Pack import rebuilds the sidebar's custom-amp rows a
   const auto helper = actions.find("void NeuralAmpModeler::_VolumRefreshCustomAmpSidebar()");
   REQUIRE(helper != std::string::npos);
   const std::string helperBody = actions.substr(helper, 1800);
-  RequireContains(helperBody, "SetCustomAmps(names, volum::custom::MockCustomAmpArts())");
-  RequireContains(helperBody, "SetCustomArt(true, volum::custom::CustomAmpArt(main))");
-  RequireContains(helperBody, "hero->SetName(");
+  RequireContains(helperBody, "GetControlWithTag(kCtrlTagVoLumAtlasMap)");
+  RequireContains(helperBody, "SetCustomAmps(");
+  RequireContains(helperBody, "volum::custom::MockCustomAmps(), volum::custom::MockCustomAmpArts()");
+  RequireContains(helperBody, "_VolumRefreshBuildView();");
 }
 TEST_CASE("F-31 applying a scene heals a custom SUPPORT partner that is gone before the Dual params are set")
 {
@@ -3577,21 +3466,22 @@ TEST_CASE("tier2f post lock chrome includes chorus and tremolo")
   RequireContains(body, "kDelayDivision");
 }
 
-TEST_CASE("tier2f the expanded pedal LED toggles bypass")
+TEST_CASE("tier2f the power pill of a closed section toggles bypass without opening it")
 {
-  const std::string card = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
-  const auto down = card.find("void OnMouseDown(");
-  REQUIRE(down != std::string::npos);
-  const std::string body = card.substr(down, 500);
-  RequireContains(body, "ledRect.Contains(x, y)");
-  RequireContains(body, "mCallback(this, true)");
-  const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  const auto click = layout.find("auto onPedalClick");
-  REQUIRE(click != std::string::npos);
-  const std::string handler = layout.substr(click, 900);
-  RequireContains(handler, "if (isBypassClick)");
-  RequireContains(handler, "kChorusActive");
-  RequireDoesNotContain(handler.substr(0, 80), "(void)isBypassClick");
+  using namespace volum::line;
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
+  const auto power = section.find("case Spot::Power:");
+  REQUIRE(power != std::string::npos);
+  const std::string body = section.substr(power, section.find("break;", power) - power);
+  RequireContains(body, "mView->hooks.togglePower(mSection);");
+  RequireDoesNotContain(body, "Open();");
+  const auto boxes = SectionBoxes(Amp);
+  for (const Section s : {Pitch, Comp, Nam1, Nam2, Chorus, Delay, Reverb, Trem})
+  {
+    CHECK(SwitchesFor(s).active >= 0);
+    // The pill keeps clear of the mode label, so one press can only mean one thing.
+    CHECK(ClosedPower(boxes[s]).B <= ClosedMode(boxes[s]).T);
+  }
 }
 
 TEST_CASE("tier2f MAIN cab fallback does not paint the row while SUPPORT is focused")
@@ -3664,16 +3554,6 @@ TEST_CASE("F-76 SUPPORT IR fallback lands on a real cab and is shared with recon
   // The sibling-delete reconcile uses the same fallback, not its own copy.
   RequireContains(rig, "_VolumFallbackSupportToAvailableCab(/*deferToCabSwap=*/true);");
 }
-TEST_CASE("tier2f the hero name stops before the PAN knob")
-{
-  const std::string hero = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumHero.h");
-  const auto lane = hero.find("void DrawLane(");
-  REQUIRE(lane != std::string::npos);
-  const std::string body = hero.substr(lane, 4000);
-  RequireContains(body, "titleStrip.R - kPanKnobSize");
-  RequireContains(body, "nameR.W() - 6.f");
-}
-
 TEST_CASE("tier2f SUPPORT identity follows the custom amp id")
 {
   const std::string menus = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumAmpMenus.inc.cpp");
@@ -3896,30 +3776,33 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"NeuralAmpModelerControls.h", "NAMCircleButtonControl", DblDecision::Repeats},
     {"NeuralAmpModelerControls.h", "NAMKnobControl", DblDecision::KnobResets},
     {"NeuralAmpModelerControls.h", "NAMSwitchControl", DblDecision::RepeatsParam},
-    {"NeuralAmpModelerControls.h", "VoLumPowerSwitchControl", DblDecision::RepeatsParam},
     {"NeuralAmpModelerControls.h", "OutputModeControl", DblDecision::StockSwitch},
     {"NeuralAmpModelerControls.h", "VoLumLiteModeSwitchControl", DblDecision::Repeats},
-    {"VoLumAmpList.h", "VoLumAmpListControl", DblDecision::Repeats},
+    // Tabs and the lock repeat; stars do not, the first press already moved the sky.
+    {"VoLumAtlasMap.h", "VoLumAtlasMapControl", DblDecision::OwnDblClickGated},
     {"VoLumConfirmDialog.h", "VoLumConfirmDialogControl", DblDecision::Drops},
     {"VoLumCoreControls.h", "VoLumKnobSelectionClearControl", DblDecision::Drops},
-    {"VoLumCoreControls.h", "VoLumModePickerControl", DblDecision::RepeatsParam},
     {"VoLumCoreControls.h", "VoLumSubModePillControl", DblDecision::RepeatsParam},
     {"VoLumCustomOverlay.h", "VoLumCustomOverlayControl", DblDecision::OwnDblClick},
     {"VoLumExactEntry.h", "VoLumExactEntryControl", DblDecision::Repeats},
-    // Repeats keeps the Dual Amp two-click protocol reachable; see the Hero lane test.
-    {"VoLumHero.h", "VoLumHeroImageControl", DblDecision::Repeats},
-    {"VoLumHero.h", "VoLumSupportPolarityControl", DblDecision::Repeats},
     {"VoLumKeyboardNav.h", "VoLumChannelStepControl", DblDecision::Repeats},
+    {"VoLumLensControls.h", "VoLumLensSwitchControl", DblDecision::RepeatsParam},
+    {"VoLumLensControls.h", "VoLumChannelButtonsControl", DblDecision::Repeats},
+    {"VoLumLensControls.h", "VoLumDivisionRowControl", DblDecision::Repeats},
+    {"VoLumLensControls.h", "VoLumSupportPolarityControl", DblDecision::Repeats},
+    // Replaying keeps the Dual Amp two-click protocol reachable; a dot resets instead.
+    {"VoLumLineSection.h", "VoLumLineSectionControl", DblDecision::OwnDblClickGated},
+    {"VoLumLineView.h", "VoLumLineBracketControl", DblDecision::Repeats},
     {"VoLumListMenu.h", "VoLumListMenuControl", DblDecision::Drops},
     {"VoLumMasterFaderControl.h", "VoLumMasterFaderControl", DblDecision::OwnDblClickGated},
     {"VoLumMidiFootswitch.h", "VoLumMidiFootswitchControl", DblDecision::OwnDblClick},
     {"VoLumNameDialog.h", "VoLumNameDialogControl", DblDecision::OwnDblClickGated},
     {"VoLumPackOverlay.h", "VoLumPackOverlayControl", DblDecision::Repeats},
-    {"VoLumPedalCardControl.h", "VoLumPedalCardControl", DblDecision::Repeats},
     {"VoLumPlaySurface.h", "VoLumBuildTipControl", DblDecision::Drops},
     {"VoLumPlaySurface.h", "VoLumModeToggleControl", DblDecision::Drops},
     {"VoLumPlaySurface.h", "VoLumPlaySurfaceControl", DblDecision::Repeats},
     {"VoLumPresetBar.h", "VoLumPresetBarControl", DblDecision::Repeats},
+    {"VoLumPresetBar.h", "VoLumPresetSaveControl", DblDecision::Drops},
     {"VoLumSettingsOverlay.h", "VoLumSettingsBackdropControl", DblDecision::Drops},
     {"VoLumSettingsOverlay.h", "VoLumUpdateNoticeControl", DblDecision::Drops},
     {"VoLumSettingsOverlay.h", "VoLumSettingsCheckboxControl", DblDecision::Repeats},
@@ -3932,7 +3815,6 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"VoLumSettingsTabs.h", "VoLumMidiChannelControl", DblDecision::Repeats},
     {"VoLumSettingsTabs.h", "VoLumMidiRecallCcControl", DblDecision::Repeats},
     {"VoLumSpeakerRow.h", "VoLumSpeakerRowControl", DblDecision::Repeats},
-    {"VoLumTriptych.h", "VoLumTriptychControl", DblDecision::Repeats},
     {"VoLumTriptychMenus.h", "VoLumPreCaptureMenuControl", DblDecision::Drops},
     {"VoLumTunerMetronomeOverlay.h", "VoLumTunerControl", DblDecision::Drops},
     {"VoLumTunerMetronomeOverlay.h", "VoLumMetronomeControl", DblDecision::Repeats},
@@ -4113,9 +3995,12 @@ TEST_CASE("Knobs keep double-click = reset to default")
   REQUIRE(reset != std::string::npos);
   RequireContains(ivknob.substr(reset, 200), "SetValueToDefault(");
 
-  const std::string plugin = ReadText(RepoRoot() / "NeuralAmpModeler" / "NeuralAmpModeler.cpp");
-  RequireContains(plugin, "class VoLumPanKnobControl : public NAMKnobControl");
-  RequireContains(plugin, "class VoLumDialKnobControl : public NAMKnobControl");
+  // BUILD's rails, rows and pan chips inherit it, and a dot in a picture resets through them.
+  const std::string lensFile = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLensControls.h");
+  RequireContains(lensFile, "class VoLumLensKnob : public NAMKnobControl");
+  RequireDoesNotContain(TopLevelClassBody(lensFile, "VoLumLensKnob"), "OnMouseDblClick");
+  const std::string section = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLineSection.h");
+  RequireContains(section, "knob->SetValueToDefault();");
 }
 
 TEST_CASE("footer SetStatus and mode toggle skip idle dirty when unchanged")

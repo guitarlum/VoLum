@@ -2,11 +2,7 @@
 
 // VoLum per-effect motif drawing.
 //
-// One inline helper, DrawEffectMotif(), shared between the expanded
-// triptych Quiet slots and the focused pedal cards (VoLumPedalCardControl).
-// Lives in its own header so VoLumTriptych.h stays focused on the
-// VoLumTriptychControl class. Extracted from VoLumTriptych.h on the
-// 1.0-bugs-hygiene branch (file-size hygiene split).
+// One inline helper, DrawEffectMotif(): the picture of each effect on PLAY's stomps.
 
 #include "VoLumTriptychState.h"
 #include "VoLumFractalArt.h" // volumart:: atmosphere helpers (bloom/dust/glow/mix) for the 1.2.0 motif glow-up

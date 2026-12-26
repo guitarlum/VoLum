@@ -1,11 +1,9 @@
 #pragma once
 
-// VoLum inline exact-value entry + numeric param display.
+// VoLum inline exact-value entry.
 //
 // - VoLumExactEntryControl: small text-entry overlay anchored next to the
 //   focused knob; lets the user type an exact value instead of dragging.
-// - VoLumParamValueControl: read-only formatted-value label that mirrors the
-//   knob position (replaces the IPlug2 default tooltip readout).
 //
 // Extracted from VoLumCoreControls.h on the 1.0 hygiene split.
 
@@ -14,6 +12,7 @@
 #include "VoLumSecondPress.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -118,6 +117,7 @@ public:
 
   void OnTextEntryCompletion(const char* str, int /*valIdx*/) override
   {
+    mClosedAt = Clock::now();
     mEditing = false;
     Hide(true);
 
@@ -198,6 +198,10 @@ public:
 
   bool IsEditing() const { return mEditing; }
 
+  // On Linux the Enter that applies the value also reaches the window, where it means
+  // "open exact entry" for the knob still selected. That same press must not reopen it.
+  bool JustClosed() const { return Clock::now() - mClosedAt < std::chrono::milliseconds(150); }
+
   void CancelEntry()
   {
     if (auto* ui = GetUI())
@@ -263,61 +267,11 @@ private:
     }
   }
 
+  using Clock = std::chrono::steady_clock;
+
   std::string mLabel;
   std::string mRangeText;
+  Clock::time_point mClosedAt{};
   bool mEditing = false;
   volum::ui::SecondPressGate mSecondPress;
-};
-
-class VoLumParamValueControl : public IControl
-{
-public:
-  VoLumParamValueControl(const IRECT& bounds, int paramIdx, const char* suffix = "")
-  : IControl(bounds, paramIdx)
-  , mSuffix(suffix)
-  {
-    mIgnoreMouse = true;
-  }
-
-  void Draw(IGraphics& g) override
-  {
-    WDL_String str;
-    const auto* pParam = GetParam();
-    if (pParam)
-    {
-      if (std::strcmp(mSuffix, "%") == 0)
-      {
-        const double percent = pParam->Value() * 100.0;
-        if (std::fabs(percent - std::round(percent)) < 0.005)
-          str.SetFormatted(16, "%.0f%%", percent);
-        else
-          str.SetFormatted(16, "%.1f%%", percent);
-      }
-      else
-      {
-        pParam->GetDisplay(str);
-        if (mSuffix[0])
-        {
-          str.Append(" ");
-          str.Append(mSuffix);
-        }
-      }
-    }
-
-    IText text(13.5f, VoLumColors::TEXT_BRIGHT, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
-    g.DrawText(text, str.Get(), mRECT);
-  }
-
-  void SetValueFromDelegate(double value, int valIdx) override
-  {
-    IControl::SetValueFromDelegate(value, valIdx);
-    SetDirty(false);
-  }
-
-  // Lane belonging is conveyed by the knob pointer dot turning teal, not by tinting the value
-  // text. Kept as a no-op for ABI parity with prior dual-amp UX iterations.
-  void SetSupportAccent(bool /*support*/) {}
-
-private:
-  const char* mSuffix;
 };

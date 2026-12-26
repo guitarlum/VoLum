@@ -403,7 +403,7 @@ public:
   {
     // The backing pixel scale changed (window resize / DPI). Drop the cached art
     // layers so they re-render crisp instead of being blitted at the old
-    // resolution, exactly as the sidebar amp list does.
+    // resolution, exactly as BUILD's star map does.
     for (auto& layer : mFactoryArtLayers)
       layer = nullptr;
     for (auto& layer : mCustomArtLayers)
@@ -748,8 +748,7 @@ public:
     if (!RailListRect().Contains(x, y))
       return;
 
-    // Same two input shapes VoLumAmpList.h separates, because the rail is the same
-    // kind of list and jumping a whole kRowPitch per event with no animation made
+    // Two input shapes, kept apart because jumping a whole kRowPitch per event with no animation made
     // a trackpad flick teleport:
     //  - Precision touchpads stream many fractional events (|d| < 1). Map those
     //    1:1 to pixels with NO easing, or the list lags behind the finger.
@@ -790,7 +789,7 @@ private:
   // locked 900x600 mock (.scratch/release-1.3.0/play-proto/opus2, variant D), so
   // every band below is expressed relative to mRECT rather than hard-coded.
   static constexpr float kHeaderH = volum::kHeaderPlateH;
-  // BUILD sidebar column width (VoLumLayoutBuild.inc.cpp). The PLAY wordmark
+  // Left column of the header plate (VoLumLayoutBuild.inc.cpp). The PLAY wordmark
   // stays inside it so it never spills over the shared main-panel chrome.
   static constexpr float kSidebarW = 178.f;
   static constexpr float kRailW = 170.f;
@@ -843,7 +842,7 @@ private:
   }
 
   // Ease the rendered offset toward the target each frame, same catch-up rate the
-  // sidebar list uses so both lists glide identically.
+  // star map uses so both glide identically.
   void StartRailScrollAnim()
   {
     SetAnimation(

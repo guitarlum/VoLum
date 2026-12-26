@@ -1,9 +1,9 @@
 #pragma once
 
-// Pure scrollbar/gutter geometry for the sidebar amp list (VoLumAmpListControl).
+// Pure scrollbar geometry for BUILD's custom amps (VoLumAtlasMapControl).
 //
-// Extracted from VoLumAmpList.h so the math can be unit-tested without an
-// IGraphics/IControl instance (mirrors the VoLumTriptychLayout.h split). The
+// Kept apart from the control so the math can be unit-tested without an
+// IGraphics/IControl instance. The
 // control delegates to these free functions and only adds the horizontal IRECT
 // assembly + the live mScrollOffset/mDragGrabDY state.
 
@@ -14,9 +14,9 @@ namespace volum
 namespace amplist
 {
 
-inline constexpr float kScrollbarW = 6.f;   // visible bar width when scrollable
+inline constexpr float kScrollbarW = 6.f; // visible bar width when scrollable
 inline constexpr float kScrollGutter = 7.f; // empty gap between labels and bar
-inline constexpr float kMinThumbH = 18.f;   // thumb never shrinks below this
+inline constexpr float kMinThumbH = 18.f; // thumb never shrinks below this
 
 // A list is scrollable once its content overflows its visible height. The 0.5px
 // slack avoids a flickering bar when content == height within rounding error.

@@ -2132,7 +2132,7 @@ private:
                !reason.empty(), "Save this custom amp");
   }
 
-  // Diagonal pencil glyph (mirrors VoLumAmpListControl::DrawPenGlyph) for the
+  // Diagonal pencil glyph (mirrors volum::glyph::DrawPen) for the
   // editable cab-name chips.
   static void DrawPenGlyph(IGraphics& g, const IRECT& r, const IColor& col)
   {
@@ -2145,7 +2145,7 @@ private:
     g.DrawLine(col, cx - 1.f, cy + 5.f, cx - 5.f, cy + 6.f, nullptr, t);
   }
 
-  // Trash bin (mirrors VoLumAmpListControl::DrawBinGlyph).
+  // Trash bin (mirrors volum::glyph::DrawBin).
   static void DrawBinGlyph(IGraphics& g, const IRECT& r, const IColor& col)
   {
     const float cx = r.MW(), cy = r.MH();

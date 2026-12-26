@@ -38,6 +38,7 @@
 
 // VoLum: catalog, settings, tuner/metronome (upstream-equivalent file fence)
 #include "VoLumAmpeteCatalog.h"
+#include "VoLumAtlasModel.h"
 #include "VoLumPrePedalCaptures.h"
 #include "VoLumSettingsFileIO.h"
 #include "VoLumTriptychState.h"
@@ -101,37 +102,22 @@ enum ECtrlTags
   kCtrlTagCalibrateInput,
   kCtrlTagInputCalibrationLevel,
   kCtrlTagVoLumUpdateBadge,
-  kCtrlTagVoLumAmpList,
+  kCtrlTagVoLumAtlasMap,
+  kCtrlTagVoLumLineMove,
+  kCtrlTagVoLumModeMenu,
   kCtrlTagVoLumSpeakerRow,
-  kCtrlTagVoLumHeroImage,
-  kCtrlTagVoLumAmpName,
   kCtrlTagVoLumKeyboardHint,
   kCtrlTagVoLumFooter,
   kCtrlTagVoLumExactEntry,
   kCtrlTagVoLumChannelStep,
   kCtrlTagVoLumSupportChannelStep,
   kCtrlTagVoLumSupportAmpMenu,
-  kCtrlTagVoLumDualAmpRoute,
-  kCtrlTagVoLumTriptych,
-  kCtrlTagVoLumBoostCard,
-  kCtrlTagVoLumPitchCard,
-  kCtrlTagVoLumCompCard,
-  kCtrlTagVoLumPreNam1Card,
-  kCtrlTagVoLumPreNam2Card,
   kCtrlTagVoLumPreCaptureMenu,
-  kCtrlTagVoLumPreChainConnector1,
-  kCtrlTagVoLumPreChainConnector2,
-  kCtrlTagVoLumPreChainConnector3,
-  kCtrlTagVoLumChorusCard,
-  kCtrlTagVoLumDelayCard,
-  kCtrlTagVoLumReverbCard,
-  kCtrlTagVoLumTremoloCard,
-  kCtrlTagVoLumChainConnector,
-  kCtrlTagVoLumChainConnector2,
-  kCtrlTagVoLumChainConnector3,
-  kCtrlTagVoLumSubRowText,
   kCtrlTagVoLumNoiseGate,
   kCtrlTagVoLumEQ,
+  kCtrlTagVoLumSupportNoiseGate,
+  kCtrlTagVoLumSupportEQ,
+  kCtrlTagVoLumSupportPolarity,
   kCtrlTagVoLumTuner,
   kCtrlTagVoLumMetronome,
   kCtrlTagVoLumMetronomeButton,
@@ -154,8 +140,8 @@ enum ECtrlTags
 
 // Every anchored dropdown. Whatever opens, closes or checks "a dropdown" walks
 // this list; a copy that missed one left the IR menu clickable over PLAY.
-inline constexpr int kVoLumDropdownTags[] = {
-  kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu, kCtrlTagVoLumSupportAmpMenu};
+inline constexpr int kVoLumDropdownTags[] = {kCtrlTagVoLumPresetMenu, kCtrlTagVoLumIrMenu, kCtrlTagVoLumPreCaptureMenu,
+                                             kCtrlTagVoLumSupportAmpMenu, kCtrlTagVoLumModeMenu};
 
 enum EMsgTags
 {
@@ -175,6 +161,12 @@ enum EMsgTags
 // iplug::Plugin behind the host-restore layer: while a thread is inside a host state
 // restore, GetUI() and iPlug's Send*FromDelegate helpers do not reach the editor for it.
 using VolumHostBase = volum::HostRestoreDelegate<iplug::Plugin, iplug::IEditorDelegate>;
+
+class VoLumLensKnob;
+namespace volum::line
+{
+struct AmpLens;
+}
 
 class NeuralAmpModeler final : public VolumHostBase
 {
@@ -333,7 +325,7 @@ public:
   void _ClearVoLumKnobSelection();
   void _PromptVoLumKnobExactEntry(int paramIdx, const char* label);
   bool _HandleVoLumSelectedKnobKey(const iplug::IKeyPress& key);
-  std::string _GetVoLumKnobHintText(int paramIdx) const;
+  static std::string _GetVoLumKnobHintText(const char* name);
   bool _HandleVoLumKeyboardFocusKey(const iplug::IKeyPress& key);
   bool _SwitchVoLumKeyboardSection(EVoLumSection section);
   bool _CycleVoLumKeyboardTarget(int direction);
@@ -355,6 +347,28 @@ public:
   // Full one-time UI build/attach pass (the body of the constructor's layout
   // lambda); defined in VoLumLayoutBuild.inc.cpp.
   void _BuildVoLumLayout(iplug::igraphics::IGraphics* pGraphics);
+  // BUILD's star map and signal line, called from _BuildVoLumLayout; defined in
+  // VoLumNightAtlasMap / Line / Lens.inc.cpp.
+  void _BuildNightAtlas(iplug::igraphics::IGraphics* pGraphics);
+  void _AttachAtlasMap(iplug::igraphics::IGraphics* pGraphics);
+  void _AttachSignalLine(iplug::igraphics::IGraphics* pGraphics);
+  void _AttachLens(iplug::igraphics::IGraphics* pGraphics, std::array<VoLumLensKnob*, kNumParams>& knobs);
+  void _AttachAmpLens(iplug::igraphics::IGraphics* pGraphics);
+  void _VolumPlaceAmpLens(const volum::line::AmpLens& lens);
+  void _VolumRefreshBuildView();
+  void _VolumHideDropdowns();
+  // The amp of a lane as a star of the map: catalog index, or kCustomBase + custom index.
+  int _VolumStarOfLane(bool support);
+  void _VolumPickStar(int star);
+  bool _VolumPickingSupport();
+  void _VolumFocusAmpLane(bool support);
+  void _VolumClickAmpLane(bool dualChip, bool supportHalf, const iplug::igraphics::IRECT& anchor);
+  void _VolumToggleKeepPedals();
+  bool _VolumPreSlotEmpty(int slot);
+  void _VolumSetFromLine(int paramIdx, double normalized);
+  void _VolumSetDivision(int paramIdx, int division);
+  void _VolumShowModeMenu(int section, const iplug::igraphics::IRECT& anchor);
+  void _VolumOpenSection(int section);
   void _UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx = nullptr);
   void _ToggleVoLumTuner();
   void _ToggleVoLumMetronomePanel();
@@ -393,8 +407,8 @@ public:
   void _VolumAssignPlaySound(int slot, const volum::SoundChoice& sound);
   void _VolumClearPlaySound(int slot);
   void _VolumSwapPlaySounds(int slotA, int slotB);
-  // Select a factory amp exactly as clicking its sidebar row does (scene restore +
-  // capture reload + chrome). Shared by the sidebar, the keyboard, and the
+  // Select a factory amp exactly as clicking its star does (scene restore +
+  // capture reload + chrome). Shared by the star map, the keyboard, and the
   // delete-while-playing fallback.
   // snapshotOutgoing=false skips folding the live knobs into the outgoing lane's
   // slot; the delete path uses it, because the amp those knobs belong to is gone.
@@ -420,8 +434,8 @@ public:
   // an id this instance is still playing has disappeared from the library. Called
   // on the next moment this instance needs that id.
   void _VolumRepairRigForMissingContent();
-  // Rebuild the sidebar's custom-amp rows (name, art) and the focused custom amp's
-  // hero from the registry, after a Pack import changed what is in it.
+  // Rebuild the star map's custom amps (name, art) from the registry, after an edit or a
+  // Pack import changed what is in it.
   void _VolumRefreshCustomAmpSidebar();
 
   // --- Pack export / import (Gear -> Settings) ---------------------------------
@@ -451,7 +465,7 @@ public:
   volum::VoLumAmpSettings& _VolumActiveScene();
   // Display name of the MAIN amp lane: the focused custom amp when one is active,
   // otherwise the factory catalog name. Single source for every place that labels
-  // the AMP box (hero, sub-row, triptych spine, preset manage subtitle).
+  // the AMP box (PLAY stage, preset manage subtitle).
   const char* _VolumMainAmpDisplayName() const;
   // True when the dual-amp SUPPORT lane currently owns the shared cab/IR controls.
   bool _VolumSupportFocused() { return GetParam(kDualAmpActive)->Bool() && mVolumDualAmpFocusedSupport; }
@@ -614,6 +628,9 @@ private:
   EVoLumSection mVolumExpandedSection = EVoLumSection::AMP;
   EVoLumEffectFocus mVolumFocusedEffect = EVoLumEffectFocus::AMP;
   bool mVolumDualAmpFocusedSupport = false;
+  // Dual Amp is on without a partner and the user asked for one: the next star is it.
+  bool mVolumPickSupportNext = false;
+  volum::atlas::MapMemory mVolumMapMemory;
   // Index of the focused custom MAIN amp (display-only), or -1 when a factory
   // amp is active. Drives the custom-aware cabinet row / channel stepper.
   int mVolumCustomMainIdx = -1;
@@ -640,14 +657,10 @@ private:
   std::array<int, 10> mVolumLastKeyboardKnobByTarget = {
     iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter,
     iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter, iplug::kNoParameter};
-  // Reverb sub-mode pill is currently shown for Oktaverb only.
-  // Delay AGE knob label and knob/value controls swap per mode (GRIT/WEAR/AGE/BLOOM) and
-  // pick up a per-mode tooltip explaining what the knob actually does in that mode.
+  // The delay AGE knob is renamed per mode (GRIT/WEAR/BLOOM) and picks up a per-mode
+  // tooltip explaining what it actually does in that mode.
   // All pointers are non-owning views into the IGraphics tree; nullptr until UI is attached.
-  class VoLumSubModePillControl* mVolumReverbSubModePill = nullptr;
-  class VoLumKnobLabelControl* mVolumDelayAgeLabel = nullptr;
-  iplug::igraphics::IControl* mVolumDelayAgeKnob = nullptr;
-  iplug::igraphics::IControl* mVolumDelayAgeValue = nullptr;
+  VoLumLensKnob* mVolumDelayAgeKnob = nullptr;
   // Tremolo tempo-sync DIVISION stepper (shown in the RATE slot when Sync is on).
   // Non-owning view; refreshed from kTremoloDivision in _UpdateVoLumLayout.
   class VoLumChannelStepControl* mVolumTremoloDivStep = nullptr;
@@ -978,6 +991,8 @@ private:
   std::atomic<bool> mShouldRemoveModel = false;
   std::atomic<bool> mShouldRemoveSupportModel = false;
   std::atomic<bool> mShouldRemovePreModel[2]{{false}, {false}};
+  // The pedal's file is gone or did not load. For BUILD to say so, nothing else reads it.
+  std::atomic<bool> mVolumPreLoadFailed[2]{{false}, {false}};
   std::atomic<bool> mShouldRemoveIR = false;
   std::atomic<bool> mShouldRemoveSupportIR = false;
   // VoLum: whether a SUPPORT amp is selected at all, owned solely by

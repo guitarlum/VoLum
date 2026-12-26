@@ -11,7 +11,7 @@
 #
 # Scenario names match the Windows harness where that scenario exists:
 #   fresh        first launch, PLAY, Factory Sound, program 0, cleared board
-#   presets      per-amp preset memory, then a PLAY Sound switch and a sidebar amp switch
+#   presets      per-amp preset memory, then a PLAY Sound switch and an amp switch on the star map
 #   pack         Everything export/open through VOLUM_PACK_SAVE_PATH / VOLUM_PACK_OPEN_PATH
 #   import       Manage > Add for IRs and pedals through VOLUM_IMPORT_OPEN_PATHS
 #   midi         Program Change and CC 102 on an ALSA virtual port (RtMidi)
@@ -655,7 +655,8 @@ PY
   id=$(wait_gfx || true)
   check "amp-switch launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 80 172 0.8
+  # Diezel's star while Soldano, the amp of SLO Crunch, is the chosen one.
+  click_at 832 100 0.8
   shot "$SESS/amp-switch.png"
   quit_app term; rc=$APP_RC
   check_eq "amp-switch launch closed" 0 "$rc"
@@ -666,7 +667,7 @@ j=json.load(open(sys.argv[1]))
 print(j.get("lastAmpIdx",""))
 PY
 )
-  check_eq "clicking sidebar amp 3 selects it" 3 "$amp"
+  check_eq "clicking the star of amp 3 selects it" 3 "$amp"
   end_session
 }
 
@@ -791,16 +792,12 @@ import_batch() {
   check "[$kind] app opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
   if [[ "$kind" == IR ]]; then
-    click_at 665 80 0.6
-    click_at 690 108 0.7
+    click_at 545 393 0.6
+    click_at 545 415 0.7
   else
-    local gfx
-    gfx=$(find_gfx || true)
-    if [[ -n "$gfx" ]]; then xdotool windowfocus "$gfx" >/dev/null 2>&1 || true; xdotool key 1; fi
-    sleep 0.4
-    click_at 455 230 0.5
-    click_at 455 230 0.6
-    click_at 490 576 0.7
+    # The capture name under NAM 1 on the signal line opens the pedal menu; Manage is its last row.
+    click_at 143 523 0.6
+    click_at 210 577 0.7
   fi
   click_at 450 175 1.2
   shot "$SESS/import-$kind.png"
@@ -1362,6 +1359,12 @@ scenario_dialog_open() {
   end_session
 }
 
+# BUILD: the CUSTOM page of the star map, then its Add amp tile.
+open_builder() {
+  click_at 111 64 0.5
+  click_at 54 118 0.8
+}
+
 scenario_dialog_import() {
   LEG=dialog-import
   echo ""
@@ -1378,8 +1381,8 @@ scenario_dialog_import() {
   check "import launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
   log_mark
-  click_at 665 80 0.6
-  click_at 690 108 0.7
+  click_at 545 393 0.6
+  click_at 545 415 0.7
   click_at 450 175 0.4
   local i n=0
   for i in $(seq 40); do
@@ -1415,8 +1418,8 @@ PY
   id=$(wait_gfx || true)
   check "cancel launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 665 80 0.6
-  click_at 690 108 0.7
+  click_at 545 393 0.6
+  click_at 545 415 0.7
   click_at 450 175 0.4
   sleep 1.5
   quit_app term >/dev/null
@@ -1445,7 +1448,7 @@ scenario_dialog_builder() {
   id=$(wait_gfx || true)
   check "builder launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 156 579 0.8
+  open_builder
   shot "$SESS/builder-empty.png"
   log_mark
   click_at 277 162 0.3
@@ -1489,7 +1492,7 @@ scenario_dialog_builder() {
   id=$(wait_gfx || true)
   check "cancel launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 156 579 0.8
+  open_builder
   shot "$SESS/builder-cancel-before.png"
   click_at 277 162 0.3
   sleep 1.2
@@ -1533,7 +1536,7 @@ scenario_custom_art() {
   id=$(wait_gfx || true)
   check "builder launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 156 579 0.8
+  open_builder
   click_at 200 121 0.6
   xdotool type --delay 20 "Spiral Amp"
   sleep 0.2
@@ -1553,7 +1556,7 @@ scenario_custom_art() {
   id=$(wait_gfx || true)
   check "second builder launch opened" "$([[ -n "$id" ]] && echo 1 || echo 0)"
   sleep 2
-  click_at 142 545 0.8
+  open_builder
   click_at 200 121 0.6
   xdotool type --delay 20 "Pyrite Amp"
   sleep 0.2
@@ -1987,26 +1990,26 @@ scenario_mastervolume() {
     "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{dl=l-ul; if(dl<0)dl=-dl; dr=r-ur; if(dr<0)dr=-dr; print (ok==1 && uok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) build=(${S_L},${S_R})"
 
-  # BUILD drag to OFF (825,432 -> 825,488)
-  drag_at 825 432 825 488 10 || check "BUILD drag to OFF delivered" 0
+  # BUILD drag to OFF (836,412 -> 836,536)
+  drag_at 836 412 836 536 10 || check "BUILD drag to OFF delivered" 0
   sample_audio 400 || true
   echo "  BUILD OFF: ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR})"
   check "BUILD fader at OFF produces exact digital silence" \
     "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
     "ok=${S_OK} nz=(${S_NZL},${S_NZR}) peak=(${S_PKL},${S_PKR}) nf=${S_NF}"
 
-  # BUILD drag to +6 dB boost (825,488 -> 825,417)
+  # BUILD drag to +6 dB boost (836,536 -> 836,372)
   # Factory Sound 0 has stereo Chorus/Reverb LFO panning (~1.5-2 dB L/R swing) and
   # +6 dB lightly engages SoftSafetyClip, so require >= 2.0 dB per channel and >= 3.5 dB stereo average.
-  drag_at 825 488 825 417 10 || check "BUILD drag to boost delivered" 0
+  drag_at 836 536 836 372 10 || check "BUILD drag to boost delivered" 0
   sample_audio 800 || true
   echo "  BUILD boost: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS"
   check "BUILD boost raises stereo audio above unity (>= 2 dB each, >= 3.5 dB avg)" \
     "$(LC_ALL=C awk -v ok="$S_OK" -v uok="$u_ok" -v l="$S_L" -v r="$S_R" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{avg=(l+r)/2.0; uavg=(ul+ur)/2.0; print (ok==1 && uok==1 && nf==0 && l+0>=ul+2.0 && r+0>=ur+2.0 && avg>=uavg+3.5) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) boost=(${S_L},${S_R})"
 
-  # BUILD drag to ~-12 dB (825,417 -> 825,454)
-  drag_at 825 417 825 454 8 || check "BUILD drag to attenuated delivered" 0
+  # BUILD drag to ~-12 dB (836,372 -> 836,466)
+  drag_at 836 372 836 466 8 || check "BUILD drag to attenuated delivered" 0
   sample_audio 800 || true
   local b_att_ok="$S_OK" b_att_l="$S_L" b_att_r="$S_R"
   echo "  BUILD attenuated: ok=${b_att_ok} L=${b_att_l} dBFS R=${b_att_r} dBFS"
@@ -2014,20 +2017,20 @@ scenario_mastervolume() {
     "$(LC_ALL=C awk -v ok="$b_att_ok" -v uok="$u_ok" -v l="$b_att_l" -v r="$b_att_r" -v ul="$u_l" -v ur="$u_r" -v nf="$S_NF" 'BEGIN{print (ok==1 && uok==1 && nf==0 && l+0<=ul-6.0 && r+0<=ur-6.0 && l+0>-75 && r+0>-75) ? 1 : 0}')" \
     "unity=(${u_l},${u_r}) att=(${b_att_l},${b_att_r})"
 
-  # BUILD MUTE (836, 519), unmute, then mute again so masterMute=true persistence is proven across restart
-  click_at 836 519 0.5 || check "BUILD mute click delivered" 0
+  # BUILD MUTE (848, 573), unmute, then mute again so masterMute=true persistence is proven across restart
+  click_at 848 573 0.5 || check "BUILD mute click delivered" 0
   sample_audio 400 || true
   check "BUILD MUTE produces exact digital silence" \
     "$(LC_ALL=C awk -v ok="$S_OK" -v nzl="$S_NZL" -v nzr="$S_NZR" -v nf="$S_NF" 'BEGIN{print (ok==1 && nf==0 && nzl==0 && nzr==0) ? 1 : 0}')" \
     "ok=${S_OK} nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
 
-  click_at 836 519 0.5 || check "BUILD unmute click delivered" 0
+  click_at 848 573 0.5 || check "BUILD unmute click delivered" 0
   sample_audio 800 || true
   check "BUILD unmute restores attenuated level" \
     "$(LC_ALL=C awk -v ok="$S_OK" -v aok="$b_att_ok" -v l="$S_L" -v r="$S_R" -v al="$b_att_l" -v ar="$b_att_r" -v nf="$S_NF" 'BEGIN{dl=l-al; if(dl<0)dl=-dl; dr=r-ar; if(dr<0)dr=-dr; print (ok==1 && aok==1 && nf==0 && dl<=3.5 && dr<=3.5) ? 1 : 0}')" \
     "expected=(${b_att_l},${b_att_r}) got=(${S_L},${S_R})"
 
-  click_at 836 519 0.5 || check "BUILD re-mute click delivered" 0
+  click_at 848 573 0.5 || check "BUILD re-mute click delivered" 0
 
   stop_monitor
   local rc
@@ -2075,7 +2078,7 @@ PY
       "ok=${S_OK} nz=(${S_NZL},${S_NZR}) nf=${S_NF}"
 
     # Unmute in BUILD to verify the saved attenuated fader audio level survived restart
-    click_at 836 519 0.5 || check "relaunch BUILD unmute delivered" 0
+    click_at 848 573 0.5 || check "relaunch BUILD unmute delivered" 0
     sample_audio 800 || true
     echo "  relaunch unmuted audio: ok=${S_OK} L=${S_L} dBFS R=${S_R} dBFS (saved att=${b_att_l},${b_att_r})"
     check "relaunch unmute returns to persisted attenuated audio level" \
@@ -2083,7 +2086,7 @@ PY
       "expected=(${b_att_l},${b_att_r}) got=(${S_L},${S_R})"
 
     # Re-mute, switch to PLAY, and recall Sound 1 (SLO Crunch): mute must stay active
-    click_at 836 519 0.5 || check "relaunch BUILD re-mute delivered" 0
+    click_at 848 573 0.5 || check "relaunch BUILD re-mute delivered" 0
     click_at 743 23 0.6 || check "relaunch switch to PLAY delivered" 0
     click_at 803 175 0.8 || check "relaunch PLAY Sound 1 click delivered" 0
     sample_audio 400 || true

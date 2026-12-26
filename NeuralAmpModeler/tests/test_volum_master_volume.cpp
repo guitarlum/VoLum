@@ -174,16 +174,16 @@ TEST_CASE("MasterVolume: DSP is bit-identical at unity, silences at mute/floor, 
 
 TEST_CASE("MasterVolume: BUILD and PLAY bay geometry matches approved layout with zero overlap")
 {
-  // BUILD: triptych right = 882, knobRowTop = 388, toggleBottom = 530 -> (790, 384, 882, 534) = 92x150
-  const auto buildBay = volum::master_bay::BuildBayRect(882.f, 388.f, 530.f);
-  CHECK(buildBay.L == doctest::Approx(790.f));
-  CHECK(buildBay.T == doctest::Approx(384.f));
-  CHECK(buildBay.R == doctest::Approx(882.f));
-  CHECK(buildBay.B == doctest::Approx(534.f));
+  // BUILD: beside the signal line, (802, 344, 894, 588) = 92x244
+  const auto buildBay = volum::master_bay::BuildBayRect(894.f, 348.f, 584.f);
+  CHECK(buildBay.L == doctest::Approx(802.f));
+  CHECK(buildBay.T == doctest::Approx(344.f));
+  CHECK(buildBay.R == doctest::Approx(894.f));
+  CHECK(buildBay.B == doctest::Approx(588.f));
   CHECK(buildBay.W() == doctest::Approx(92.f));
-  CHECK(buildBay.H() == doctest::Approx(150.f));
-  // Clears AMP slot 6 right edge (771) and reverb mode picker right edge (769)
-  CHECK(buildBay.L >= 771.f + 18.f);
+  CHECK(buildBay.H() == doctest::Approx(244.f));
+  // Clears the right end of the signal line (796)
+  CHECK(buildBay.L >= 796.f + 6.f);
 
   const auto buildParts = volum::master_bay::LayoutParts(buildBay, false);
   CHECK(buildParts.segments == 20);
@@ -301,7 +301,9 @@ TEST_CASE("MasterVolume: signal chain order, preset isolation, and both-view wir
 
   // Both BUILD and PLAY attach VoLumMasterFaderControl
   const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  CHECK(layout.find("kCtrlTagVoLumMasterFader") != std::string::npos);
+  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");
+  CHECK(build.find("kCtrlTagVoLumMasterFader") != std::string::npos);
+  CHECK(build.find("BuildBayRect(b.R - 6.f, 348.f, 584.f)") != std::string::npos);
   CHECK(layout.find("kCtrlTagVoLumPlayMasterFader") != std::string::npos);
   // PLAY Master Fader attaches after PLAY surface and before overlays
   const auto playSurfacePos = layout.find("kCtrlTagVoLumPlaySurface);");

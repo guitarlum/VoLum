@@ -2,8 +2,8 @@
 
 // VoLum cab/speaker row picker (VoLumSpeakerRowControl).
 //
-// Renders the four speaker-cab buttons (1x12 / 2x12 / 4x10 / 4x12) under the
-// hero panel and forwards selection changes to the plugin. Extracted from
+// Renders the four speaker-cab buttons (1x12 / 2x12 / 4x10 / 4x12) in the open
+// AMP section and forwards selection changes to the plugin. Extracted from
 // VoLumCoreControls.h on the 1.0 hygiene split.
 
 #include "VoLumCabStep.h"
@@ -39,6 +39,13 @@ public:
   // capture). When active, the baked-cab buttons read as unselected.
   bool IsIrCabActive() const { return mIrCabActive; }
   const std::string& IrName() const { return mIrName; }
+  // What the lane plays through, as one short name for the closed AMP section.
+  std::string SelectedName() const
+  {
+    if (mIrCabActive)
+      return mIrName.empty() ? "Custom IR" : volum::custom::IrChipLabel(mIrName);
+    return mSelected >= 1 && mSelected <= 3 ? mCabNames[mSelected - 1] : "No Cab";
+  }
 
   void SetIrCab(bool active, const char* name)
   {
@@ -95,18 +102,19 @@ public:
     const std::string labels[] = {"No Cab", mCabNames[0], mCabNames[1], mCabNames[2]};
     const float noCabW = 64.f;
     const float btnW = 52.f;
-    const float irBtnW = 104.f;
-    const float btnH = 26.f;
+
+    const float btnH = std::min(26.f, mRECT.H());
     const float gap = 6.f;
     const float divGap = 12.f;
 
     // Single row, no section captions: [No Cab] | [cab1] [cab2] [cab3] | [~ Custom IR]
     const float cabsW = 3.f * btnW + 2.f * gap;
-    const float totalW = noCabW + divGap + cabsW + divGap + irBtnW;
-    float x = mRECT.MW() - totalW / 2.f;
+    float x = mRECT.L;
+    // The IR button takes the rest of the row: file names need the room.
+    const float irBtnW = mRECT.W() - (noCabW + divGap + cabsW + divGap);
     const float btnY = mRECT.MH() - btnH / 2.f;
     // IV/Josefin bold caps sit visually high in short rects - nudge text area down for optical centering
-    const float btnTextNudgeY = 3.f;
+    const float btnTextNudgeY = 2.f;
 
     // "No Cab" button (index 0) -- teal/cyan accent when active (was "AMP"). When
     // the selected channel owns no DIRECT capture it greys out like an empty cab.
@@ -162,8 +170,9 @@ public:
         g.DrawRoundRect(isOn ? ButtonBorder(true, isHovered, false) : ButtonBorder(false, isHovered, false), btn, 3.f,
                         nullptr, isHovered ? 1.35f : 1.f);
         IColor cabTextCol = ButtonText(isOn, isHovered);
-        IText btnTextCab(14.f, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        g.DrawText(btnTextCab, labels[i].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
+        IText btnTextCab(13.f, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        g.DrawText(btnTextCab, FitTextToWidth(g, btnTextCab, labels[i].c_str(), btn.W() - 6.f).c_str(),
+                   IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
       }
       mBtnRects[i] = btn;
       x += btnW + gap;
@@ -203,9 +212,13 @@ public:
         g.DrawRoundRect(border, btn, 3.f, nullptr, isHovered ? 1.35f : 1.f);
         const IColor txt = mIrCabActive ? VoLumColors::BTN_IR_ON_TEXT : ButtonText(false, isHovered);
         DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), txt);
-        std::string label = mIrCabActive && !mIrName.empty() ? TruncatedIr() : "Custom IR";
-        g.DrawText(IText(mIrCabActive ? 11.f : 12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-                   label.c_str(), IRECT(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B));
+        const IText irText(12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        const IRECT ink(btn.L + 24.f, btn.T + btnTextNudgeY, btn.R - 6.f, btn.B);
+        // Shortened in the middle, so IRs that differ only at the end still read apart.
+        std::string label = mIrCabActive && !mIrName.empty() ? mIrName : "Custom IR";
+        for (std::size_t n = label.size(); n > 8 && MeasureTextWidth(g, irText, label.c_str()) > ink.W(); --n)
+          label = volum::custom::MiddleEllipsize(mIrName, n - 1);
+        g.DrawText(irText, label.c_str(), ink);
         mIrBtnRect = btn;
       }
     }
@@ -335,7 +348,6 @@ private:
     }
   }
 
-  std::string TruncatedIr() const { return volum::custom::IrChipLabel(mIrName); }
 
   // No Cab (index 0) is gated by DIRECT availability on the current channel; cab
   // slots 1-3 with an empty label have no capture. Either way the slot cannot be

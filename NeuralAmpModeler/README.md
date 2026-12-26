@@ -8,8 +8,8 @@ VoLum is an independent NAM-based amp collection app. It still keeps selected up
 
 | Area | Current behavior (1.2.2 shipped; 1.3.0 work on `dev`) |
 | --- | --- |
-| **Amp catalog** | 15 bundled amps with sidebar browsing, 4 speaker modes, and per-amp channel steppers. All captures are NAM Architecture 2 (A2) packed containers, played at full size. Settings has an opt-in A2-Lite switch (shipped in 1.2.0 as `F4`). |
-| **Rig building** | PRE pitch (Transpose INSTANT/POLY + Octaver) + compressor + two NAM pedal slots, AMP controls, Dual Amp, and POST Delay/Reverb/Tremolo in the triptych UI. |
+| **Amp catalog** | 15 bundled amps on a star map (clean to high gain, vintage to modern), 4 speaker modes, and per-amp channel steppers. All captures are NAM Architecture 2 (A2) packed containers, played at full size. Settings has an opt-in A2-Lite switch (shipped in 1.2.0 as `F4`). |
+| **Rig building** | PRE pitch (Transpose INSTANT/POLY + Octaver) + compressor + two NAM pedal slots, AMP controls, Dual Amp, and POST Chorus/Delay/Reverb/Tremolo, all on one signal line in BUILD. |
 | **Custom content (BYO)** | Import your own NAM amp captures (A1 or A2), IRs, and pedal captures into a VoLum-owned content library (`volum-content.json`); referenced from DAW projects by stable opaque ids. |
 | **Presets** | Per-amp named snapshots of the full rig (capture/recall/overwrite/rename/delete) with an exact-compare "(unsaved)" indicator. Active preset id is remembered per amp. |
 | **Persistence** | Per-amp speaker, channel, knobs, PRE, POST, Dual Amp, custom-IR/support ids, and the active preset stored in user profile JSON; VST3/AU also serialize state (chunk 1.2.0 with an append-only id tail). |
@@ -145,8 +145,9 @@ Each amp x 4 speaker modes x channels = ~240 `.nam` files total.
 | `VoLumAmpeteCatalog.h` | Amp metadata, default amp settings, POST snapshots |
 | `VoLumPrePedalCaptures.h` | PRE NAM capture metadata, grouping, discovery |
 | `VoLumPaths.h` | Rig discovery, channel file scanning, settings path |
-| `VoLumCoreControls.h` | Sidebar, speaker row, knob row, meters, settings overlay frame |
-| `VoLumTriptych.h` | PRE/AMP/POST strip, cards, chain connector umbrella |
+| `VoLumCoreControls.h` | Background, meters, footer, sub-mode pills |
+| `VoLumAtlasMap.h` | BUILD's star map (layout in `VoLumAtlasModel.h`) |
+| `VoLumSignalLine.h` | BUILD's signal line (layout in `VoLumSignalLineLayout.h`) |
 | `VoLumKeyboardModel.h` | Keyboard focus rings and parameter step sizes |
 | `VoLumTunerDSP.h` | Chromatic tuner pitch detection and smoothing |
 | `VoLumMetronomeDSP.h` | Sample-accurate metronome click generator and accent patterns |

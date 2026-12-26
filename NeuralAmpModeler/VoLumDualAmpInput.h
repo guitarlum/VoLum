@@ -1,11 +1,12 @@
 #pragma once
 
-// Pure click protocol for the Dual Amp hero: the decision VoLumHeroImageControl
-// makes on a mouse-down, and the SUPPORT-lane focus clamp the plugin applies
-// straight afterwards in _VolumClampSupportFocus.
+// Pure click protocol for the MAIN and SUPPORT lanes of Dual Amp: the decision a press
+// on a lane tab or the DUAL button makes (NeuralAmpModeler::_VolumClickAmpLane), and
+// the SUPPORT-lane focus clamp the plugin applies straight afterwards in
+// _VolumClampSupportFocus.
 //
 // Extracted so the math can be unit-tested without an IGraphics/IControl
-// instance (mirrors the VoLumAmpListScroll.h / VoLumTriptychLayout.h split).
+// instance (mirrors the VoLumAmpListScroll.h split).
 // Both halves live here on purpose. They used to be written separately and
 // disagreed: the hero would only open the support picker on a lane that was
 // already focused, while the clamp refused focus to a lane holding no amp. A

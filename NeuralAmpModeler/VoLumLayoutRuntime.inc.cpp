@@ -60,12 +60,14 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
       menu->Hide(true);
     if (auto* menu = pGfx->GetControlWithTag(kCtrlTagVoLumSupportAmpMenu))
       menu->Hide(true);
+    if (auto* menu = pGfx->GetControlWithTag(kCtrlTagVoLumModeMenu))
+      menu->Hide(true);
 
     // Before anything reads mVolumDualAmpFocusedSupport. Focus can be pointing at a
     // SUPPORT lane whose amp has just been set to (none), and this pass is what
     // repairs it - so a reader that runs first, like the AMP case below choosing
-    // between the two knob groups, would put the support knobs on screen under a
-    // hero, cab row and hint bar that have all already moved back to MAIN.
+    // between the two knob groups, would put the support knobs on screen beside a
+    // map, cab row and hint bar that have all already moved back to MAIN.
     _VolumClampSupportFocus();
 
     // Hide/show the correct group based on focused effect. Pedal bypass affects
@@ -85,8 +87,6 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
       case EVoLumEffectFocus::REVERB:
       {
         const int reverbMode = GetParam(kReverbMode)->Int();
-        const bool isHall = reverbMode == volum::kVoLumReverbModeHall;
-        const bool isPlate = reverbMode == volum::kVoLumReverbModePlate;
         const bool isOktaverb = reverbMode == volum::kVoLumReverbModeOktaverb;
         _HideControlGroup(pGfx, "REVERB_POWER", false);
         _HideControlGroup(pGfx, "REVERB_KNOBS", false);
@@ -94,13 +94,6 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
         _HideControlGroup(pGfx, "REVERB_SHIMMER", !isOktaverb);
         // 3-way sub-mode pill is only visible for Oktaverb modes.
         _HideControlGroup(pGfx, "REVERB_SUBTOGGLE", !isOktaverb);
-        if (mVolumReverbSubModePill)
-        {
-          if (isOktaverb)
-            mVolumReverbSubModePill->SetLabels({"HALO", "SHIMMER", "BLOOM"});
-        }
-        (void)isHall;
-        (void)isPlate;
         break;
       }
       case EVoLumEffectFocus::DELAY:
@@ -146,12 +139,11 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
             break;
           default: break;
         }
-        if (mVolumDelayAgeLabel)
-          mVolumDelayAgeLabel->SetLabel(ageLabel);
         if (mVolumDelayAgeKnob)
+        {
+          mVolumDelayAgeKnob->SetLensLabel(ageLabel);
           mVolumDelayAgeKnob->SetTooltip(ageTip);
-        if (mVolumDelayAgeValue)
-          mVolumDelayAgeValue->SetTooltip(ageTip);
+        }
         break;
       }
       case EVoLumEffectFocus::PITCH:
@@ -173,11 +165,11 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
         break;
       case EVoLumEffectFocus::PRE_NAM1:
         _HideControlGroup(pGfx, "PRE_NAM1_POWER", false);
-        _HideControlGroup(pGfx, "PRE_NAM1_KNOBS", false);
+        _HideControlGroup(pGfx, "PRE_NAM1_KNOBS", _VolumPreSlotEmpty(0));
         break;
       case EVoLumEffectFocus::PRE_NAM2:
         _HideControlGroup(pGfx, "PRE_NAM2_POWER", false);
-        _HideControlGroup(pGfx, "PRE_NAM2_KNOBS", false);
+        _HideControlGroup(pGfx, "PRE_NAM2_KNOBS", _VolumPreSlotEmpty(1));
         break;
       case EVoLumEffectFocus::CHORUS:
         // Every voice uses the same five knobs, so there is no per-mode swap here.
@@ -208,228 +200,14 @@ void NeuralAmpModeler::_UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx)
     const bool supportFocusNow = dualActiveNow && mVolumDualAmpFocusedSupport;
     _HideControlGroup(pGfx, "MAIN_LANE_TOGGLES", !ampExpanded || supportFocusNow);
     _HideControlGroup(pGfx, "SUPPORT_LANE_TOGGLES", !ampExpanded || !supportFocusNow);
+    _HideControlGroup(pGfx, "AMP_CAB_ROW", !ampExpanded);
 
     _VolumApplyDualAmpFocus();
 
-    if (auto* hero = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
-    {
-      auto* heroImage = hero->As<VoLumHeroImageControl>();
-      heroImage->SetDualAmpState(
-        GetParam(kDualAmpActive)->Bool(), mVolumDualAmpFocusedSupport, GetParam(kSupportAmpIdx)->Int());
-      const auto& customAmps = volum::custom::MockCustomAmps();
-      if (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < static_cast<int>(customAmps.size()))
-        heroImage->SetSupportCustom(true, volum::custom::CustomAmpArt(mVolumCustomSupportIdx),
-                                    customAmps[(size_t)mVolumCustomSupportIdx].c_str());
-      else
-        heroImage->SetSupportCustom(false, 0, "");
-      hero->Hide(!ampExpanded);
-    }
-
-    // Update Sub-row text
-    if (auto* subTextCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
-    {
-      auto* subText = subTextCtrl->As<VoLumSubRowTextControl>();
-      if (mVolumExpandedSection == EVoLumSection::AMP)
-      {
-        if (GetParam(kDualAmpActive)->Bool() && mVolumDualAmpFocusedSupport)
-        {
-          const auto& customAmps = volum::custom::MockCustomAmps();
-          const int supportAmpIdx = GetParam(kSupportAmpIdx)->Int();
-          if (mVolumCustomSupportIdx >= 0 && mVolumCustomSupportIdx < static_cast<int>(customAmps.size()))
-            subText->SetName(customAmps[(size_t)mVolumCustomSupportIdx].c_str(), true);
-          else
-            subText->SetName(supportAmpIdx >= 0 && supportAmpIdx < volum::kAmpCount
-                               ? volum::kAmps[supportAmpIdx].displayName
-                               : "Choose support amp",
-                             true);
-        }
-        else if (mVolumCustomMainIdx >= 0)
-        {
-          const auto& customAmps = volum::custom::MockCustomAmps();
-          if (mVolumCustomMainIdx < static_cast<int>(customAmps.size()))
-            subText->SetName(customAmps[(size_t)mVolumCustomMainIdx].c_str(), true);
-        }
-        else
-          subText->SetName(volum::kAmps[mVolumAmpIdx].displayName, true);
-      }
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::PITCH)
-        subText->SetName("Pitch", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::COMP)
-        subText->SetName("Compressor", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::PRE_NAM1)
-        subText->SetName("NAM Pedal 1", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::PRE_NAM2)
-        subText->SetName("NAM Pedal 2", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::REVERB)
-        subText->SetName("Reverb", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::DELAY)
-        subText->SetName("Delay", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::TREMOLO)
-        subText->SetName("Tremolo", false);
-      else if (mVolumFocusedEffect == EVoLumEffectFocus::CHORUS)
-        subText->SetName("Chorus", false);
-    }
-
-    // Inform the Triptych of the current states
-    if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
-    {
-      auto* trip = tripCtrl->As<VoLumTriptychControl>();
-      const bool preActive = GetParam(kPrePitchActive)->Bool() || GetParam(kPreCompActive)->Bool()
-                             || GetParam(kPreNam1Active)->Bool() || GetParam(kPreNam2Active)->Bool();
-      trip->SetState(preActive, GetParam(kDelayActive)->Value() || GetParam(kReverbActive)->Value(), mVolumAmpIdx,
-                     _VolumMainAmpDisplayName(),
-                     _VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), "NAM 1"),
-                     _VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), "NAM 2"));
-      trip->SetExpandedSection(mVolumExpandedSection);
-
-      // Update Pedal Cards visibility, layout, and state based on whether POST is expanded
-      bool preExpanded = (mVolumExpandedSection == EVoLumSection::PRE);
-      bool postExpanded = (mVolumExpandedSection == EVoLumSection::POST);
-
-      if (preExpanded)
-      {
-        const IRECT tripBounds = trip->GetRECT();
-        const auto frames =
-          volum::triptych_layout::ComputeFrames(volum::triptych_layout::FromRect(tripBounds), EVoLumSection::PRE);
-        const auto cards = volum::triptych_layout::ComputePreCards(frames.pre);
-
-        if (auto* pitchCard = pGfx->GetControlWithTag(kCtrlTagVoLumPitchCard))
-          pitchCard->SetTargetAndDrawRECTs(cards.pitch.As<IRECT>());
-        if (auto* compCard = pGfx->GetControlWithTag(kCtrlTagVoLumCompCard))
-          compCard->SetTargetAndDrawRECTs(cards.comp.As<IRECT>());
-        if (auto* preCard = pGfx->GetControlWithTag(kCtrlTagVoLumPreNam1Card))
-          preCard->SetTargetAndDrawRECTs(cards.nam1.As<IRECT>());
-        if (auto* preCard = pGfx->GetControlWithTag(kCtrlTagVoLumPreNam2Card))
-          preCard->SetTargetAndDrawRECTs(cards.nam2.As<IRECT>());
-        if (auto* link = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector1))
-          link->SetTargetAndDrawRECTs(cards.connector1.As<IRECT>());
-        if (auto* link = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector2))
-          link->SetTargetAndDrawRECTs(cards.connector2.As<IRECT>());
-        if (auto* link = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector3))
-          link->SetTargetAndDrawRECTs(cards.connector3.As<IRECT>());
-      }
-
-      if (postExpanded)
-      {
-        const IRECT tripBounds = trip->GetRECT();
-        const auto frames =
-          volum::triptych_layout::ComputeFrames(volum::triptych_layout::FromRect(tripBounds), EVoLumSection::POST);
-        const auto cards = volum::triptych_layout::ComputePostCards(frames.post);
-
-        if (auto* chorusCard = pGfx->GetControlWithTag(kCtrlTagVoLumChorusCard))
-          chorusCard->SetTargetAndDrawRECTs(cards.chorus.As<IRECT>());
-        if (auto* delayCard = pGfx->GetControlWithTag(kCtrlTagVoLumDelayCard))
-          delayCard->SetTargetAndDrawRECTs(cards.delay.As<IRECT>());
-        if (auto* reverbCard = pGfx->GetControlWithTag(kCtrlTagVoLumReverbCard))
-          reverbCard->SetTargetAndDrawRECTs(cards.reverb.As<IRECT>());
-        if (auto* tremoloCard = pGfx->GetControlWithTag(kCtrlTagVoLumTremoloCard))
-          tremoloCard->SetTargetAndDrawRECTs(cards.tremolo.As<IRECT>());
-        if (auto* linkCard = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector))
-          linkCard->SetTargetAndDrawRECTs(cards.connector1.As<IRECT>());
-        if (auto* linkCard = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector2))
-          linkCard->SetTargetAndDrawRECTs(cards.connector2.As<IRECT>());
-        if (auto* linkCard = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector3))
-          linkCard->SetTargetAndDrawRECTs(cards.connector3.As<IRECT>());
-      }
-
-      if (auto* chorusCard = pGfx->GetControlWithTag(kCtrlTagVoLumChorusCard))
-      {
-        chorusCard->Hide(!postExpanded);
-        if (postExpanded)
-        {
-          auto* card = chorusCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::CHORUS);
-          card->SetActiveState(GetParam(kChorusActive)->Bool());
-        }
-      }
-      if (auto* delayCard = pGfx->GetControlWithTag(kCtrlTagVoLumDelayCard))
-      {
-        delayCard->Hide(!postExpanded);
-        if (postExpanded)
-        {
-          auto* card = delayCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::DELAY);
-          card->SetActiveState(GetParam(kDelayActive)->Bool());
-        }
-      }
-      if (auto* reverbCard = pGfx->GetControlWithTag(kCtrlTagVoLumReverbCard))
-      {
-        reverbCard->Hide(!postExpanded);
-        if (postExpanded)
-        {
-          auto* card = reverbCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::REVERB);
-          card->SetActiveState(GetParam(kReverbActive)->Bool());
-        }
-      }
-      if (auto* tremoloCard = pGfx->GetControlWithTag(kCtrlTagVoLumTremoloCard))
-      {
-        tremoloCard->Hide(!postExpanded);
-        if (postExpanded)
-        {
-          auto* card = tremoloCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::TREMOLO);
-          card->SetActiveState(GetParam(kTremoloActive)->Bool());
-        }
-      }
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector))
-      {
-        chain->Hide(!postExpanded);
-      }
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector2))
-      {
-        chain->Hide(!postExpanded);
-      }
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumChainConnector3))
-      {
-        chain->Hide(!postExpanded);
-      }
-      if (auto* pitchCard = pGfx->GetControlWithTag(kCtrlTagVoLumPitchCard))
-      {
-        pitchCard->Hide(!preExpanded);
-        if (preExpanded)
-        {
-          auto* card = pitchCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::PITCH);
-          card->SetActiveState(GetParam(kPrePitchActive)->Bool());
-        }
-      }
-      if (auto* compCard = pGfx->GetControlWithTag(kCtrlTagVoLumCompCard))
-      {
-        compCard->Hide(!preExpanded);
-        if (preExpanded)
-        {
-          auto* card = compCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::COMP);
-          card->SetActiveState(GetParam(kPreCompActive)->Bool());
-        }
-      }
-      if (auto* preCard = pGfx->GetControlWithTag(kCtrlTagVoLumPreNam1Card))
-      {
-        preCard->Hide(!preExpanded);
-        if (preExpanded)
-        {
-          auto* card = preCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::PRE_NAM1);
-          card->SetActiveState(GetParam(kPreNam1Active)->Bool());
-        }
-      }
-      if (auto* preCard = pGfx->GetControlWithTag(kCtrlTagVoLumPreNam2Card))
-      {
-        preCard->Hide(!preExpanded);
-        if (preExpanded)
-        {
-          auto* card = preCard->As<VoLumPedalCardControl>();
-          card->SetFocused(mVolumFocusedEffect == EVoLumEffectFocus::PRE_NAM2);
-          card->SetActiveState(GetParam(kPreNam2Active)->Bool());
-        }
-      }
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector1))
-        chain->Hide(!preExpanded);
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector2))
-        chain->Hide(!preExpanded);
-      if (auto* chain = pGfx->GetControlWithTag(kCtrlTagVoLumPreChainConnector3))
-        chain->Hide(!preExpanded);
-    }
+    // The section that holds the focus is the open one. The move draws over the
+    // settings, which take their final places right away.
+    if (auto* move = pGfx->GetControlWithTag(kCtrlTagVoLumLineMove))
+      move->As<VoLumLineMoveControl>()->Open(volum::line::SectionForFocus(mVolumFocusedEffect));
+    pGfx->ForControlInGroup("SIGNAL_LINE", [](IControl* c) { c->As<VoLumLineSectionControl>()->Refresh(); });
   }
 }

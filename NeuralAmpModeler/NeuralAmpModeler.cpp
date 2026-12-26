@@ -53,6 +53,9 @@
 #include "VoLumCustomNamImport.h"
 #include "VoLumPlaySurface.h"
 #include "VoLumPackOverlay.h"
+#include "VoLumAtlasMap.h"
+#include "VoLumLensTips.h"
+#include "VoLumSignalLine.h"
 #include "VoLumWriteDebounce.h"
 
 using namespace iplug;
@@ -167,137 +170,14 @@ const IVStyle volumStyle = IVStyle{true,
                                    DEFAULT_SHADOW_OFFSET,
                                    DEFAULT_WIDGET_FRAC,
                                    DEFAULT_WIDGET_ANGLE};
-// kBG is transparent so the IVKnobControl's square control-background isn't filled:
-// the procedural dial (VoLumDialKnobControl) sits directly on the panel gradient
-// instead of punching a lighter (17,17,24) square through it.
+// Label and value stay off: VoLumLensKnob draws its own, and a visible value would open the
+// framework's text prompt instead of VoLum's exact entry.
 const IVStyle volumKnobStyle =
   volumStyle.WithShowLabel(false).WithShowValue(false).WithDrawFrame(false).WithWidgetFrac(0.75f).WithColor(
     EVColor::kBG, COLOR_TRANSPARENT);
-// Same vector-knob style, but with the X1/X3 colours retuned to teal so the rotating pointer
-// dot on SUPPORT-lane knobs reads as "support" without changing any other knob geometry.
+// Teal instead of gold: this setting belongs to the SUPPORT lane.
 const IVStyle volumKnobStyleSupport =
   volumKnobStyle.WithColor(EVColor::kX1, kTeal).WithColor(EVColor::kX3, kTealBright);
-// Pan knob style: transparent background and no frame so it sits flush on the hero art rather
-// than punching a square dark patch through the lane fill.
-const IVStyle volumPanKnobStyle = volumKnobStyle.WithColor(EVColor::kBG, COLOR_TRANSPARENT).WithDrawShadows(false);
-const IVStyle volumPanKnobStyleSupport =
-  volumKnobStyleSupport.WithColor(EVColor::kBG, COLOR_TRANSPARENT).WithDrawShadows(false);
-
-// Hero-friendly knob: identical interaction to NAMKnobControl (keyboard nudge, value entry,
-// selection ring) but skips the square knob bitmap. Lets the dial sit flush on the hero art.
-class VoLumPanKnobControl : public NAMKnobControl
-{
-public:
-  VoLumPanKnobControl(const IRECT& bounds, int paramIdx, const IVStyle& style)
-  : NAMKnobControl(bounds, paramIdx, "", style, IBitmap())
-  {
-    SetTooltip(paramIdx == kSupportAmpPan ? "Pan the SUPPORT amp lane." : "Pan the MAIN amp lane.");
-  }
-
-  // Parent OnRescale would try to rescale a null bitmap — skip it for this transparent knob.
-  void OnRescale() override {}
-
-  void DrawWidget(IGraphics& g) override
-  {
-    const float widgetRadius = GetRadius() * 0.73f;
-    const auto knobRect = mWidgetBounds.GetCentredInside(mWidgetBounds.W(), mWidgetBounds.W());
-    const float cx = knobRect.MW(), cy = knobRect.MH();
-    const float angle = mAngle1 + (static_cast<float>(GetValue()) * (mAngle2 - mAngle1));
-
-    const IColor accent = GetColor(mMouseIsOver ? kX3 : kX1);
-
-    if (mMouseIsOver)
-      g.FillCircle(accent.WithOpacity(0.15f), cx, cy, widgetRadius + 3.f);
-
-    // Subtle outer ring matches the lane accent without a heavy disc fill.
-    g.DrawCircle(accent.WithOpacity(mMouseIsOver ? 0.85f : 0.35f), cx, cy, widgetRadius - 0.5f, nullptr,
-                 mMouseIsOver ? 1.75f : 1.f);
-    DrawIndicatorTrack(g, angle, cx + 0.5f, cy, widgetRadius);
-
-    float data[2][2];
-    RadialPoints(angle, cx, cy, mInnerPointerFrac * widgetRadius, mInnerPointerFrac * widgetRadius, 2, data);
-    g.PathCircle(data[1][0], data[1][1], 3.f);
-    g.PathFill(IPattern::CreateRadialGradient(
-                 data[1][0], data[1][1], 4.0f, {{accent, 0.f}, {accent, 0.8f}, {COLOR_TRANSPARENT, 1.0f}}),
-               {}, &mBlend);
-    g.DrawCircle(COLOR_BLACK.WithOpacity(0.4f), data[1][0], data[1][1], 3.f, &mBlend);
-
-    if (IsSelectedForKeyboard())
-      g.DrawCircle(accent.WithOpacity(0.8f), cx, cy, widgetRadius + 5.f, nullptr, 1.5f);
-  }
-};
-// Layered "modern amp-sim" dial: drop shadow, metallic top-lit body, a hugging
-// value-arc ring with an active-lane glow, tick nubs, and an accent pointer.
-// Drop-in for NAMKnobControl - same interaction, keyboard nudge, exact entry and
-// selection ring; only the widget rendering changes. Lane identity rides on the
-// style's kX1/kX3 colours (gold = MAIN, teal = SUPPORT).
-class VoLumDialKnobControl : public NAMKnobControl
-{
-public:
-  VoLumDialKnobControl(const IRECT& bounds, int paramIdx, const char* label, const IVStyle& style, IBitmap bitmap)
-  : NAMKnobControl(bounds, paramIdx, label, style, bitmap)
-  {
-  }
-
-  void DrawWidget(IGraphics& g) override
-  {
-    const auto knobRect = mWidgetBounds.GetCentredInside(mWidgetBounds.W(), mWidgetBounds.W());
-    const float cx = knobRect.MW(), cy = knobRect.MH();
-    const float R = knobRect.W() * 0.5f;
-    const float bodyR = R - 5.f;
-    const float arcR = R - 2.f;
-    const float angle = mAngle1 + (static_cast<float>(GetValue()) * (mAngle2 - mAngle1));
-    const bool active = mMouseIsOver || IsSelectedForKeyboard();
-    const IColor accent = GetColor(kX1);
-    const IColor accentHi = GetColor(kX3);
-
-    // (1) Tick nubs around the travel range (longer/brighter at the cardinal marks).
-    const int kTicks = 11;
-    for (int i = 0; i < kTicks; ++i)
-    {
-      const float t = mAngle1 + (mAngle2 - mAngle1) * (static_cast<float>(i) / (kTicks - 1));
-      const bool major = (i % 5 == 0);
-      const bool passed = t <= angle + 0.5f;
-      float pts[2][2];
-      RadialPoints(t, cx, cy, R - (major ? 1.5f : 0.5f), R + (major ? 2.0f : 1.0f), 2, pts);
-      g.DrawLine(passed ? accent.WithOpacity(0.9f) : IColor(70, 200, 162, 78), pts[0][0], pts[0][1], pts[1][0],
-                 pts[1][1], &mBlend, major ? 1.4f : 1.0f);
-    }
-
-    // (2) Value-arc track + filled arc (soft glow behind it when the dial is active).
-    g.DrawArc(IColor(46, 200, 162, 78), cx, cy, arcR, mAngle1, mAngle2, &mBlend, 2.0f);
-    if (active)
-      g.DrawArc(accentHi.WithOpacity(0.28f), cx, cy, arcR, mAngle1, angle, &mBlend, 6.0f);
-    g.DrawArc(active ? accentHi : accent, cx, cy, arcR, mAngle1, angle, &mBlend, 2.6f);
-
-    // (3) Metallic body cap: drop shadow, top-lit radial gradient, accent rim + inner sheen.
-    // (The control's square kBG is transparent so this cap sits directly on the panel.)
-    g.FillCircle(IColor(150, 0, 0, 0), cx, cy + 1.5f, bodyR);
-    g.PathCircle(cx, cy, bodyR);
-    g.PathFill(IPattern::CreateRadialGradient(
-      cx, cy - bodyR * 0.45f, bodyR * 1.55f,
-      {{IColor(255, 60, 60, 73), 0.f}, {IColor(255, 31, 31, 41), 0.55f}, {IColor(255, 15, 15, 21), 1.f}}));
-    g.DrawCircle(accent.WithOpacity(active ? 0.7f : 0.4f), cx, cy, bodyR, &mBlend, 1.2f);
-    g.DrawCircle(IColor(34, 255, 255, 255), cx, cy, bodyR - 1.5f, &mBlend, 1.f);
-
-    // (4) Pointer: accent line from the cap centre out to a bright dot.
-    float pdot[2][2];
-    RadialPoints(angle, cx, cy, bodyR * 0.26f, bodyR * 0.86f, 2, pdot);
-    g.DrawLine(active ? accentHi : accent, pdot[0][0], pdot[0][1], pdot[1][0], pdot[1][1], &mBlend, 2.4f);
-    g.FillCircle(active ? accentHi : accent, pdot[1][0], pdot[1][1], 2.6f);
-    g.DrawCircle(COLOR_BLACK.WithOpacity(0.4f), pdot[1][0], pdot[1][1], 2.6f, &mBlend);
-
-    // (5) Keyboard selection ring.
-    if (IsSelectedForKeyboard())
-      g.DrawCircle(accent.WithOpacity(0.85f), cx, cy, R + 3.f, nullptr, 1.5f);
-  }
-};
-
-// kBG transparent (same reason as volumKnobStyle): the slide-switch pill sits on the
-// panel gradient instead of on a lighter (17,17,24) control-background square.
-const IVStyle volumToggleStyle =
-  volumStyle.WithShowLabel(false).WithShowValue(false).WithDrawFrame(false).WithWidgetFrac(1.0f).WithColor(
-    EVColor::kBG, COLOR_TRANSPARENT);
 /** Settings overlay: flat controls on top of VoLumSettingsBackdropControl (no “patch” panels). */
 const IVStyle volumSettingsStyle = volumStyle.WithDrawFrame(false)
                                      .WithDrawShadows(false)
@@ -536,7 +416,7 @@ NeuralAmpModeler::NeuralAmpModeler(const InstanceInfo& info)
       // Debug-only, opt-in screenshot/test seeding: VOLUM_SEED_CUSTOM_AMPS=N
       // sandboxes the content store in a fresh temp dir and seeds N custom amps
       // so the local screenshot harness (win-screenshot.ps1) can reach states
-      // that only appear once the amp library overflows (custom rows + sidebar
+      // that only appear once the amp library overflows (custom amps + the map's
       // scrollbar). It NEVER touches the user's real content store and is
       // compiled out of release builds. See backlog/Q4-screenshot-harness-*.
       int volumSeedCustomAmps = 0;
@@ -1152,9 +1032,6 @@ void NeuralAmpModeler::OnIdle()
     {
       mVolumPreLockUiDirty = preDirty;
       mVolumPostLockUiDirty = postDirty;
-      if (auto* pGfx = GetUI())
-        if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
-          tripCtrl->SetDirty(false);
     }
   }
   else
@@ -1637,7 +1514,10 @@ void NeuralAmpModeler::_VolumApplyPendingDualAmpChange()
 
   // Force focus back to MAIN when dual amp is disabled.
   if (!nowOn)
+  {
     mVolumDualAmpFocusedSupport = false;
+    mVolumPickSupportNext = false;
+  }
 }
 
 void NeuralAmpModeler::_VolumQueueModeParamChange(int paramIdx, EParamSource source)
@@ -2036,10 +1916,6 @@ void NeuralAmpModeler::_VolumRefreshPrePostLockChrome(int paramIdx)
     mVolumPreLockUiDirty = _VolumIsPreDirty();
   if (affectsPost)
     mVolumPostLockUiDirty = _VolumIsPostDirty();
-
-  if (auto* pGfx = GetUI())
-    if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
-      tripCtrl->SetDirty(false);
 }
 
 void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
@@ -2588,16 +2464,11 @@ int RememberedOrFirst(const std::array<int, N>& params, int remembered)
 
 } // namespace
 
-std::string NeuralAmpModeler::_GetVoLumKnobHintText(int paramIdx) const
+std::string NeuralAmpModeler::_GetVoLumKnobHintText(const char* name)
 {
-  const IParam* pParam = GetParam(paramIdx);
-  if (!pParam)
-    return {};
-
   WDL_String line;
   line.SetFormatted(
-    512, "%s  |  Up/Down adjust  |  Left/Right knob  |  Tab target  |  Enter exact  |  Del reset  |  Esc clear",
-    pParam->GetName());
+    512, "%s  |  Up/Down adjust  |  Left/Right knob  |  Tab target  |  Enter exact  |  Del reset  |  Esc clear", name);
   return line.Get();
 }
 
@@ -2968,4 +2839,7 @@ void NeuralAmpModeler::_UpdateMeters(sample** inputPointer, sample** outputPoint
 #include "Unserialization.cpp"
 
 #include "VoLumLayoutBuild.inc.cpp"
+#include "VoLumNightAtlasMap.inc.cpp"
+#include "VoLumNightAtlasLine.inc.cpp"
+#include "VoLumNightAtlasLens.inc.cpp"
 #include "VoLumUpdateCheck.inc.cpp"

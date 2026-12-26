@@ -251,9 +251,13 @@ void NeuralAmpModeler::_VolumDrainLoaderResults()
     if (action == volum::dsp_staging::LoaderResultAction::RetireAndReload)
       mVolumPreNeedsLoad[slot].store(true);
     else if (action == volum::dsp_staging::LoaderResultAction::Ignore && !result.error.empty())
+    {
       mShouldRemovePreModel[slot].store(true);
+      mVolumPreLoadFailed[slot].store(true, std::memory_order_relaxed); // shown on the pedal in BUILD
+    }
     else if (action == volum::dsp_staging::LoaderResultAction::Stage)
     {
+      mVolumPreLoadFailed[slot].store(false, std::memory_order_relaxed);
       std::lock_guard<std::mutex> lock(mStagingMutex);
       volum::dsp_staging::StageIncomingModel(mStagedPreModel[slot], result.model, mDspGraveyard);
     }
@@ -450,6 +454,7 @@ void NeuralAmpModeler::_VolumRequestPreNamLoad(int slot)
   // Resolve to an absolute path: factory captures under rigs/PrePedals, custom
   // imported pedals (index >= kCustomPedalIndexBase) from the content library.
   const std::string fileToLoad = _VolumGetPreCaptureLoadPath(GetParam(captureParam)->Int());
+  mVolumPreLoadFailed[slot].store(fileToLoad.empty(), std::memory_order_relaxed);
   if (fileToLoad.empty())
   {
     mShouldRemovePreModel[slot].store(true);

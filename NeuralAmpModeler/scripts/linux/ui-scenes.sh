@@ -8,7 +8,7 @@
 #   bash NeuralAmpModeler/scripts/linux/ui-scenes.sh --all --out DIR [--windows DIR] [--report DIR]
 #
 # With no arguments, a committed reference set under tests/linux-ui-refs/ is a
-# gate (fresh capture vs those PNGs, plus the shifted-sidebar proof). Until that
+# gate (fresh capture vs those PNGs, plus the shifted-line proof). Until that
 # set exists the script prints a skip and exits 0, so verify-linux.sh can call
 # it before the references land.
 #
@@ -413,7 +413,7 @@ capture_all() {
     run_scene "$scale" signal "" "key h" || fail "scene signal-s$scale"
     run_scene "$scale" system "" "key h" "click 600 113" || fail "scene system-s$scale"
     run_scene "$scale" tuner "" "key t" || fail "scene tuner-s$scale"
-    run_scene "$scale" custom "" "key Down" "click 122 575" || fail "scene custom-s$scale"
+    run_scene "$scale" custom "" "click 111 64" "click 174 118" "click 220 240" || fail "scene custom-s$scale"
     run_scene "$scale" pack "" "key h" "click 600 113" "click 525 346" || fail "scene pack-s$scale"
   done
   for scale in $SCALES; do
@@ -430,11 +430,11 @@ rebuild_target() {
 
 prove_shift() {
   local ref="${1:-$OUT/main-s1.png}"
-  local layout="$ROOT/NeuralAmpModeler/VoLumLayoutBuild.inc.cpp"
-  local old='const IRECT ampListArea(b.L + 6.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
-  local new='const IRECT ampListArea(b.L + 24.f, logoArea.B + 4.f, b.L + sidebarW - 6.f, b.B - 8.f);'
+  local model="$ROOT/NeuralAmpModeler/VoLumSignalLineModel.h"
+  local old='inline constexpr float kLineL = 34.f;'
+  local new='inline constexpr float kLineL = 58.f;'
   [[ -f "$ref" ]] || { fail "shift proof has no reference $ref"; return; }
-  mutate_once "$layout" "$old" "$new" || { fail "shift proof could not edit the sidebar"; return; }
+  mutate_once "$model" "$old" "$new" || { fail "shift proof could not edit the signal line"; return; }
   if ! rebuild_target VoLum-app; then
     fail "shift proof rebuild"
     return
@@ -451,10 +451,10 @@ prove_shift() {
   apply_masks "$OUT/main-s1-shifted.png" "$work/b.png" main
   moved=$(ssim "$work/a.png" "$work/b.png")
   rm -rf "$work"
-  echo "  SSIM reference vs shifted sidebar $moved"
+  echo "  SSIM reference vs shifted signal line $moved"
   awk -v b="$moved" 'BEGIN { exit !(b + 0 < 0.99) }' \
-    && pass "shifted sidebar is below 0.99 ($moved)" \
-    || fail "shifted sidebar stayed at or above 0.99 ($moved)"
+    && pass "shifted signal line is below 0.99 ($moved)" \
+    || fail "shifted signal line stayed at or above 0.99 ($moved)"
 }
 
 host_keys() {
@@ -716,10 +716,10 @@ host_text() {
   # Plugin editors open in PLAY. The header toggle is the BUILD switch.
   drive "click 743 22" || { fail "text entry: no editor window"; return; }
   sleep 0.8
-  # One wheel notch brings the custom row up to the pen.
-  drive "wheel 90 400 1" || { fail "text entry: no editor window"; return; }
+  # CUSTOM page, its first amp, then the pen under the chosen star.
+  drive "click 111 64" "click 174 118" || { fail "text entry: no editor window"; return; }
   sleep 0.4
-  drive "click 122 575" || { fail "text entry: no editor window"; return; }
+  drive "click 220 240" || { fail "text entry: no editor window"; return; }
   sleep 0.8
   CAP="$work/home/.local/share/VoLum/capture"
   grab reaper-text-builder || true
@@ -786,9 +786,9 @@ host_red() {
   if reaper_session "$work" ""; then
     drive "click 743 22" || true
     sleep 0.8
-    drive "wheel 90 400 1" || true
+    drive "click 111 64" "click 174 118" || true
     sleep 0.4
-    drive "click 122 575" || true
+    drive "click 220 240" || true
     sleep 0.8
     drive "click 200 121" || true
     sleep 0.6
@@ -809,7 +809,8 @@ host_red() {
   rebuild_target VoLum-vst3 || fail "text red restore rebuild"
 }
 
-# Feed a 440 Hz tone and look at the BUILD OUT meter well (logical 789,430 10x40).
+# Feed a 440 Hz tone and look at the BUILD OUT meter well (logical 832,430 10x40).
+# Unlit rungs are drawn too, so only bright gold counts.
 # want=lit expects the well to fill; want=dark expects the broken draw to stay empty.
 prove_meter() {
   local want="$1"
@@ -843,7 +844,7 @@ prove_meter() {
   TONE_PID=""
   quit_app
   local mean
-  mean=$(convert "$OUT/${tag}.png" -crop 10x40+789+430 -colorspace Gray -threshold 12% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
+  mean=$(convert "$OUT/${tag}.png" -crop 10x40+832+430 -colorspace Gray -threshold 40% -format '%[fx:mean]' info: 2>/dev/null || echo 0)
   echo "  meter well mean $mean ($want)"
   local lit=0
   awk -v m="$mean" 'BEGIN { exit !(m + 0 > 0.08) }' && lit=1
@@ -880,7 +881,7 @@ scene_of() {
 
 # Paint manifest rectangles the same colour on both shots. Coordinates are
 # logical 900x600 and scale with the framebuffer. A shifted control leaves
-# the rectangle, so the 18 px sidebar proof still fails.
+# the rectangle, so the shifted signal line in prove_shift still fails.
 apply_masks() {
   local src="$1" dest="$2" scene="$3"
   cp -f "$src" "$dest"

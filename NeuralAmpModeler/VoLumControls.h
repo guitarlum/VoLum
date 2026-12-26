@@ -1,13 +1,14 @@
 #pragma once
 
-// VoLumControls.h — umbrella header.
-// Split into focused files to keep each under ~500 lines for maintainability.
+// VoLumControls.h — umbrella header for the controls shared by BUILD, PLAY and the overlays.
 //
-//   VoLumColorHelpers.h  — VoLumColors namespace, DrawCornerAccent, DrawDiamond, DrawStripMiniFractal
-//   VoLumCoreControls.h  — Sidebar, speaker row, hero image, knob labels, settings, meters, etc.
-//   VoLumTriptychLayout.h — Shared PRE/AMP/POST strip and card geometry helpers
-//   VoLumTriptych.h      — PRE/AMP/POST triptych, pedal cards, chain connector
+//   VoLumColorHelpers.h   — VoLumColors namespace, type styles, selection chrome, scrollbars
+//   VoLumCoreControls.h   — header strip, cab row, mode pills, status line, settings, tuner etc.
+//   VoLumTriptychMotifs.h — one motif per effect, used on PLAY's stomps
+//   VoLumTriptychMenus.h  — the captured-pedal menu
+//
+// BUILD itself: VoLumAtlasMap.h (star map), VoLumSignalLine.h (signal line).
 
 #include "VoLumCoreControls.h"
-#include "VoLumTriptychLayout.h"
-#include "VoLumTriptych.h"
+#include "VoLumTriptychMenus.h"
+#include "VoLumTriptychMotifs.h"

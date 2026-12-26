@@ -181,35 +181,15 @@ std::vector<std::string> NeuralAmpModeler::_VolumSoundingLibraryIds() const
 
 void NeuralAmpModeler::_VolumRefreshCustomAmpSidebar()
 {
-  // The sidebar list and the hero keep their own copy of each custom amp's name and
-  // art, taken when the row was last built. An import that replaces an amp under the
-  // same id changes neither the id nor the row index, so nothing else rebuilds them.
-  auto* pGfx = GetUI();
-  if (!pGfx)
-    return;
-  const auto& names = volum::custom::MockCustomAmps();
-  const int main = mVolumCustomMainIdx;
-  const bool mainValid = main >= 0 && main < static_cast<int>(names.size());
-  if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
-  {
-    auto* list = al->As<VoLumAmpListControl>();
-    list->SetCustomAmps(names, volum::custom::MockCustomAmpArts());
-    if (mainValid)
-      list->SetCustomSelected(main);
-  }
-  if (!mainValid)
-    return;
-  if (auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
-  {
-    auto* hero = heroCtrl->As<VoLumHeroImageControl>();
-    hero->SetCustomArt(true, volum::custom::CustomAmpArt(main));
-    hero->SetName(names[static_cast<size_t>(main)].c_str());
-  }
-  if (auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
-    if (mVolumExpandedSection == EVoLumSection::AMP)
-      nameCtrl->As<VoLumSubRowTextControl>()->SetName(names[static_cast<size_t>(main)].c_str(), true);
+  // The map keeps its own copy of each custom amp's name and art, taken when the
+  // library was last read. An import that replaces an amp under the same id changes
+  // neither the id nor the index, so nothing else rebuilds them.
+  if (auto* pGfx = GetUI())
+    if (auto* map = pGfx->GetControlWithTag(kCtrlTagVoLumAtlasMap))
+      map->As<VoLumAtlasMapControl>()->SetCustomAmps(
+        volum::custom::MockCustomAmps(), volum::custom::MockCustomAmpArts());
+  _VolumRefreshBuildView();
 }
-
 void NeuralAmpModeler::_VolumReloadReplacedLibraryIds(const std::vector<std::string>& ids)
 {
   // A confirmed replace keeps every lane where it is and reloads the payload

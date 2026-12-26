@@ -32,7 +32,8 @@ struct CountingMeasure
 };
 
 // FitTextToWidth's loop as it was before the memo (VoLumColorHelpers.h at
-// 837eb3b1), kept as the oracle for the shared helper.
+// 837eb3b1), kept as the oracle for the shared helper. It used to leave the lead byte
+// of a cut UTF-8 sequence behind; that one line differs.
 template <typename Measure>
 std::string OldFitTextToWidth(const char* s, float maxW, Measure&& measure)
 {
@@ -43,9 +44,9 @@ std::string OldFitTextToWidth(const char* s, float maxW, Measure&& measure)
     return str;
   while (str.size() > 1)
   {
-    str.pop_back();
-    while (!str.empty() && (static_cast<unsigned char>(str.back()) & 0xC0) == 0x80)
+    while (str.size() > 1 && (static_cast<unsigned char>(str.back()) & 0xC0) == 0x80)
       str.pop_back();
+    str.pop_back();
     const std::string cand = str + "\xE2\x80\xA6";
     if (measure(cand.c_str()) <= maxW)
       return cand;
@@ -64,6 +65,28 @@ volum::textfit::FitStyle Style(float maxW, float size = 17.f, const char* font =
 }
 } // namespace
 
+TEST_CASE("Text fit: two capture names share a line and a long first one never hides the second")
+{
+  const std::string bar = "  |  ";
+  const std::string longA = "amp_46393043_d__AMP-MONO-1-with-the-bright-cap.nam";
+  const std::string longB = "amp_99999999_2__V30-SUPPORT-and-then-some-more.nam";
+  CountingMeasure measure;
+  const auto fit = [&](const std::string& a, const std::string& b) {
+    const std::string out = volum::textfit::FitPair(a, b, bar, 240.f, measure);
+    CHECK(measure(out.c_str()) <= 240.f);
+    CHECK(out.find(bar) != std::string::npos);
+    return out;
+  };
+  CHECK(fit("A.nam", "B.nam") == "A.nam  |  B.nam");
+  // The short one is shown whole, whichever side it is on.
+  CHECK(fit(longA, "B.nam").find("  |  B.nam") != std::string::npos);
+  CHECK(fit("A.nam", longB).rfind("A.nam  |  amp_99999999_2", 0) == 0);
+  const std::string both = fit(longA, longB);
+  const std::size_t cut = both.find(bar);
+  CHECK(cut >= 10);
+  CHECK(both.size() - cut - bar.size() >= 10);
+}
+
 TEST_CASE("Text fit: shared trim loop returns what FitTextToWidth returned")
 {
   const std::vector<std::string> texts = {"", "Clean", "Crunch Rhythm With The Long Lead Channel",
@@ -79,6 +102,38 @@ TEST_CASE("Text fit: shared trim loop returns what FitTextToWidth returned")
   CountingMeasure m;
   CHECK(volum::textfit::Fit(nullptr, 50.f, m).empty());
   CHECK(m.calls == 0);
+}
+
+TEST_CASE("Text fit: a cut never leaves half a character or two ellipses")
+{
+  const std::string dots = "\xE2\x80\xA6";
+  for (const std::string& name : {std::string("Gr\xC3\xBCner \xC3\x96lmotor \xE2\x80\x94 Fu\xC3\x9F"),
+                                  "Mesa 4x" + dots + "inal", "\xC3\xBC\xC3\xBC\xC3\xBC" + dots + "\xC3\xBC"})
+    for (float w = 6.f; w < 6.f * static_cast<float>(name.size()); w += 6.f)
+    {
+      CountingMeasure m;
+      const std::string out = volum::textfit::Fit(name.c_str(), w, m);
+      INFO(name << " @ " << w << " -> " << out);
+      REQUIRE(out.size() >= dots.size());
+      CHECK(out.compare(out.size() - dots.size(), dots.size(), dots) == 0);
+      CHECK(out.find(dots + dots) == std::string::npos);
+      // What is left of the name is a prefix of it that ends between two characters.
+      const std::string kept = out.substr(0, out.size() - dots.size());
+      CHECK(name.compare(0, kept.size(), kept) == 0);
+      CHECK((static_cast<unsigned char>(name[kept.size()]) & 0xC0) != 0x80);
+    }
+}
+
+TEST_CASE("Text fit: a long preset name gives way to the (unsaved) behind it")
+{
+  const std::string ending = "  (unsaved)";
+  CountingMeasure m;
+  CHECK(volum::textfit::FitBefore("Clean", ending, 200.f, m) == "Clean" + ending);
+  CHECK(volum::textfit::FitBefore("Clean", "", 200.f, m) == "Clean");
+  const std::string out = volum::textfit::FitBefore("Verse Rhythm With The Long L", ending, 194.f, m);
+  CHECK(m(out.c_str()) <= 194.f);
+  CHECK(out.rfind("Verse Rhythm", 0) == 0);
+  CHECK(out.find("\xE2\x80\xA6" + ending) != std::string::npos);
 }
 
 TEST_CASE("Text fit memo: same inputs do not re-measure; any key change does")

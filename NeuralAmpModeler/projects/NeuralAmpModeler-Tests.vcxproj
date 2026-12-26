@@ -110,6 +110,8 @@
     <ClCompile Include="..\tests\test_volum_update_check.cpp" />
     <ClCompile Include="..\tests\test_volum_user_settings_io.cpp" />
     <ClCompile Include="..\tests\test_volum_ui_regressions.cpp" />
+    <ClCompile Include="..\tests\test_volum_atlas_map.cpp" />
+    <ClCompile Include="..\tests\test_volum_signal_line.cpp" />
     <ClCompile Include="..\tests\test_volum_ui_sync_plan.cpp" />
     <ClCompile Include="..\tests\test_volum_host_restore_gate.cpp" />
     <ClCompile Include="..\tests\test_volum_upgrade_migration.cpp" />

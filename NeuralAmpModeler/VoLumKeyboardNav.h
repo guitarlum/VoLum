@@ -36,6 +36,7 @@ public:
 
   int GetSelected() const { return mSelected; }
   int GetNumChannels() const { return (int)mLabels.size(); }
+  std::string Label(int i) const { return i >= 0 && i < (int)mLabels.size() ? mLabels[(size_t)i] : std::string("---"); }
 
   // Keyboard Left/Right: advance the selection (wrapping) and fire the SAME
   // callback a mouse click would, so the keyboard path can never diverge from
@@ -155,10 +156,24 @@ public:
     if (mHintText.empty())
       return;
 
-    const IRECT ink = mRECT.GetPadded(-18.f, 0.f, -18.f, 0.f);
-    const IText text(10.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
-    const std::string fitted = FitTextToWidth(g, text, mHintText.c_str(), ink.W());
-    g.DrawText(text, fitted.c_str(), ink);
+    const IText text(10.f, VoLumColors::GOLD_DIM, "Josefin-Sans", EAlign::Far, EVAlign::Middle);
+    const float room = mRECT.W() - 6.f; // a gap to the status text on the left
+    std::string line = mHintText;
+    // The longest line (SUPPORT) closes ranks before any shortcut is cut off.
+    if (MeasureTextWidth(g, text, line.c_str()) > room)
+      for (std::size_t at = line.find("  |  "); at != std::string::npos; at = line.find("  |  ", at))
+        line.replace(at, 5, " | ");
+    g.DrawText(text, FitTextToWidth(g, text, line.c_str(), room).c_str(), mRECT);
+  }
+
+  // Where the status text on the same row ends. The two always meet, so between them they
+  // repaint the whole row when that moves.
+  void SetLeft(float left)
+  {
+    if (left == mRECT.L)
+      return;
+    SetTargetAndDrawRECTs(IRECT(left, mRECT.T, mRECT.R, mRECT.B));
+    SetDirty(false);
   }
 
   void SetHintText(const char* hintText)
