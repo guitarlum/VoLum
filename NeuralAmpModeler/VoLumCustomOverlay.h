@@ -18,8 +18,10 @@
 #include "VoLumListMenu.h"
 #include "VoLumConfirmDialog.h"
 #include "VoLumScroll.h"
+#include "VoLumStageArtCache.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -128,6 +130,7 @@ public:
   // ampIdx/ampName only matter for Presets; pedalSlot only for Pedals.
   void ShowManage(ManageKind kind, int ampIdx = 0, const char* ampName = nullptr, int pedalSlot = -1)
   {
+    InvalidateArtTileLayers();
     mScreen = volum::custom::Screen::Presets; // "Presets" enum == the Manage list screen
     mManageKind = kind;
     mAmpIdx = ampIdx;
@@ -188,6 +191,7 @@ public:
 
   void Draw(IGraphics& g) override
   {
+    ReleaseArtTileLayersInDraw();
     mHotspots.clear();
     mHotspotTips.clear();
     mPopupHotspots.clear();
@@ -501,11 +505,16 @@ public:
     SetDirty(false);
   }
 
+  void OnRescale() override { InvalidateArtTileLayers(); }
+
   void Hide(bool hide) override
   {
     IControl::Hide(hide);
     if (hide)
+    {
       ResetTransient();
+      InvalidateArtTileLayers();
+    }
   }
 
 private:
@@ -1990,25 +1999,70 @@ private:
 
     const int selectedArt = volumart::art::NormalizeCustomArtStyle(mBuilderAmp.art);
     const IRECT artClip = artViewport.GetPadded(3.f);
+    const float backingScale = g.GetScreenScale() * g.GetDrawScale();
+    const float invScale = static_cast<float>(1.0 / std::max(static_cast<double>(backingScale), 1e-3));
+    std::array<BuilderArtTileLayout, kNumCustomArts> tileLayouts{};
+    for (int a = 0; a < kNumCustomArts; a++)
+      tileLayouts[(size_t)a] = LayoutBuilderArtTile(a, artViewport, artClip);
+
+    // Build missing visible tile layers before PathClipRegion(artClip): StartLayer/EndLayer
+    // mutates the clip region. AlignLayerLogicalExtent keeps FBO and GL viewport sizes
+    // identical at fractional scales (1.25x, 1.5x), and filling HERO_BG keeps every texel
+    // opaque (alpha == 1) so NanoVG FBO blits avoid double-premultiplication darkening.
+    for (int a = 0; a < kNumCustomArts; a++)
+    {
+      const auto& tl = tileLayouts[(size_t)a];
+      if (!tl.swatchVisible)
+        continue;
+      const volum::CustomArtTileKey want = volum::MakeCustomArtTileKey(
+        a, tl.swatchArt.L, tl.swatchArt.T, tl.swatchArt.W(), tl.swatchArt.H(), backingScale);
+      auto& layer = mArtTileLayers[(size_t)a];
+      auto& cachedKey = mArtTileKeys[(size_t)a];
+      if (!g.CheckLayer(layer) || !volum::CustomArtTileMatches(cachedKey, want))
+      {
+        const float dx = static_cast<float>(want.subXMilli) * 0.001f * invScale;
+        const float dy = static_cast<float>(want.subYMilli) * 0.001f * invScale;
+        const IRECT layerBounds(0.f, 0.f, static_cast<float>(want.logicalW), static_cast<float>(want.logicalH));
+        const IRECT localSwatch(dx, dy, dx + tl.swatchArt.W(), dy + tl.swatchArt.H());
+        g.StartLayer(this, layerBounds);
+        g.FillRect(VoLumColors::HERO_BG, layerBounds);
+        DrawCustomAmpArt(g, localSwatch, a);
+        layer = g.EndLayer();
+        cachedKey = want;
+      }
+    }
+
     g.PathClipRegion(artClip);
     for (int a = 0; a < kNumCustomArts; a++)
     {
-      const auto box =
-        volum::artpicker::TileRect(a, artViewport.L, artViewport.T, artViewport.W(), mBuilderArtScroll, kNumCustomArts);
-      const IRECT t(box.L, box.T, box.R, box.B);
-      if (t.B < artClip.T || t.T > artClip.B)
+      const auto& tl = tileLayouts[(size_t)a];
+      if (!tl.visible)
         continue;
+      const IRECT& t = tl.tile;
       const bool selArt = (selectedArt == a);
       if (selArt)
         g.FillRoundRect(IColor(60, 232, 196, 96), t.GetPadded(2.5f), 8.f); // soft gold glow
       g.FillRoundRect(VoLumColors::HERO_BG, t, 6.f);
-      const IRECT swatchArt = t.GetPadded(-7.f);
-      const IRECT swatchClip(std::max(swatchArt.L, artClip.L), std::max(swatchArt.T, artClip.T),
-                             std::min(swatchArt.R, artClip.R), std::min(swatchArt.B, artClip.B));
-      if (swatchClip.W() > 0.5f && swatchClip.H() > 0.5f)
+      if (tl.swatchVisible)
       {
-        g.PathClipRegion(swatchClip);
-        DrawCustomAmpArt(g, swatchArt, a);
+        g.PathClipRegion(tl.swatchClip);
+        const auto& layer = mArtTileLayers[(size_t)a];
+        if (layer && g.CheckLayer(layer))
+        {
+          const float dx = static_cast<float>(mArtTileKeys[(size_t)a].subXMilli) * 0.001f * invScale;
+          const float dy = static_cast<float>(mArtTileKeys[(size_t)a].subYMilli) * 0.001f * invScale;
+          const IRECT lb = layer->Bounds();
+          const auto* apiBmp = layer->GetBitmap().GetAPIBitmap();
+          const int fboW = apiBmp ? apiBmp->GetWidth() : 0;
+          const int fboH = apiBmp ? apiBmp->GetHeight() : 0;
+          const auto dest = volum::ComputeLayerBlitRect(
+            tl.swatchArt.L - dx, tl.swatchArt.T - dy, lb.W(), lb.H(), fboW, fboH, backingScale);
+          g.DrawBitmap(layer->GetBitmap(), IRECT(dest.L, dest.T, dest.R, dest.B), 0, 0, nullptr);
+        }
+        else
+        {
+          DrawCustomAmpArt(g, tl.swatchArt, a);
+        }
         g.PathClipRegion(artClip);
       }
       g.DrawRoundRect(selArt ? VoLumColors::GOLD : VoLumColors::TEAL_DIM, t, 6.f, nullptr, selArt ? 1.8f : 1.f);
@@ -2020,7 +2074,7 @@ private:
         g.DrawLine(IColor(255, 22, 22, 30), bx - 0.7f, by + 2.4f, bx + 3.f, by - 2.4f, nullptr, 1.6f);
       }
       volum::artpicker::TileBox hit{};
-      if (volum::artpicker::ClippedHitBox(box, artViewport.T, artViewport.B, hit))
+      if (volum::artpicker::ClippedHitBox(tl.box, artViewport.T, artViewport.B, hit))
         AddHotspot(IRECT(hit.L, hit.T, hit.R, hit.B), kArtBase + a, volumart::kCustomArtSpecs[a].tooltip);
     }
     g.PathClipRegion();
@@ -2228,12 +2282,61 @@ private:
   IRECT mManageTrack;
   volum::scroll::ScrollMetrics mManageScrollM;
   volum::scroll::Interaction mManageBar;
+  struct BuilderArtTileLayout
+  {
+    volum::artpicker::TileBox box{};
+    IRECT tile;
+    IRECT swatchArt;
+    IRECT swatchClip;
+    bool visible = false;
+    bool swatchVisible = false;
+  };
+
+  BuilderArtTileLayout LayoutBuilderArtTile(int style, const IRECT& artViewport, const IRECT& artClip) const
+  {
+    BuilderArtTileLayout out;
+    out.box = volum::artpicker::TileRect(
+      style, artViewport.L, artViewport.T, artViewport.W(), mBuilderArtScroll, volum::custom::kNumCustomArts);
+    out.tile = IRECT(out.box.L, out.box.T, out.box.R, out.box.B);
+    if (out.tile.B < artClip.T || out.tile.T > artClip.B)
+      return out;
+    out.visible = true;
+    out.swatchArt = out.tile.GetPadded(-7.f);
+    out.swatchClip = IRECT(std::max(out.swatchArt.L, artClip.L), std::max(out.swatchArt.T, artClip.T),
+                           std::min(out.swatchArt.R, artClip.R), std::min(out.swatchArt.B, artClip.B));
+    out.swatchVisible = out.swatchClip.W() > 0.5f && out.swatchClip.H() > 0.5f;
+    return out;
+  }
+
+  // Never destroy ILayerPtrs outside Draw(): on Windows, IGraphicsNanoVG::DeleteFBO
+  // calls glDeleteFramebuffers immediately when !mInDraw without activating VoLum's
+  // GL context. Invalidate keys here and release FBOs on the next context-bound
+  // Draw() (or during IGraphicsNanoVG::OnViewDestroyed -> RemoveAllControls).
+  void InvalidateArtTileLayers()
+  {
+    mArtTileKeys = {};
+    mReleaseArtTileLayers = true;
+  }
+
+  void ReleaseArtTileLayersInDraw()
+  {
+    if (!mReleaseArtTileLayers)
+      return;
+    for (auto& layer : mArtTileLayers)
+      layer = nullptr;
+    mArtTileKeys = {};
+    mReleaseArtTileLayers = false;
+  }
+
   float mBuilderFileScroll = 0.f; // builder file-manifest scroll offset (px)
   float mBuilderArtScroll = 0.f; // builder art-gallery scroll offset (px)
   IRECT mBuilderArtViewport;
   IRECT mBuilderArtTrack;
   volum::scroll::ScrollMetrics mBuilderArtScrollM;
   volum::scroll::Interaction mBuilderArtBar;
+  std::array<ILayerPtr, volum::custom::kNumCustomArts> mArtTileLayers{};
+  std::array<volum::CustomArtTileKey, volum::custom::kNumCustomArts> mArtTileKeys{};
+  bool mReleaseArtTileLayers = false;
 
   BuilderSavedCallback mBuilderSaved;
   ChangedCallback mChanged;
