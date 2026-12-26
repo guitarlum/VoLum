@@ -673,8 +673,8 @@ TEST_CASE("Pitch burst: 96 kHz and 192 kHz decimated tracker accuracy across 41-
         maxErrRefCents = std::max(maxErrRefCents, errRef);
       }
     }
-    INFO("sr=" << sr << " cases=" << cases << " grossErrors=" << grossErrors
-               << " maxErrTruthCents=" << maxErrTruthCents << " maxErrRefCents=" << maxErrRefCents);
+    INFO("sr=" << sr << " cases=" << cases << " grossErrors=" << grossErrors << " maxErrTruthCents=" << maxErrTruthCents
+               << " maxErrRefCents=" << maxErrRefCents);
     CHECK(cases >= 120);
     CHECK(grossErrors == 0);
     CHECK(maxErrTruthCents <= 0.2);
@@ -697,7 +697,8 @@ TEST_CASE("Pitch burst: 96 kHz and 192 kHz POLY and DROP coarse-to-fine lag agre
     for (Character ch : {Character::Poly, Character::Drop})
     {
       const auto g = GranularVoice::SpliceGeometryFor(ch, sr);
-      const double dLo = static_cast<double>(g.xfade) + (g.fixedGrain ? 2.0 : static_cast<double>(g.search) + sr * 0.005 + 2.0);
+      const double dLo =
+        static_cast<double>(g.xfade) + (g.fixedGrain ? 2.0 : static_cast<double>(g.search) + sr * 0.005 + 2.0);
       const double dHi = dLo + static_cast<double>(g.band);
       struct DirCase
       {
@@ -738,8 +739,8 @@ TEST_CASE("Pitch burst: 96 kHz and 192 kHz POLY and DROP coarse-to-fine lag agre
 
           // For DROP, splice jumps by roughly one pitch period (~9-12 ms) rather than full band.
           const double sep = g.fixedGrain ? static_cast<double>(g.band) : (sr / 110.0);
-          const double cand = dc.wantHighDelay ? std::max(static_cast<double>(g.xfade) + 1.0, curDelay - sep)
-                                               : (curDelay + sep);
+          const double cand =
+            dc.wantHighDelay ? std::max(static_cast<double>(g.xfade) + 1.0, curDelay - sep) : (curDelay + sep);
           const size_t count = static_cast<size_t>(dc.lagMax - dc.lagMin + 1);
           const double refPick = voice.DebugWsolaRefineRangeReference(cand, dc.lagMin, dc.lagMax, dc.preferNearest);
           const int refLag = static_cast<int>(std::llround(refPick - cand));

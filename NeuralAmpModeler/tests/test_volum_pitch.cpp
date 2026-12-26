@@ -751,7 +751,8 @@ TEST_CASE("VoLumPitch <= 50 kHz (44.1 kHz, 48 kHz, and 50 kHz boundary) is bit-i
       for (size_t i = 0; i < n; ++i)
       {
         const double t = static_cast<double>(i) / sr;
-        in[i] += static_cast<DSP_SAMPLE>((0.3 / h) * std::exp(-t * (0.5 + 0.3 * h)) * std::sin(2.0 * M_PI * 110.0 * h * t));
+        in[i] +=
+          static_cast<DSP_SAMPLE>((0.3 / h) * std::exp(-t * (0.5 + 0.3 * h)) * std::sin(2.0 * M_PI * 110.0 * h * t));
       }
 
     struct Case
@@ -858,7 +859,8 @@ TEST_CASE("VoLumPitch consecutive rate switches across DROP, Octaver, and POLY k
         REQUIRE(std::isfinite(static_cast<double>(v)));
         peak = std::max(peak, std::abs(static_cast<double>(v)));
       }
-      INFO("VoLumPitch sr=", sr, " mode=", static_cast<int>(cfg.mode), " ch=", static_cast<int>(cfg.ch), " peak=", peak);
+      INFO(
+        "VoLumPitch sr=", sr, " mode=", static_cast<int>(cfg.mode), " ch=", static_cast<int>(cfg.ch), " peak=", peak);
       CHECK(peak > 0.05);
       CHECK(peak < 6.0);
     }

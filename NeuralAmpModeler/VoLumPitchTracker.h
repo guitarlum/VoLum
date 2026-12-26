@@ -76,7 +76,8 @@ public:
     mPeriodScratch.assign(static_cast<size_t>(2 * tmax + 4), 0.0);
     mLagCorr.assign(static_cast<size_t>(tmax + 1), 0.0);
     mNormCorr.assign(static_cast<size_t>(tmax + 1), 0.0);
-    const int dtmax = (mDecim > 1) ? static_cast<int>(std::ceil((mSampleRate / static_cast<double>(mDecim)) / kPminFreq)) : 0;
+    const int dtmax =
+      (mDecim > 1) ? static_cast<int>(std::ceil((mSampleRate / static_cast<double>(mDecim)) / kPminFreq)) : 0;
     mDecimScratchF.assign(dtmax > 0 ? static_cast<size_t>(2 * dtmax + 16) : 0, 0.0f);
     mLagCorrF.assign(dtmax > 0 ? static_cast<size_t>(dtmax + 16) : 0, 0.0f);
   }
