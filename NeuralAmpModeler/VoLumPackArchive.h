@@ -18,7 +18,6 @@
 // Tests: tests/test_volum_pack.cpp.
 
 #include <algorithm>
-#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
@@ -94,20 +93,12 @@ inline uint32_t Crc32(const void* data, size_t size, uint32_t seed = 0)
   if (!p || size == 0)
     return crc ^ 0xFFFFFFFFu;
 
-  if constexpr (std::endian::native == std::endian::little)
+  while (size >= 8)
   {
-    while (size >= 8)
-    {
-      uint32_t lo = 0;
-      uint32_t hi = 0;
-      std::memcpy(&lo, p, 4);
-      std::memcpy(&hi, p + 4, 4);
-      lo ^= crc;
-      crc = t[7][lo & 0xFFu] ^ t[6][(lo >> 8) & 0xFFu] ^ t[5][(lo >> 16) & 0xFFu] ^ t[4][lo >> 24] ^ t[3][hi & 0xFFu]
-            ^ t[2][(hi >> 8) & 0xFFu] ^ t[1][(hi >> 16) & 0xFFu] ^ t[0][hi >> 24];
-      p += 8;
-      size -= 8;
-    }
+    crc = t[7][(crc & 0xFFu) ^ p[0]] ^ t[6][((crc >> 8) & 0xFFu) ^ p[1]] ^ t[5][((crc >> 16) & 0xFFu) ^ p[2]]
+          ^ t[4][(crc >> 24) ^ p[3]] ^ t[3][p[4]] ^ t[2][p[5]] ^ t[1][p[6]] ^ t[0][p[7]];
+    p += 8;
+    size -= 8;
   }
   while (size--)
     crc = t[0][(crc ^ *p++) & 0xFFu] ^ (crc >> 8);
