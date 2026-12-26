@@ -1801,9 +1801,7 @@ inline FileProbeStatus StreamRegularFile(const std::filesystem::path& path, bool
       return FileProbeStatus::NotWritable;
     return FileProbeStatus::Unreadable;
   }
-  struct stat st
-  {
-  };
+  struct stat st{};
   if (::fstat(file.fd, &st) != 0 || !S_ISREG(st.st_mode))
     return FileProbeStatus::Unreadable;
   if (requireWritable && (st.st_mode & S_IWUSR) == 0)
