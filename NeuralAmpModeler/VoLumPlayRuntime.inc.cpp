@@ -203,6 +203,12 @@ void NeuralAmpModeler::_VolumRefreshPlaySurface()
     if (plate->IsHidden() != chrome.hideHeaderPlate)
       plate->Hide(mode == volum::UiMode::Play);
   }
+  for (int bTag : {kCtrlTagVoLumBuildLogo, kCtrlTagVoLumViewPivot, kCtrlTagVoLumCompareAB})
+  {
+    if (auto* ctrl = pGfx->GetControlWithTag(bTag))
+      if (ctrl->IsHidden() != chrome.hideHeaderPlate)
+        ctrl->Hide(chrome.hideHeaderPlate);
+  }
   if (auto* toggle = pGfx->GetControlWithTag(kCtrlTagVoLumModeToggle))
     toggle->As<VoLumModeToggleControl>()->SetMode(mode);
   if (auto* tip = pGfx->GetControlWithTag(kCtrlTagVoLumBuildTip))
@@ -322,6 +328,9 @@ void NeuralAmpModeler::_VolumFocusBuildEffect(int focus)
   const auto f = static_cast<EVoLumEffectFocus>(focus);
   mVolumExpandedSection = volum::SectionForEffectFocus(f);
   mVolumFocusedEffect = f;
+  mVolumBuildAtlasOpen = false;
+  if (f != EVoLumEffectFocus::AMP)
+    mVolumExpandedRackFx = volum::build_b::RackUnitForEffectFocus(f);
   _VolumSetUiMode(volum::UiMode::Build);
 }
 
@@ -354,6 +363,7 @@ bool NeuralAmpModeler::VolumRecallSound(const std::string& ampId, const std::str
     mVolumAmpIdx = factoryAmp;
     mVolumCustomMainIdx = -1;
     mVolumCustomMainId.clear();
+    mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Factory(factoryAmp));
     _VolumRestoreFromSettings(factoryAmp);
     _VolumRefreshChannels();
     mVolumNeedsLoad.store(true);

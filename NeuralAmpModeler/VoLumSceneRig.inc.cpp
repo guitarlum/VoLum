@@ -297,6 +297,7 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
   mVolumAmpIdx = ampIdx;
   mVolumCustomMainIdx = -1; // back on a factory amp
   mVolumCustomMainId.clear();
+  mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Factory(ampIdx));
   _VolumRestoreFromSettings(ampIdx);
   _VolumRefreshChannels();
   mVolumNeedsLoad.store(true);
@@ -315,8 +316,10 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
   auto* pGfx = GetUI();
   if (!pGfx)
     return;
-  auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage)->As<VoLumHeroImageControl>();
-  auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText)->As<VoLumSubRowTextControl>();
+  auto* heroRaw = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage);
+  auto* heroCtrl = heroRaw ? heroRaw->As<VoLumHeroImageControl>() : nullptr;
+  auto* nameRaw = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText);
+  auto* nameCtrl = nameRaw ? nameRaw->As<VoLumSubRowTextControl>() : nullptr;
   if (nameCtrl && mVolumExpandedSection == EVoLumSection::AMP)
     nameCtrl->SetName(volum::kAmps[ampIdx].displayName, true);
   if (heroCtrl)
@@ -339,6 +342,9 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
     list->SetSelected(ampIdx); // also clears any custom selection
   }
 
+  mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
+  mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
+
   if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
   {
     auto* trip = tripCtrl->As<VoLumTriptychControl>();
@@ -348,10 +354,10 @@ void NeuralAmpModeler::_VolumSelectFactoryAmp(int ampIdx, bool snapshotOutgoing)
                    volum::kAmps[ampIdx].displayName,
                    _VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), "NAM 1"),
                    _VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), "NAM 2"));
-    mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
-    mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
     trip->SetDirty(false);
   }
+
+  _VolumSyncBuildBControls(pGfx);
 }
 
 void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
@@ -367,6 +373,8 @@ void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
     _VolumSaveCurrentToSettings();
   mVolumCustomMainIdx = customIdx;
   mVolumCustomMainId = volum::custom::CustomAmpIdAt(customIdx);
+  if (!mVolumCustomMainId.empty())
+    mVolumCompareHistory.OnAmpSelected(volum::build_b::AmpRef::Custom(mVolumCustomMainId));
   // Point the preset bank at this custom amp's owner key and drop any recalled
   // preset carried over from the previous amp.
   _VolumSyncPresetOwner();
@@ -399,6 +407,9 @@ void NeuralAmpModeler::_VolumSelectCustomAmp(int customIdx)
   // the previous SUPPORT partner's names / enables / IR chip on screen.
   _VolumApplyCustomMainCabs(customIdx);
   _VolumApplyFocusedLaneCabs();
+  mVolumPreLockUiDirty = mVolumPreLocked && _VolumIsPreDirty();
+  mVolumPostLockUiDirty = mVolumPostLocked && _VolumIsPostDirty();
+  _VolumSyncBuildBControls(pGfx);
 }
 
 // Build the pure planner's input for one lane from live backend state. The only
@@ -544,8 +555,11 @@ void NeuralAmpModeler::_VolumReanchorCustomMain()
   }
   mVolumCustomMainIdx = idx;
   if (auto* pGfx = GetUI())
+  {
     if (auto* al = pGfx->GetControlWithTag(kCtrlTagVoLumAmpList))
       al->As<VoLumAmpListControl>()->SetCustomSelected(idx);
+    _VolumSyncBuildBControls(pGfx);
+  }
 }
 
 void NeuralAmpModeler::_VolumSetCustomChannelStepper(int customIdx, bool supportLane, int channel)

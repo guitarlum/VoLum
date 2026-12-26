@@ -31,6 +31,7 @@ public:
   // Fired when the user steps presets with the < / > arrows; the host applies
   // that preset (settings recall) and drives the bar back via SelectName.
   using RecallCallback = std::function<void(int index)>;
+  using QuickSaveCallback = std::function<void()>;
 
   VoLumPresetBarControl(const IRECT& bounds, OpenCallback openCb)
   : IControl(bounds)
@@ -39,6 +40,7 @@ public:
   }
 
   void SetRecallCallback(RecallCallback cb) { mRecall = std::move(cb); }
+  void SetQuickSaveCallback(QuickSaveCallback cb) { mQuickSave = std::move(cb); }
 
   // Set the active amp's preset bank. Clears selection (the caller re-selects).
   // Empty list => "No Preset"; dirty is preserved so a follow-up recompute
@@ -121,9 +123,25 @@ public:
     g.DrawText(arrow, "<", PrevRect());
     g.DrawText(arrow, ">", NextRect());
 
-    // No caret / no "PRESET" caption: only the two cycle arrows reserve side
-    // space. Empty -> "No Preset". Clean -> name. Dirty -> "<name> (unsaved)".
-    const IRECT mid = mRECT.GetReducedFromLeft(22.f).GetReducedFromRight(22.f);
+    const bool hasSave = HasQuickSave();
+    if (hasSave)
+    {
+      const IRECT sr = SaveRect();
+      if (mHoverPart == 3)
+        g.FillRect(VoLumColors::SEL_BG_SOFT, sr.GetPadded(-1.f));
+      else if (mDirtyEdit)
+        g.FillRect(IColor(32, 232, 168, 92), sr.GetPadded(-1.f));
+      g.DrawLine(VoLumColors::DIVIDER, sr.L, mRECT.T + 3.f, sr.L, mRECT.B - 3.f);
+      g.DrawLine(VoLumColors::DIVIDER, sr.R, mRECT.T + 3.f, sr.R, mRECT.B - 3.f);
+      const IColor saveCol =
+        mDirtyEdit ? VoLumColors::GOLD : (mHoverPart == 3 ? VoLumColors::TEXT_BRIGHT : VoLumColors::CREAM_DIM);
+      DrawQuickSaveGlyph(g, sr.GetPadded(-5.f), saveCol);
+    }
+
+    // No caret / no "PRESET" caption: only the cycle arrows (and optional save
+    // button) reserve side space. Empty -> "No Preset". Clean -> name.
+    // Dirty -> "<name> (unsaved)".
+    const IRECT mid = mRECT.GetReducedFromLeft(22.f).GetReducedFromRight(hasSave ? 46.f : 22.f);
     std::string label;
     IColor col;
     if (mEmpty || mName.empty())
@@ -141,16 +159,19 @@ public:
       label = mName;
       col = VoLumColors::TEXT_BRIGHT;
     }
-    // Clip to the centre area so a long name can never spill over the arrows.
+    // Clip + ellipsize to the centre area so a very long preset name truncates cleanly.
     const IRECT nameR = mid.GetPadded(-2.f, 0.f, -2.f, 0.f);
+    const IText nameTxt(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    const std::string& fitLbl = FitTextToWidth(mNameMemo, g, nameTxt, label.c_str(), nameR.W() - 2.f);
     g.PathClipRegion(nameR);
-    g.DrawText(IText(13.f, col, "Josefin-Bold", EAlign::Center, EVAlign::Middle), label.c_str(), nameR);
+    g.DrawText(nameTxt, fitLbl.c_str(), nameR);
     g.PathClipRegion();
   }
 
   void OnMouseDown(float x, float y, const IMouseMod&) override
   {
     const auto pressed = mSecondPress.Press();
+    (void)pressed;
     if (!mList.empty() && PrevRect().Contains(x, y))
     {
       Step(-1);
@@ -161,11 +182,16 @@ public:
       Step(1);
       return;
     }
+    if (HasQuickSave() && SaveRect().Contains(x, y))
+    {
+      mQuickSave();
+      return;
+    }
     if (mOpen)
       mOpen();
   }
 
-  // Only the arrows repeat: the name opens the preset menu.
+  // Only the arrows repeat: the name opens the preset menu, save triggers once.
   void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
   {
     if (mSecondPress.Take() && !mList.empty() && (PrevRect().Contains(x, y) || NextRect().Contains(x, y)))
@@ -175,17 +201,34 @@ public:
   void OnMouseOver(float x, float y, const IMouseMod&) override
   {
     mMouseIsOver = true;
+    int part = 2;
     const char* tip = "Open presets";
     if (!mList.empty() && PrevRect().Contains(x, y))
+    {
+      part = 1;
       tip = "Previous preset";
+    }
     else if (!mList.empty() && NextRect().Contains(x, y))
+    {
+      part = 4;
       tip = "Next preset";
-    SetTooltip(tip);
-    SetDirty(false);
+    }
+    else if (HasQuickSave() && SaveRect().Contains(x, y))
+    {
+      part = 3;
+      tip = "Save preset (Ctrl+S)";
+    }
+    if (part != mHoverPart)
+    {
+      mHoverPart = part;
+      SetTooltip(tip);
+      SetDirty(false);
+    }
   }
   void OnMouseOut() override
   {
     mMouseIsOver = false;
+    mHoverPart = 0;
     SetTooltip("");
     SetDirty(false);
   }
@@ -213,16 +256,43 @@ private:
     SetDirty(false);
   }
 
+  bool HasQuickSave() const { return static_cast<bool>(mQuickSave) && mRECT.W() >= 180.f; }
   IRECT PrevRect() const { return mRECT.GetFromLeft(22.f); }
   IRECT NextRect() const { return mRECT.GetFromRight(22.f); }
+  IRECT SaveRect() const { return IRECT(mRECT.R - 46.f, mRECT.T, mRECT.R - 22.f, mRECT.B); }
+
+  static void DrawQuickSaveGlyph(IGraphics& g, const IRECT& r, const IColor& col)
+  {
+    const float s = std::min(r.W(), r.H());
+    const float cx = r.MW();
+    const float cy = r.MH();
+    const float l = cx - s * 0.5f;
+    const float t = cy - s * 0.5f;
+    const float rr = cx + s * 0.5f;
+    const float b = cy + s * 0.5f;
+    const float notch = s * 0.24f;
+    g.PathClear();
+    g.PathMoveTo(l, t);
+    g.PathLineTo(rr - notch, t);
+    g.PathLineTo(rr, t + notch);
+    g.PathLineTo(rr, b);
+    g.PathLineTo(l, b);
+    g.PathClose();
+    g.PathStroke(IPattern(col), 1.25f);
+    g.DrawRect(col, IRECT(l + s * 0.22f, t, rr - s * 0.28f, t + s * 0.34f), nullptr, 1.0f);
+    g.DrawRect(col, IRECT(l + s * 0.18f, b - s * 0.36f, rr - s * 0.18f, b), nullptr, 1.0f);
+  }
 
   std::string mName;
   bool mEmpty = true;
   bool mDirtyEdit = false;
   bool mFactory = false;
+  int mHoverPart = 0;
   std::vector<std::string> mList;
   int mIdx = -1;
   OpenCallback mOpen;
   RecallCallback mRecall;
+  QuickSaveCallback mQuickSave;
+  volum::textfit::Memo mNameMemo;
   volum::ui::SecondPressGate mSecondPress;
 };

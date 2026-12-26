@@ -50,6 +50,9 @@
 #include "VoLumControls.h"
 #include "VoLumMasterFaderControl.h"
 #include "VoLumCustomUi.h"
+#include "VoLumBuildBChrome.h"
+#include "VoLumLiveRackControl.h"
+#include "VoLumSonicAtlasControl.h"
 #include "VoLumCustomNamImport.h"
 #include "VoLumPlaySurface.h"
 #include "VoLumPackOverlay.h"
@@ -1153,8 +1156,11 @@ void NeuralAmpModeler::OnIdle()
       mVolumPreLockUiDirty = preDirty;
       mVolumPostLockUiDirty = postDirty;
       if (auto* pGfx = GetUI())
+      {
         if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
           tripCtrl->SetDirty(false);
+        _VolumSyncBuildBControls(pGfx);
+      }
     }
   }
   else
@@ -2038,8 +2044,11 @@ void NeuralAmpModeler::_VolumRefreshPrePostLockChrome(int paramIdx)
     mVolumPostLockUiDirty = _VolumIsPostDirty();
 
   if (auto* pGfx = GetUI())
+  {
     if (auto* tripCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumTriptych))
       tripCtrl->SetDirty(false);
+    _VolumSyncBuildBControls(pGfx);
+  }
 }
 
 void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
@@ -2139,6 +2148,8 @@ void NeuralAmpModeler::OnParamChangeUI(int paramIdx, EParamSource source)
     }
 
     _VolumRefreshPrePostLockChrome(paramIdx);
+    if (mVolumUiMode == volum::UiMode::Build)
+      _VolumSyncBuildBControls(pGraphics);
 
     // After the mode switch. Recompute saves the live knobs into the current
     // mode slot; doing that first would stamp the outgoing knobs onto the mode
@@ -2968,4 +2979,5 @@ void NeuralAmpModeler::_UpdateMeters(sample** inputPointer, sample** outputPoint
 #include "Unserialization.cpp"
 
 #include "VoLumLayoutBuild.inc.cpp"
+#include "VoLumBuildBRuntime.inc.cpp"
 #include "VoLumUpdateCheck.inc.cpp"

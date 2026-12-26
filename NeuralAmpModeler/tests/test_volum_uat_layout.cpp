@@ -835,6 +835,7 @@ TEST_CASE("PLAY rail follows the LIVE slot instead of pinning it")
 TEST_CASE("BUILD status row is padded; hint sits under it")
 {
   const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
+  const std::string buildB = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumBuildBLayout.h");
   const std::string footer = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumCoreControls.h");
   const std::string hint = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumKeyboardNav.h");
   const auto footerClass = footer.find("class VoLumFooterControl");
@@ -844,11 +845,12 @@ TEST_CASE("BUILD status row is padded; hint sits under it")
   const std::string footerBody = footer.substr(footerClass, 900);
   const std::string hintBody = hint.substr(hintClass, 800);
   CHECK(layout.find("hintH + 6.f + footerH") == std::string::npos);
-  CHECK(layout.find("footerGap + footerH + hintH") != std::string::npos);
-  CHECK(layout.find("const float footerH = 24.f;") != std::string::npos);
-  CHECK(layout.find("const float hintH = 16.f;") != std::string::npos);
-  CHECK(layout.find("footerArea.T - 6.f - hintH") == std::string::npos);
-  CHECK(layout.find("IRECT hintArea(mainL, footerArea.B, mainR, footerArea.B + hintH)") != std::string::npos);
+  CHECK(buildB.find("inline constexpr float kFooterH = 24.f;") != std::string::npos);
+  CHECK(buildB.find("inline constexpr float kHintH = 16.f;") != std::string::npos);
+  CHECK(buildB.find("g.hint = {bounds.L + kMarginX, g.footer.B, bounds.R - kMarginX, g.footer.B + kHintH};")
+        != std::string::npos);
+  CHECK(layout.find("new VoLumFooterControl(geom.footer.As<IRECT>())") != std::string::npos);
+  CHECK(layout.find("new VoLumKeyboardHintControl(geom.hint.As<IRECT>())") != std::string::npos);
   CHECK(footerBody.find("FitTextToWidth") != std::string::npos);
   CHECK(footerBody.find("void SetStatus(const char* text, bool alert)") != std::string::npos);
   CHECK(hintBody.find("FillRoundRect") == std::string::npos);

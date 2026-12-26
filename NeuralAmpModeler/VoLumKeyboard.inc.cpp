@@ -67,12 +67,14 @@ bool NeuralAmpModeler::_SwitchVoLumKeyboardSection(EVoLumSection section)
 {
   _ClearVoLumKnobSelection();
   const bool previousFocus = mVolumDualAmpFocusedSupport;
+  mVolumBuildAtlasOpen = false;
   mVolumExpandedSection = section;
 
   switch (section)
   {
     case EVoLumSection::PRE:
       mVolumFocusedEffect = EVoLumEffectFocus::COMP;
+      mVolumExpandedRackFx = volum::build_b::RackUnit::Comp;
       mVolumDualAmpFocusedSupport = false;
       break;
     case EVoLumSection::AMP:
@@ -92,6 +94,7 @@ bool NeuralAmpModeler::_SwitchVoLumKeyboardSection(EVoLumSection section)
         mVolumFocusedEffect = EVoLumEffectFocus::TREMOLO;
       else
         mVolumFocusedEffect = EVoLumEffectFocus::CHORUS;
+      mVolumExpandedRackFx = volum::build_b::RackUnitForEffectFocus(mVolumFocusedEffect);
       mVolumDualAmpFocusedSupport = false;
       break;
   }
@@ -129,12 +132,15 @@ bool NeuralAmpModeler::_CycleVoLumKeyboardTarget(int direction)
         if (targets[i] == mVolumFocusedEffect)
           current = i;
       mVolumFocusedEffect = targets[wrap(current + direction, 4)];
+      mVolumExpandedRackFx = volum::build_b::RackUnitForEffectFocus(mVolumFocusedEffect);
+      mVolumBuildAtlasOpen = false;
       mVolumDualAmpFocusedSupport = false;
       break;
     }
     case EVoLumSection::AMP:
     {
       mVolumFocusedEffect = EVoLumEffectFocus::AMP;
+      mVolumBuildAtlasOpen = false;
       mVolumDualAmpFocusedSupport = GetParam(kDualAmpActive)->Bool() ? !mVolumDualAmpFocusedSupport : false;
       break;
     }
@@ -151,6 +157,8 @@ bool NeuralAmpModeler::_CycleVoLumKeyboardTarget(int direction)
         if (targets[i] == mVolumFocusedEffect)
           current = i;
       mVolumFocusedEffect = targets[wrap(current + direction, 4)];
+      mVolumExpandedRackFx = volum::build_b::RackUnitForEffectFocus(mVolumFocusedEffect);
+      mVolumBuildAtlasOpen = false;
       mVolumDualAmpFocusedSupport = false;
       break;
     }

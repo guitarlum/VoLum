@@ -16,7 +16,7 @@
 // Include only from the plugin translation
 // unit, after the iPlug/IGraphics headers and VoLumDiagLog.h.
 
-#if defined(OS_WIN) && defined(IGRAPHICS_NANOVG) && defined(IGRAPHICS_GL)
+#if (defined(OS_WIN) || defined(OS_LINUX)) && defined(IGRAPHICS_NANOVG) && defined(IGRAPHICS_GL)
   #include <chrono>
   #include <cstdio>
   #include <cstdlib>

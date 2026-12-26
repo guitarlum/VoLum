@@ -41,6 +41,7 @@
 #include "VoLumPrePedalCaptures.h"
 #include "VoLumSettingsFileIO.h"
 #include "VoLumTriptychState.h"
+#include "VoLumBuildBLayout.h"
 #include "VoLumUserSettingsIO.h"
 #include "VoLumTunerDSP.h"
 #include "VoLumMetronomeDSP.h"
@@ -149,6 +150,16 @@ enum ECtrlTags
   kCtrlTagVoLumNameDialog,
   kCtrlTagVoLumMasterFader,
   kCtrlTagVoLumPlayMasterFader,
+  // Entry B (The Sonic Atlas & Live Rack) controls
+  kCtrlTagVoLumBuildLogo,
+  kCtrlTagVoLumViewPivot,
+  kCtrlTagVoLumCompareAB,
+  kCtrlTagVoLumAmpIdentity,
+  kCtrlTagVoLumAmpPanels,
+  kCtrlTagVoLumGainCompass,
+  kCtrlTagVoLumSignalRail,
+  kCtrlTagVoLumLiveRack,
+  kCtrlTagVoLumSonicAtlas,
   kNumCtrlTags
 };
 
@@ -356,6 +367,19 @@ public:
   // lambda); defined in VoLumLayoutBuild.inc.cpp.
   void _BuildVoLumLayout(iplug::igraphics::IGraphics* pGraphics);
   void _UpdateVoLumLayout(iplug::igraphics::IGraphics* pGfx = nullptr);
+  // Entry B (The Sonic Atlas & Live Rack) runtime actions & state sync
+  void _VolumSetBuildAtlasOpen(bool open);
+  void _VolumSetExpandedRackFx(volum::build_b::RackUnit unit);
+  void _VolumToggleCompareAB();
+  void _VolumPinCompareSlot(bool isSlotA, const volum::build_b::AmpRef& ref);
+  void _VolumToggleHoldPedals();
+  void _VolumOpenCustomAmpBuilder();
+  void _VolumEditCustomAmp(int customIdx);
+  void _VolumDeleteCustomAmp(int customIdx);
+  volum::build_b::AmpRef _VolumCurrentAmpRef() const;
+  std::string _VolumDisplayNameForAmpRef(const volum::build_b::AmpRef& ref) const;
+  void _VolumSyncBuildBControls(iplug::igraphics::IGraphics* pGfx = nullptr);
+  void _VolumPositionExpandedRackDrawer(iplug::igraphics::IGraphics* pGfx, const volum::build_b::Rect& drawer);
   void _ToggleVoLumTuner();
   void _ToggleVoLumMetronomePanel();
   void _VolumRefreshPrePedalCaptures();
@@ -613,6 +637,41 @@ private:
 
   EVoLumSection mVolumExpandedSection = EVoLumSection::AMP;
   EVoLumEffectFocus mVolumFocusedEffect = EVoLumEffectFocus::AMP;
+  bool mVolumBuildAtlasOpen = false;
+  volum::build_b::RackUnit mVolumExpandedRackFx = volum::build_b::RackUnit::Delay;
+  volum::build_b::CompareHistory mVolumCompareHistory;
+
+  struct VoLumBuildBKnobTriplet
+  {
+    iplug::igraphics::IControl* label = nullptr;
+    iplug::igraphics::IControl* knob = nullptr;
+    iplug::igraphics::IControl* value = nullptr;
+  };
+  struct VoLumBuildBTogglePair
+  {
+    iplug::igraphics::IControl* sw = nullptr;
+    iplug::igraphics::IControl* label = nullptr;
+  };
+  struct VoLumBuildBDrawerRefs
+  {
+    std::array<VoLumBuildBKnobTriplet, 3> pitchTrans{};
+    std::array<VoLumBuildBKnobTriplet, 4> pitchOct{};
+    iplug::igraphics::IControl* pitchVoicingPill = nullptr;
+    iplug::igraphics::IControl* pitchTransCharPill = nullptr;
+    std::array<VoLumBuildBKnobTriplet, 4> comp{};
+    std::array<VoLumBuildBKnobTriplet, 6> nam1{};
+    std::array<VoLumBuildBKnobTriplet, 6> nam2{};
+    std::array<VoLumBuildBKnobTriplet, 5> chorus{};
+    std::array<VoLumBuildBKnobTriplet, 5> delay{};
+    iplug::igraphics::IControl* delayDivLabel = nullptr;
+    VoLumBuildBTogglePair delayPingPong{};
+    VoLumBuildBTogglePair delaySync{};
+    std::array<VoLumBuildBKnobTriplet, 5> reverb{};
+    std::array<VoLumBuildBKnobTriplet, 5> tremolo{};
+    iplug::igraphics::IControl* tremoloDivLabel = nullptr;
+    VoLumBuildBTogglePair tremoloSync{};
+  };
+  VoLumBuildBDrawerRefs mVolumBuildBDrawerRefs;
   bool mVolumDualAmpFocusedSupport = false;
   // Index of the focused custom MAIN amp (display-only), or -1 when a factory
   // amp is active. Drives the custom-aware cabinet row / channel stepper.

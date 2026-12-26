@@ -56,29 +56,52 @@ public:
     const int n = (int)mLabels.size();
     const float arrowW = 18.f;
 
-    // Minimal Art Deco: thin gold lines flanking the channel number
-    float lineY = mRECT.MH();
-    g.DrawLine(IColor(50, 200, 162, 78), mRECT.L, lineY, mRECT.L + arrowW - 4.f, lineY);
-    g.DrawLine(IColor(50, 200, 162, 78), mRECT.R - arrowW + 4.f, lineY, mRECT.R, lineY);
-
     // Left arrow: <
     IRECT leftArea(mRECT.L, mRECT.T, mRECT.L + arrowW, mRECT.B);
     IColor leftCol = mMouseOverLeft ? VoLumColors::GOLD : VoLumColors::TEXT_BRIGHT;
-    IText arrowText(17.f, leftCol, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
+    IText arrowText(16.f, leftCol, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
     g.DrawText(arrowText, "<", leftArea);
 
     // Right arrow: >
     IRECT rightArea(mRECT.R - arrowW, mRECT.T, mRECT.R, mRECT.B);
     IColor rightCol = mMouseOverRight ? VoLumColors::GOLD : VoLumColors::TEXT_BRIGHT;
-    IText arrowTextR(17.f, rightCol, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
+    IText arrowTextR(16.f, rightCol, "Josefin-Sans", EAlign::Center, EVAlign::Middle);
     g.DrawText(arrowTextR, ">", rightArea);
 
-    // Center: channel number — always gold; lane belonging is conveyed by the LED dot on the
-    // CHANNEL knob label above, not by tinting the number.
+    // Wide layout: direct 1-click inline channel pills [1] [2] ... [N]
+    if (UseInlinePills())
+    {
+      for (int i = 0; i < n; ++i)
+      {
+        const IRECT pr = PillRect(i);
+        const bool isSel = (i == mSelected);
+        const bool isHov = (i == mHoveredPill);
+        if (!isSel)
+        {
+          g.FillRoundRect(VoLumColors::BTN_OFF_BG, pr, 3.f);
+          g.DrawRoundRect(isHov ? VoLumColors::GOLD_DIM : VoLumColors::BTN_OFF_BORDER, pr, 3.f, nullptr, 0.9f);
+        }
+        DrawVoLumSelection(g, pr, isSel, isHov, VoLumSelectionStyle::Brass, 3.f, 0.5f);
+        const IText pillTxt(n >= 6 ? 10.f : 11.5f, isSel ? VoLumColors::GOLD : VoLumColors::TEXT_MED, "Josefin-Bold",
+                            EAlign::Center, EVAlign::Middle);
+        const IRECT lblR(pr.L + 2.f, pr.T + 1.5f, pr.R - 2.f, pr.B);
+        const std::string fit = FitTextToWidth(g, pillTxt, mLabels[static_cast<size_t>(i)].c_str(), lblR.W());
+        g.DrawText(pillTxt, fit.c_str(), lblR);
+      }
+      return;
+    }
+
+    // Compact layout (single channel or narrow sync-division steppers): < value >
+    float lineY = mRECT.MH();
+    g.DrawLine(IColor(50, 200, 162, 78), mRECT.L, lineY, mRECT.L + arrowW - 4.f, lineY);
+    g.DrawLine(IColor(50, 200, 162, 78), mRECT.R - arrowW + 4.f, lineY, mRECT.R, lineY);
+
     IRECT center(mRECT.L + arrowW, mRECT.T, mRECT.R - arrowW, mRECT.B);
     const char* label = (n > 0 && mSelected >= 0 && mSelected < n) ? mLabels[mSelected].c_str() : "---";
-    IText labelText(19.f, VoLumColors::GOLD, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-    g.DrawText(labelText, label, center);
+    const float fs = (mRECT.W() >= 140.f) ? 14.f : 17.f;
+    IText labelText(fs, VoLumColors::GOLD, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+    const std::string fit = FitTextToWidth(g, labelText, label, center.W() - 4.f);
+    g.DrawText(labelText, fit.c_str(), center);
   }
 
   // Kept for ABI parity; channel number colour no longer changes per lane.
@@ -86,18 +109,27 @@ public:
 
   void OnMouseDown(float x, float y, const IMouseMod& mod) override
   {
+    (void)mod;
     const auto pressed = mSecondPress.Press();
+    (void)pressed;
     ClearVoLumKnobSelection(this);
 
     const int n = (int)mLabels.size();
     if (n < 1)
       return;
 
-    const float hitW = 22.f;
+    const float hitW = UseInlinePills() ? 18.f : 22.f;
     if (x < mRECT.L + hitW)
       mSelected = (mSelected - 1 + n) % n;
     else if (x > mRECT.R - hitW)
       mSelected = (mSelected + 1) % n;
+    else if (UseInlinePills())
+    {
+      const int pill = HitPill(x, y);
+      if (pill < 0 || pill == mSelected)
+        return;
+      mSelected = pill;
+    }
     else
       return;
 
@@ -108,34 +140,72 @@ public:
 
   void OnMouseDblClick(float x, float y, const IMouseMod& mod) override
   {
-    if (mSecondPress.Take())
+    if (!mSecondPress.Take())
+      return;
+    const float hitW = UseInlinePills() ? 18.f : 22.f;
+    if (x < mRECT.L + hitW || x > mRECT.R - hitW)
       OnMouseDown(x, y, mod);
   }
 
   void OnMouseOver(float x, float y, const IMouseMod& mod) override
   {
-    const float hitW = 22.f;
-    bool left = (x < mRECT.L + hitW);
-    bool right = (x > mRECT.R - hitW);
-    if (left != mMouseOverLeft || right != mMouseOverRight)
+    (void)mod;
+    const float hitW = UseInlinePills() ? 18.f : 22.f;
+    const bool left = (x < mRECT.L + hitW);
+    const bool right = (x > mRECT.R - hitW);
+    const int pill = (!left && !right && UseInlinePills()) ? HitPill(x, y) : -1;
+    if (left != mMouseOverLeft || right != mMouseOverRight || pill != mHoveredPill)
     {
       mMouseOverLeft = left;
       mMouseOverRight = right;
+      mHoveredPill = pill;
       SetDirty(false);
     }
   }
 
   void OnMouseOut() override
   {
-    mMouseOverLeft = false;
-    mMouseOverRight = false;
-    SetDirty(false);
+    if (mMouseOverLeft || mMouseOverRight || mHoveredPill != -1)
+    {
+      mMouseOverLeft = false;
+      mMouseOverRight = false;
+      mHoveredPill = -1;
+      SetDirty(false);
+    }
   }
 
 private:
+  bool UseInlinePills() const
+  {
+    const int n = static_cast<int>(mLabels.size());
+    return mRECT.W() >= 140.f && n >= 2 && n <= 8;
+  }
+
+  IRECT PillRect(int idx) const
+  {
+    const int n = std::max(1, static_cast<int>(mLabels.size()));
+    const float arrowW = 19.f;
+    const float gap = 3.f;
+    const float innerL = mRECT.L + arrowW;
+    const float innerW = std::max(10.f, mRECT.W() - 2.f * arrowW);
+    const float pillW = (innerW - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
+    const float l = innerL + static_cast<float>(idx) * (pillW + gap);
+    return IRECT(l, mRECT.T + 1.f, l + pillW, mRECT.B - 1.f);
+  }
+
+  int HitPill(float x, float y) const
+  {
+    const int n = static_cast<int>(mLabels.size());
+    for (int i = 0; i < n; ++i)
+      if (PillRect(i).Contains(x, y))
+        return i;
+    return -1;
+  }
+
   int mSelected = 0;
   bool mMouseOverLeft = false;
   bool mMouseOverRight = false;
+  int mHoveredPill = -1;
   std::vector<std::string> mLabels;
   ChangeCallback mCallback;
   volum::ui::SecondPressGate mSecondPress;

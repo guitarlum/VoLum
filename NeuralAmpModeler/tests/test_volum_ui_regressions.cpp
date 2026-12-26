@@ -50,6 +50,8 @@ std::string ReadPluginSource()
   blob += "\n";
   blob += ReadText(root / "VoLumLayoutRuntime.inc.cpp");
   blob += "\n";
+  blob += ReadText(root / "VoLumBuildBRuntime.inc.cpp");
+  blob += "\n";
   blob += ReadText(root / "VoLumSceneRig.inc.cpp");
   blob += "\n";
   blob += ReadText(root / "VoLumRigRepair.inc.cpp");
@@ -203,11 +205,11 @@ std::string HeroDblClickBody(const std::string& hero)
 
 TEST_CASE("POST pedal cards refresh active art state from delay and reverb params")
 {
-  const std::string source = ReadPluginSource(); // _UpdateVoLumLayout now in VoLumLayoutRuntime.inc.cpp
+  const std::string source = ReadPluginSource();
   const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
 
-  RequireContains(source, "card->SetActiveState(GetParam(kDelayActive)->Bool());");
-  RequireContains(source, "card->SetActiveState(GetParam(kReverbActive)->Bool());");
+  RequireContains(source, "u.active = GetParam(kDelayActive)->Bool();");
+  RequireContains(source, "u.active = GetParam(kReverbActive)->Bool();");
   RequireContains(triptych, "{EVoLumEffectFocus::REVERB, \"REVRB\", kReverbActive}");
 }
 
@@ -216,17 +218,16 @@ TEST_CASE("POST carries a fourth Chorus card wired to the Throat motif")
   const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
   const std::string motifs = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptychMotifs.h");
   const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptychLayout.h");
-  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  const std::string runtime = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutRuntime.inc.cpp");
+  const std::string rack = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLiveRackControl.h");
+  const std::string buildB = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumBuildBRuntime.inc.cpp");
   const std::string card = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumPedalCardControl.h");
 
   // Quiet strip slot + expanded card + connector, all in bus order (chorus first).
   RequireContains(triptych, "{EVoLumEffectFocus::CHORUS, \"CHORUS\", kChorusActive}");
   RequireContains(layout, "Rect chorus;");
   RequireContains(layout, "Rect connector3;");
-  RequireContains(build, "EVoLumEffectFocus::CHORUS, onPedalClick");
-  RequireContains(build, "kCtrlTagVoLumChainConnector3");
-  RequireContains(runtime, "card->SetActiveState(GetParam(kChorusActive)->Bool());");
+  RequireContains(rack, "DrawEffectMotif(");
+  RequireContains(buildB, "u.active = GetParam(kChorusActive)->Bool();");
   // The card footer must read the chorus mode, not fall through to "BYPASS".
   RequireContains(card, "case EVoLumEffectFocus::CHORUS:");
   // Throat motif: wormhole mouths + straight generators, not another LFO curve.
@@ -666,7 +667,7 @@ TEST_CASE("Every full-canvas overlay is attached above the PLAY/BUILD mode pair"
   RequireContains(body, "Destination() == volum::UiMode::Play ? \"Switch to PLAY\" : \"Switch to BUILD\"");
   RequireContains(layout, "LayoutHeaderChrome(mainL, mainR, b.T)");
   RequireContains(layout, "IRECT(header.toggleL, header.inkT, header.toggleR, header.inkB)");
-  RequireContains(layout, "presetBarArea(header.presetL, header.inkT, header.presetR, header.inkB)");
+  RequireContains(layout, "presetBarArea = geom.presetBar.As<IRECT>()");
   RequireDoesNotContain(layout, "IRECT(mainR - 218.f, b.T + 12.f, mainR - 128.f, b.T + 42.f)");
   RequireDoesNotContain(layout, "IRECT(mainR - 202.f, b.T + 14.f, mainR - 134.f, b.T + 40.f)");
   RequireDoesNotContain(play, "const IRECT chip(h.MW() - 66.f, h.T + 14.f, h.MW() + 66.f, h.T + 40.f);");
@@ -868,13 +869,13 @@ TEST_CASE("Windows binary version resource matches config.h")
 
 TEST_CASE("Collapsed PRE slots show selected pedal short labels")
 {
-  const std::string source = ReadPluginSource(); // layout now in VoLumLayoutBuild.inc.cpp
+  const std::string source = ReadPluginSource();
   const std::string triptych = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumTriptych.h");
 
   RequireContains(triptych, "mPreNam1Label = (preNam1Label && preNam1Label[0] != '\\0') ? preNam1Label : \"NAM 1\";");
   RequireContains(triptych, "preSlots[2].label = mPreNam1Label.c_str();");
-  RequireContains(source, "_VolumGetPreCaptureShortLabel(GetParam(kPreNam1Capture)->Int(), \"NAM 1\")");
-  RequireContains(source, "_VolumGetPreCaptureShortLabel(GetParam(kPreNam2Capture)->Int(), \"NAM 2\")");
+  RequireContains(source, "_VolumGetPreCaptureShortLabel(capIdx, fallback)");
+  RequireContains(source, "const char* fallback = (ru == RackUnit::Nam1) ? \"NAM 1\" : \"NAM 2\";");
   RequireContains(triptych, "std::toupper(c)");
   RequireContains(triptych, "IText labelText(");
 }
@@ -890,11 +891,11 @@ TEST_CASE("Long custom prepedal names are truncated and clipped in the quiet slo
   RequireContains(triptych, "g.PathClipRegion(labelR);");
 }
 
-TEST_CASE("Dual amp pan knobs only show in AMP view")
+TEST_CASE("Dual amp pan knobs only show when the Amp Monolith is visible")
 {
   const std::string source = ReadPluginSource(); // _VolumApplyDualAmpFocus now in VoLumAmpMenus.inc.cpp
 
-  RequireContains(source, "const bool showPanKnobs = dualActive && mVolumExpandedSection == EVoLumSection::AMP;");
+  RequireContains(source, "const bool showPanKnobs = dualActive && !mVolumBuildAtlasOpen;");
   RequireContains(source, "c->Hide(!showPanKnobs);");
   RequireContains(source, "Pan the SUPPORT amp lane.");
   RequireContains(source, "Pan the MAIN amp lane.");
@@ -2313,10 +2314,9 @@ TEST_CASE("Custom SUPPORT cab/channel + IR-direct gate + amp-name helper are wir
   RequireContains(source, "_VolumActiveScene().supportCustomSlot = mVolumCustomSupportSlot;");
   RequireContains(source, "s.supportCustomSlot = mVolumCustomSupportSlot;");
 
-  // B/C: a single helper names the MAIN amp (custom or factory) for the spine,
-  // sub-row, and preset-manage subtitle.
+  // B/C: a single helper names the MAIN amp (custom or factory) for the
+  // preset-manage subtitle and active identity.
   RequireContains(source, "const char* NeuralAmpModeler::_VolumMainAmpDisplayName() const");
-  RequireContains(source, "_VolumMainAmpDisplayName(),"); // triptych SetState
   RequireContains(source, "pPlugin->_VolumMainAmpDisplayName());"); // manage-presets subtitle
 
   // D: a custom IR needs a DIRECT capture; the row greys out and selection is
@@ -2797,12 +2797,12 @@ TEST_CASE("Clamping focus off an empty SUPPORT lane re-derives the row it invali
   const std::string runtime = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutRuntime.inc.cpp");
   const auto clampCall = runtime.find("_VolumClampSupportFocus();");
   const auto knobGroups = runtime.find("supportFocus ? \"SUPPORT_AMP_KNOBS\" : \"AMP_KNOBS\"");
-  const auto snapshot = runtime.find("const bool supportFocusNow = dualActiveNow && mVolumDualAmpFocusedSupport;");
+  const auto toggleGroups = runtime.find("supportFocus ? \"SUPPORT_LANE_TOGGLES\" : \"MAIN_LANE_TOGGLES\"");
   REQUIRE(clampCall != std::string::npos);
   REQUIRE(knobGroups != std::string::npos);
-  REQUIRE(snapshot != std::string::npos);
+  REQUIRE(toggleGroups != std::string::npos);
   CHECK(clampCall < knobGroups);
-  CHECK(clampCall < snapshot);
+  CHECK(clampCall < toggleGroups);
 }
 
 TEST_CASE("Custom NAM save and async load failures cannot masquerade as success")
@@ -3296,10 +3296,10 @@ TEST_CASE("tier2b a missing IR id is cleared on the scene that recalled it")
 
 TEST_CASE("tier2b sidebar delete tells the user when the library write fails")
 {
-  const std::string build = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  const auto fail = build.find("if (volum::custom::Store().TakeWriteFailure())");
+  const std::string source = ReadPluginSource();
+  const auto fail = source.find("if (volum::custom::Store().TakeWriteFailure())");
   REQUIRE(fail != std::string::npos);
-  const std::string branch = build.substr(fail, 700);
+  const std::string branch = source.substr(fail, 700);
   RequireContains(branch, "_ShowMessageBox(");
   RequireContains(branch, "Your library could not be saved - this change will be lost.");
 }
@@ -3585,13 +3585,15 @@ TEST_CASE("tier2f the expanded pedal LED toggles bypass")
   const std::string body = card.substr(down, 500);
   RequireContains(body, "ledRect.Contains(x, y)");
   RequireContains(body, "mCallback(this, true)");
+  const std::string rack = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLiveRackControl.h");
+  RequireContains(rack, "mGeom.bypassRects[static_cast<size_t>(i)].Contains(x, y)");
+  RequireContains(rack, "mCbs.onToggleBypass(u)");
   const std::string layout = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLayoutBuild.inc.cpp");
-  const auto click = layout.find("auto onPedalClick");
+  const auto click = layout.find("auto toggleRackUnitBypass");
   REQUIRE(click != std::string::npos);
   const std::string handler = layout.substr(click, 900);
-  RequireContains(handler, "if (isBypassClick)");
   RequireContains(handler, "kChorusActive");
-  RequireDoesNotContain(handler.substr(0, 80), "(void)isBypassClick");
+  RequireContains(handler, "SendParameterValueFromUI(paramIdx, next);");
 }
 
 TEST_CASE("tier2f MAIN cab fallback does not paint the row while SUPPORT is focused")
@@ -3900,6 +3902,11 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"NeuralAmpModelerControls.h", "OutputModeControl", DblDecision::StockSwitch},
     {"NeuralAmpModelerControls.h", "VoLumLiteModeSwitchControl", DblDecision::Repeats},
     {"VoLumAmpList.h", "VoLumAmpListControl", DblDecision::Repeats},
+    {"VoLumBuildBChrome.h", "VoLumViewPivotControl", DblDecision::OwnDblClickGated},
+    {"VoLumBuildBChrome.h", "VoLumCompareABControl", DblDecision::Repeats},
+    {"VoLumBuildBChrome.h", "VoLumAmpIdentityControl", DblDecision::OwnDblClickGated},
+    {"VoLumBuildBChrome.h", "VoLumGainCompassControl", DblDecision::OwnDblClickGated},
+    {"VoLumBuildBChrome.h", "VoLumSignalRailControl", DblDecision::Repeats},
     {"VoLumConfirmDialog.h", "VoLumConfirmDialogControl", DblDecision::Drops},
     {"VoLumCoreControls.h", "VoLumKnobSelectionClearControl", DblDecision::Drops},
     {"VoLumCoreControls.h", "VoLumModePickerControl", DblDecision::RepeatsParam},
@@ -3911,6 +3918,7 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"VoLumHero.h", "VoLumSupportPolarityControl", DblDecision::Repeats},
     {"VoLumKeyboardNav.h", "VoLumChannelStepControl", DblDecision::Repeats},
     {"VoLumListMenu.h", "VoLumListMenuControl", DblDecision::Drops},
+    {"VoLumLiveRackControl.h", "VoLumLiveRackControl", DblDecision::Repeats},
     {"VoLumMasterFaderControl.h", "VoLumMasterFaderControl", DblDecision::OwnDblClickGated},
     {"VoLumMidiFootswitch.h", "VoLumMidiFootswitchControl", DblDecision::OwnDblClick},
     {"VoLumNameDialog.h", "VoLumNameDialogControl", DblDecision::OwnDblClickGated},
@@ -3931,6 +3939,7 @@ const std::vector<DblRow>& DoubleClickDecisions()
     {"VoLumSettingsTabs.h", "VoLumAnimateArtSwitchControl", DblDecision::Repeats},
     {"VoLumSettingsTabs.h", "VoLumMidiChannelControl", DblDecision::Repeats},
     {"VoLumSettingsTabs.h", "VoLumMidiRecallCcControl", DblDecision::Repeats},
+    {"VoLumSonicAtlasControl.h", "VoLumSonicAtlasControl", DblDecision::OwnDblClickGated},
     {"VoLumSpeakerRow.h", "VoLumSpeakerRowControl", DblDecision::Repeats},
     {"VoLumTriptych.h", "VoLumTriptychControl", DblDecision::Repeats},
     {"VoLumTriptychMenus.h", "VoLumPreCaptureMenuControl", DblDecision::Drops},

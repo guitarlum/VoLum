@@ -23,8 +23,11 @@ void NeuralAmpModeler::_VolumResetAmpToFactory()
   // pre-reset channel had produced.
   _VolumApplyFocusedLaneCabs();
   if (auto* pGfx = GetUI())
+  {
     if (auto* pb = pGfx->GetControlWithTag(kCtrlTagVoLumPresetBar))
       pb->As<VoLumPresetBarControl>()->SelectName(""); // -> "No Preset", clean
+    _VolumSyncBuildBControls(pGfx);
+  }
 }
 
 void NeuralAmpModeler::_VolumShowPresetMenu()
@@ -347,6 +350,9 @@ void NeuralAmpModeler::_VolumSyncUiFromState()
   // Cab row + channel stepper for the focused lane.
   _VolumApplyFocusedLaneCabs();
 
+  // Entry B BUILD chrome (Gain Compass, Live Rack, Sonic Atlas, Compare A/B, Signal Rail).
+  _VolumSyncBuildBControls(pGfx);
+
   // PLAY covers the whole window, so a restore that lands BUILD while the surface
   // is still shown hands every click to a hidden-in-spirit overlay. Deriving the
   // chrome from mVolumUiMode here means a host restore cannot forget it; nothing
@@ -490,7 +496,7 @@ void NeuralAmpModeler::_VolumApplyDualAmpFocus()
 
   const bool dualActive = GetParam(kDualAmpActive)->Bool();
   const bool supportFocus = dualActive && mVolumDualAmpFocusedSupport;
-  const bool showPanKnobs = dualActive && mVolumExpandedSection == EVoLumSection::AMP;
+  const bool showPanKnobs = dualActive && !mVolumBuildAtlasOpen;
   // Polarity and PAN both belong to the SUPPORT lane only once it has an amp - a
   // factory amp or a custom support partner. An ungated PAN knob sat on the empty
   // lane's title strip, directly over the "Choose support amp" call to action, and

@@ -93,12 +93,16 @@ public:
   void Draw(IGraphics& g) override
   {
     const std::string labels[] = {"No Cab", mCabNames[0], mCabNames[1], mCabNames[2]};
-    const float noCabW = 64.f;
-    const float btnW = 52.f;
-    const float irBtnW = 104.f;
-    const float btnH = 26.f;
-    const float gap = 6.f;
-    const float divGap = 12.f;
+    const bool compact = (mRECT.W() < 358.f);
+    const float noCabW = compact ? 54.f : 64.f;
+    const float btnW = compact ? 45.f : 52.f;
+    const float irBtnW = compact ? 98.f : 104.f;
+    const float btnH = std::min(26.f, std::max(20.f, mRECT.H() - 2.f));
+    const float gap = compact ? 4.f : 6.f;
+    const float divGap = compact ? 8.f : 12.f;
+    const float noCabFont = compact ? 11.5f : 13.f;
+    const float cabFont = compact ? 12.5f : 14.f;
+    const float irFont = compact ? 10.5f : 12.f;
 
     // Single row, no section captions: [No Cab] | [cab1] [cab2] [cab3] | [~ Custom IR]
     const float cabsW = 3.f * btnW + 2.f * gap;
@@ -106,7 +110,7 @@ public:
     float x = mRECT.MW() - totalW / 2.f;
     const float btnY = mRECT.MH() - btnH / 2.f;
     // IV/Josefin bold caps sit visually high in short rects - nudge text area down for optical centering
-    const float btnTextNudgeY = 3.f;
+    const float btnTextNudgeY = compact ? 2.f : 3.f;
 
     // "No Cab" button (index 0) -- teal/cyan accent when active (was "AMP"). When
     // the selected channel owns no DIRECT capture it greys out like an empty cab.
@@ -116,7 +120,7 @@ public:
       {
         g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
         g.DrawRoundRect(IColor(50, 200, 162, 70), btn, 3.f, nullptr, 1.f);
-        g.DrawText(IText(13.f, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle),
+        g.DrawText(IText(noCabFont, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle),
                    labels[0].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
       }
       else
@@ -127,7 +131,7 @@ public:
           g.FillRoundRect(VoLumColors::SEL_GLOW, btn.GetPadded(2.5f), 5.f);
         g.FillRoundRect(ButtonFill(isOn, isHovered, true), btn, 3.f);
         g.DrawRoundRect(ButtonBorder(isOn, isHovered, true), btn, 3.f, nullptr, isHovered ? 1.35f : 1.f);
-        IText btnText(13.f, ButtonText(isOn, isHovered), "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        IText btnText(noCabFont, ButtonText(isOn, isHovered), "Josefin-Bold", EAlign::Center, EVAlign::Middle);
         g.DrawText(btnText, labels[0].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
       }
       mBtnRects[0] = btn;
@@ -151,7 +155,7 @@ public:
       {
         g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
         g.DrawRoundRect(IColor(50, 200, 162, 70), btn, 3.f, nullptr, 1.f);
-        g.DrawText(IText(13.f, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle), "--",
+        g.DrawText(IText(noCabFont, IColor(70, 235, 220, 200), "Josefin-Bold", EAlign::Center, EVAlign::Middle), "--",
                    IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
       }
       else
@@ -162,8 +166,10 @@ public:
         g.DrawRoundRect(isOn ? ButtonBorder(true, isHovered, false) : ButtonBorder(false, isHovered, false), btn, 3.f,
                         nullptr, isHovered ? 1.35f : 1.f);
         IColor cabTextCol = ButtonText(isOn, isHovered);
-        IText btnTextCab(14.f, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
-        g.DrawText(btnTextCab, labels[i].c_str(), IRECT(btn.L, btn.T + btnTextNudgeY, btn.R, btn.B));
+        IText btnTextCab(cabFont, cabTextCol, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        const IRECT cabLblR(btn.L + 2.f, btn.T + btnTextNudgeY, btn.R - 2.f, btn.B);
+        const std::string fitCab = FitTextToWidth(g, btnTextCab, labels[i].c_str(), cabLblR.W());
+        g.DrawText(btnTextCab, fitCab.c_str(), cabLblR);
       }
       mBtnRects[i] = btn;
       x += btnW + gap;
@@ -179,6 +185,8 @@ public:
     {
       IRECT btn(x, btnY, x + irBtnW, btnY + btnH);
       const bool isHovered = (4 == mHovered) && mIrEnabled;
+      const float glyphL = btn.L + (compact ? 6.f : 9.f);
+      const float glyphR = glyphL + 12.f;
       if (!mIrEnabled)
       {
         // No DIRECT capture on this custom amp: render disabled like an empty cab
@@ -186,9 +194,9 @@ public:
         g.FillRoundRect(VoLumColors::BTN_OFF_BG, btn, 3.f);
         g.DrawRoundRect(IColor(50, 196, 122, 70), btn, 3.f, nullptr, 1.f);
         const IColor dim(90, 196, 150, 120);
-        DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), dim);
-        g.DrawText(IText(12.f, dim, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "Custom IR",
-                   IRECT(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B));
+        DrawIrGlyph(g, IRECT(glyphL, btn.T + 5.f, glyphR, btn.B - 5.f), dim);
+        g.DrawText(IText(irFont, dim, "Josefin-Bold", EAlign::Center, EVAlign::Middle), "Custom IR",
+                   IRECT(glyphR + 2.f, btn.T + btnTextNudgeY, btn.R - 3.f, btn.B));
         mIrBtnRect = btn;
       }
       else
@@ -202,10 +210,13 @@ public:
         g.FillRoundRect(fill, btn, 3.f);
         g.DrawRoundRect(border, btn, 3.f, nullptr, isHovered ? 1.35f : 1.f);
         const IColor txt = mIrCabActive ? VoLumColors::BTN_IR_ON_TEXT : ButtonText(false, isHovered);
-        DrawIrGlyph(g, IRECT(btn.L + 9.f, btn.T + 5.f, btn.L + 22.f, btn.B - 5.f), txt);
+        DrawIrGlyph(g, IRECT(glyphL, btn.T + 5.f, glyphR, btn.B - 5.f), txt);
         std::string label = mIrCabActive && !mIrName.empty() ? TruncatedIr() : "Custom IR";
-        g.DrawText(IText(mIrCabActive ? 11.f : 12.f, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle),
-                   label.c_str(), IRECT(btn.L + 22.f, btn.T + btnTextNudgeY, btn.R - 4.f, btn.B));
+        const IText irTxt(
+          mIrCabActive ? (compact ? 10.f : 11.f) : irFont, txt, "Josefin-Bold", EAlign::Center, EVAlign::Middle);
+        const IRECT irLblR(glyphR + 2.f, btn.T + btnTextNudgeY, btn.R - 3.f, btn.B);
+        const std::string fitIr = FitTextToWidth(g, irTxt, label.c_str(), irLblR.W());
+        g.DrawText(irTxt, fitIr.c_str(), irLblR);
         mIrBtnRect = btn;
       }
     }

@@ -198,7 +198,10 @@ void NeuralAmpModeler::_VolumRefreshCustomAmpSidebar()
       list->SetCustomSelected(main);
   }
   if (!mainValid)
+  {
+    _VolumSyncBuildBControls(pGfx);
     return;
+  }
   if (auto* heroCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumHeroImage))
   {
     auto* hero = heroCtrl->As<VoLumHeroImageControl>();
@@ -208,6 +211,7 @@ void NeuralAmpModeler::_VolumRefreshCustomAmpSidebar()
   if (auto* nameCtrl = pGfx->GetControlWithTag(kCtrlTagVoLumSubRowText))
     if (mVolumExpandedSection == EVoLumSection::AMP)
       nameCtrl->As<VoLumSubRowTextControl>()->SetName(names[static_cast<size_t>(main)].c_str(), true);
+  _VolumSyncBuildBControls(pGfx);
 }
 
 void NeuralAmpModeler::_VolumReloadReplacedLibraryIds(const std::vector<std::string>& ids)
