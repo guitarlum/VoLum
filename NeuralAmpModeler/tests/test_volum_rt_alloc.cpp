@@ -373,3 +373,59 @@ TEST_CASE("OnReset reserves every DSP object ProcessBlock runs")
     CHECK(reserved);
   }
 }
+
+TEST_CASE("VoLumPitch: Process never allocates at 48 kHz, 96 kHz, or 192 kHz across all modes and characters")
+{
+  using dsp::effect::VoLumPitch;
+  constexpr double kPi = 3.14159265358979323846;
+
+  // Build reusable non-silent musical input outside the allocation guard so every 10 ms tracker
+  // update and every POLY/DROP WSOLA splice actually executes inside Process().
+  std::vector<double> audio(kReserve, 0.0);
+  double* ptrs[1] = {audio.data()};
+
+  VoLumPitch pitch;
+  for (double sr : {48000.0, 96000.0, 192000.0})
+  {
+    pitch.Configure(sr, 64);
+    pitch.Reset();
+    for (size_t i = 0; i < audio.size(); ++i)
+    {
+      const double t = static_cast<double>(i) / sr;
+      audio[i] = 0.35 * std::sin(2.0 * kPi * 110.0 * t) + 0.2 * std::sin(2.0 * kPi * 220.0 * t + 0.3);
+    }
+
+    struct ModeCfg
+    {
+      VoLumPitch::Mode mode;
+      double semi;
+      VoLumPitch::Character ch;
+    };
+    const ModeCfg configs[] = {
+      {VoLumPitch::Mode::Transpose, -5.0, VoLumPitch::Character::Drop},
+      {VoLumPitch::Mode::Transpose, 7.0, VoLumPitch::Character::Instant},
+      {VoLumPitch::Mode::Transpose, -12.0, VoLumPitch::Character::Poly},
+      {VoLumPitch::Mode::Transpose, 7.0, VoLumPitch::Character::Poly},
+      {VoLumPitch::Mode::Octaver, 0.0, VoLumPitch::Character::Drop},
+    };
+    for (const ModeCfg& cfg : configs)
+    {
+      pitch.SetParams(cfg.mode, cfg.semi, 1.0, 0.8, 0.8, 0.5, VoLumPitch::Voicing::Modern, 0.0, cfg.ch);
+      // Run ~0.35 s per config so the ring fills past 2*tmax and triggers multiple tracker & WSOLA bursts.
+      const size_t totalSamples = static_cast<size_t>(0.35 * sr);
+      size_t done = 0;
+      size_t blkIdx = 0;
+      const long allocs = CountAllocs([&] {
+        while (done < totalSamples)
+        {
+          const size_t frames = kBlocks[blkIdx++ % (sizeof(kBlocks) / sizeof(kBlocks[0]))];
+          pitch.Process(ptrs, 1, frames);
+          done += frames;
+        }
+      });
+      INFO("sr=" << sr << " mode=" << static_cast<int>(cfg.mode) << " semi=" << cfg.semi
+                 << " ch=" << static_cast<int>(cfg.ch));
+      CHECK(allocs == 0);
+    }
+  }
+}
