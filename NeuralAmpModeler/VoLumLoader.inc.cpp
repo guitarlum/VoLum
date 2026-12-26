@@ -276,13 +276,15 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
   // other instance's loader (VoLumSharedDspCache.h).
   auto& dspCache = volum::nam_cache::GlobalDspCache();
 
-  auto makeModel = [&](const std::string& path, const double slimmableSize, bool& singlePrewarm) {
+  auto makeModel = [&](const std::string& path, const double slimmableSize, bool& singlePrewarm,
+                       volum::nam_cache::LegacyLstmPrewarmPlan& lstmPlan) {
     // Parse without the double build in get_dsp(path, conf), or reuse another
     // load's parse. BuildDspFromData takes const nam::dspData& and never
     // mutates the shared entry, building only the requested A2 slice without
-    // create_dsp's redundant prewarm on feed-forward models. No lock is held here.
+    // create_dsp's redundant prewarm on feed-forward models while preserving
+    // legacy 4096-block prewarm parity for recurrent LSTMs. No lock is held here.
     const auto shared = volum::nam_cache::AcquireDspData(dspCache, path);
-    return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm);
+    return volum::nam_cache::BuildDspFromData(*shared, slimmableSize, &singlePrewarm, &lstmPlan);
   };
 
   for (;;)
@@ -318,11 +320,14 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
       else
       {
         // Covers MAIN, SUPPORT, and both PRE NAM pedal slots. BuildDspFromData
-        // already applies the outer A2 Lite/Full slice selection before Reset.
+        // already applies the outer A2 Lite/Full slice selection and finishes
+        // any legacy LSTM prewarm before Reset.
         const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
         bool singlePrewarm = false;
-        auto model = makeModel(request.fileToLoad, slimSize, singlePrewarm);
-        result.model = std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, singlePrewarm);
+        volum::nam_cache::LegacyLstmPrewarmPlan lstmPlan;
+        auto model = makeModel(request.fileToLoad, slimSize, singlePrewarm, lstmPlan);
+        result.model =
+          std::make_unique<ResamplingNAM>(std::move(model), request.sampleRate, singlePrewarm, std::move(lstmPlan));
         result.model->Reset(request.sampleRate, request.blockSize);
       }
     }

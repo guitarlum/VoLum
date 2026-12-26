@@ -18,6 +18,7 @@ using iplug::DEFAULT_BLOCK_SIZE;
 #include "../NeuralAmpModelerCore/NAM/slimmable.h"
 
 #include "VoLumDspStagingWdl.h"
+#include "VoLumNamDspData.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,10 +52,11 @@ public:
   // feed-forward (zero-initialized delay lines flushed by a single Reset()
   // prewarm); recurrent/unknown models keep ResetAndPrewarm().
   ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate,
-                const bool singlePrewarm = false)
+                const bool singlePrewarm = false, volum::nam_cache::LegacyLstmPrewarmPlan legacyLstmPlan = {})
   : nam::DSP(1, 1, expected_sample_rate)
   , mEncapsulated(std::move(encapsulated))
   , mSinglePrewarm(singlePrewarm)
+  , mLegacyLstmPlan(std::move(legacyLstmPlan))
   {
     // Assign the encapsulated object's processing function to this object's member so that the resampler can use it:
     auto ProcessBlockFunc = [&](NAM_SAMPLE** input, NAM_SAMPLE** output, int numFrames) {
@@ -85,6 +87,12 @@ public:
     // SetSlimmableSize and then Resets at the host block; a Reset here prewarmed
     // the Full slice of a Lite load for nothing. Until Reset, process() copies dry.
   };
+
+  ResamplingNAM(std::unique_ptr<nam::DSP> encapsulated, const double expected_sample_rate,
+                volum::nam_cache::LegacyLstmPrewarmPlan legacyLstmPlan)
+  : ResamplingNAM(std::move(encapsulated), expected_sample_rate, false, std::move(legacyLstmPlan))
+  {
+  }
 
   ~ResamplingNAM() = default;
 
@@ -154,6 +162,7 @@ public:
     // Stolen some code from the resampler; it'd be nice to have these exposed as methods? :)
     const double mUpRatio = sampleRate / GetEncapsulatedSampleRate();
     const auto maxEncapsulatedBlockSize = static_cast<int>(std::ceil(static_cast<double>(maxBlockSize) / mUpRatio));
+    mLegacyLstmPlan.BeforeReset(*mEncapsulated);
     // VoLum: feed-forward models (explicitly flagged by BuildDspFromData or
     // reporting a finite FeedForwardReceptiveField) are completely flushed by
     // DSP::Reset()'s single prewarm. Recurrent/unknown models (such as LSTM)
@@ -166,6 +175,7 @@ public:
     // staged slice swap from SetSlimmableSize(), promote it now via a 0-frame
     // process() so the old WaveNet is destroyed here rather than in ProcessBlock.
     FlushPendingSlimmableSwap();
+    mLegacyLstmPlan.AfterReset(*mEncapsulated, maxEncapsulatedBlockSize);
     mMaxEncapsulatedBlockSize = maxEncapsulatedBlockSize;
     ResetConstantRun();
   };
@@ -184,7 +194,10 @@ public:
   void SetSlimmableSize(const double val)
   {
     if (auto* slim = dynamic_cast<nam::SlimmableModel*>(mEncapsulated.get()))
+    {
       slim->SetSlimmableSize(val);
+      mLegacyLstmPlan.OnSetSlimmableSize(*mEncapsulated, val, mMaxEncapsulatedBlockSize);
+    }
     ResetConstantRun();
   };
 
@@ -272,6 +285,7 @@ private:
   // The encapsulated NAM
   std::unique_ptr<nam::DSP> mEncapsulated;
   bool mSinglePrewarm = false;
+  volum::nam_cache::LegacyLstmPrewarmPlan mLegacyLstmPlan;
 
   // The resampling wrapper; engaged only after a Reset at a resampling rate.
   std::optional<dsp::ResamplingContainer<NAM_SAMPLE, 1, 12>> mResampler;

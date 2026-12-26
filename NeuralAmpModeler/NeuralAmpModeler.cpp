@@ -36,6 +36,7 @@
 #include "VoLumLevelMute.h"
 #include "VoLumMachineSettingsFile.h"
 #include "VoLumMasterSafety.h"
+#include "VoLumNamDspData.h"
 #include "VoLumNanGuard.h"
 #include "VoLumPaths.h"
 #include "VoLumPrePedalCaptures.h"
@@ -2531,11 +2532,14 @@ std::string NeuralAmpModeler::_StageModel(const WDL_String& modelPath)
     const double slimSize = mVolumLiteMode.load() ? 0.0 : 1.0;
     const auto shared = volum::nam_cache::AcquireDspData(volum::nam_cache::GlobalDspCache(), modelPath.Get());
     bool singlePrewarm = false;
-    std::unique_ptr<nam::DSP> model = volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm);
+    volum::nam_cache::LegacyLstmPrewarmPlan lstmPlan;
+    std::unique_ptr<nam::DSP> model =
+      volum::nam_cache::BuildDspFromData(*shared, slimSize, &singlePrewarm, &lstmPlan);
     std::unique_ptr<ResamplingNAM> temp =
-      std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate(), singlePrewarm);
+      std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate(), singlePrewarm, std::move(lstmPlan));
     // VoLum: BuildDspFromData already selected the outer A2 Lite/Full slice
-    // before Reset so only the chosen slice is built and prewarmed.
+    // and finished any legacy LSTM prewarm before Reset so only the chosen
+    // slice is built and prewarmed.
     temp->Reset(GetSampleRate(), volum::dsp_staging::NamResetBlockSize(GetBlockSize()));
     {
       // Serialize the staging assignment against the audio thread's read/move in

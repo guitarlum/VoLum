@@ -1,6 +1,7 @@
 // F-24: no DSP object allocates on the audio thread when the host block grows past the size it
 // was reset for (inside the reserved block). A counting operator new makes that a hard assertion.
 #include "third_party/doctest.h"
+#include "VoLumTestAllocTrack.h"
 
 #include "../../AudioDSPTools/dsp/Delay.h"
 #include "../../AudioDSPTools/dsp/ImpulseResponse.h"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -25,19 +27,58 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+  #include <malloc.h>
+#elif defined(__APPLE__)
+  #include <malloc/malloc.h>
+#elif defined(__linux__)
+  #include <malloc.h>
+#endif
+
 namespace
 {
 std::atomic<long> gAllocCount{0};
 std::atomic<bool> gCounting{false};
+std::atomic<bool> gTrackBytes{false};
+std::atomic<int64_t> gTrackedLiveBytes{0};
+
+std::size_t AllocUsableSize(void* p) noexcept
+{
+#if defined(_WIN32)
+  return _msize(p);
+#elif defined(__APPLE__)
+  return malloc_size(p);
+#elif defined(__linux__)
+  return malloc_usable_size(p);
+#else
+  (void)p;
+  return 0;
+#endif
+}
+
+void FreeTracked(void* p) noexcept
+{
+  if (!p)
+    return;
+  if (gTrackBytes.load(std::memory_order_relaxed))
+    gTrackedLiveBytes.fetch_sub(static_cast<int64_t>(AllocUsableSize(p)), std::memory_order_relaxed);
+  std::free(p);
+}
 } // namespace
 
 // Replaced for the whole test executable; counts only while armed.
+// Note: C++17 over-aligned operator new(size_t, std::align_val_t) overloads
+// bypass this unaligned malloc/free hook.
 void* operator new(std::size_t size)
 {
   if (gCounting.load(std::memory_order_relaxed))
     gAllocCount.fetch_add(1, std::memory_order_relaxed);
   if (void* p = std::malloc(size ? size : 1))
+  {
+    if (gTrackBytes.load(std::memory_order_relaxed))
+      gTrackedLiveBytes.fetch_add(static_cast<int64_t>(AllocUsableSize(p)), std::memory_order_relaxed);
     return p;
+  }
   throw std::bad_alloc();
 }
 void* operator new[](std::size_t size)
@@ -46,20 +87,39 @@ void* operator new[](std::size_t size)
 }
 void operator delete(void* p) noexcept
 {
-  std::free(p);
+  FreeTracked(p);
 }
 void operator delete[](void* p) noexcept
 {
-  std::free(p);
+  FreeTracked(p);
 }
 void operator delete(void* p, std::size_t) noexcept
 {
-  std::free(p);
+  FreeTracked(p);
 }
 void operator delete[](void* p, std::size_t) noexcept
 {
-  std::free(p);
+  FreeTracked(p);
 }
+
+namespace volum_test
+{
+ScopedNewBytesTracker::ScopedNewBytesTracker()
+{
+  gTrackedLiveBytes.store(0, std::memory_order_relaxed);
+  gTrackBytes.store(true, std::memory_order_seq_cst);
+}
+
+ScopedNewBytesTracker::~ScopedNewBytesTracker()
+{
+  gTrackBytes.store(false, std::memory_order_seq_cst);
+}
+
+int64_t ScopedNewBytesTracker::RetainedBytes() const
+{
+  return gTrackedLiveBytes.load(std::memory_order_seq_cst);
+}
+} // namespace volum_test
 
 namespace
 {
