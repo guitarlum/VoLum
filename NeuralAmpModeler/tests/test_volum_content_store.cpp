@@ -2358,8 +2358,16 @@ TEST_CASE("MergeRegistries(base, base, current) equals current for single-instan
   CHECK(RegistryToJson(merged) == RegistryToJson(current));
 }
 
-TEST_CASE("StreamDigest128 is chunk-size invariant and detects 1-bit changes")
+TEST_CASE("SipHash128 matches reference vector, is chunk-size invariant, and detects 1-bit changes")
 {
+  // Official SipHash-2-4-128 reference vector (veorq/SipHash vectors_sip128) for
+  // key 00..0f and empty message: a3 81 7f 04 ba 25 a8 e6 6d f6 72 14 c7 55 02 93.
+  const FileDigest empty = HashBytes("", 0);
+  REQUIRE(empty.valid);
+  CHECK(empty.size == 0);
+  CHECK(empty.h0 == 0xE6A825BA047F81A3ULL);
+  CHECK(empty.h1 == 0x930255C71472F66DULL);
+
   std::string payload;
   payload.reserve(70000);
   for (int i = 0; i < 70000; ++i)
@@ -2369,10 +2377,10 @@ TEST_CASE("StreamDigest128 is chunk-size invariant and detects 1-bit changes")
   REQUIRE(single.valid);
   CHECK(single.size == payload.size());
 
-  for (std::size_t chunk : {std::size_t{1}, std::size_t{7}, std::size_t{31}, std::size_t{32}, std::size_t{33},
+  for (std::size_t chunk : {std::size_t{1}, std::size_t{7}, std::size_t{8}, std::size_t{9}, std::size_t{31},
                             std::size_t{4096}, std::size_t{65536}})
   {
-    StreamDigest128 h;
+    SipHash128 h;
     for (std::size_t off = 0; off < payload.size(); off += chunk)
       h.Update(payload.data() + off, std::min(chunk, payload.size() - off));
     CHECK(h.Finish() == single);
@@ -2381,6 +2389,263 @@ TEST_CASE("StreamDigest128 is chunk-size invariant and detects 1-bit changes")
   std::string flipped = payload;
   flipped[32768] ^= 0x01;
   CHECK(HashBytes(flipped.data(), flipped.size()) != single);
+}
+
+TEST_CASE("SetBaseDir with unchanged normalized path and EnsureLoaded preserves clean-save fast path")
+{
+  const auto base = TestBase("setbasedir-preserves-digest");
+  ContentStore store(base);
+  store.reg().irs.push_back({"ir_1", "Cab A", "ir/a.wav", 1.5, 0.0, 0.0, true});
+  REQUIRE(store.Save());
+  REQUIRE(store.Load());
+  store.ResetStats();
+
+  // Simulates a second plugin instance constructor calling SetBaseDir + EnsureLoaded
+  // on the process-global store with the exact same directory (or equivalent spelling).
+  store.SetBaseDir(base);
+  REQUIRE(store.EnsureLoaded());
+  REQUIRE(store.Save());
+  CHECK(store.Stats().cleanFastPathHits == 1);
+  CHECK(store.Stats().diskJsonParses == 0);
+
+  store.SetBaseDir(base / ".");
+  REQUIRE(store.EnsureLoaded());
+  REQUIRE(store.Save());
+  CHECK(store.Stats().cleanFastPathHits == 2);
+  CHECK(store.Stats().diskJsonParses == 0);
+
+  // Switching to a different directory MUST invalidate mDiskDigest.
+  const auto other = TestBase("setbasedir-other");
+  ContentStore seedOther(other);
+  seedOther.reg().irs.push_back({"ir_other", "Other", "ir/o.wav", 0.0, 0.0, 0.0, true});
+  REQUIRE(seedOther.Save());
+
+  store.SetBaseDir(other);
+  REQUIRE(store.Save()); // clean in memory against old baseline, but digest was invalidated
+  CHECK(store.Stats().cleanFastPathHits == 2);
+  CHECK(store.Stats().diskJsonParses == 1);
+}
+
+TEST_CASE("Direct single-instance Save matches MergeRegistries across insert, delete, reorder, and duplicate IDs")
+{
+  auto makeAmp = [](const std::string& id, const std::string& name) {
+    volum::custom::CustomAmp a;
+    a.id = id;
+    a.name = name;
+    a.files = {{"AMP-1.nam", volum::custom::kDirectSlot, 1, "amps/" + id + "__1.nam"}};
+    return a;
+  };
+
+  auto checkDifferential = [&](const std::string& tag, const Registry& initial,
+                               const std::function<void(Registry&)>& mutate, bool expectDirectFastPath) {
+    CAPTURE(tag);
+    const auto base = TestBase(("diff-merge-" + tag).c_str());
+    // Write initial registry raw so even duplicate-ID baseline fixtures can be tested.
+    {
+      std::error_code ec;
+      REQUIRE(volum::WriteJsonAtomically(base / "volum-content.json", RegistryToJson(initial), ec));
+    }
+
+    ContentStore store(base);
+    REQUIRE(store.Load());
+    const Registry baseline = store.reg();
+
+    mutate(store.reg());
+    const Registry current = store.reg();
+    const Registry expected = MergeRegistries(baseline, baseline, current);
+
+    store.ResetStats();
+    REQUIRE(store.Save());
+    const auto stats = store.Stats();
+    CHECK(stats.diskJsonParses == 0);
+    if (expectDirectFastPath)
+    {
+      CHECK(stats.directWriteHits == 1);
+      CHECK(stats.fullMergeWrites == 0);
+    }
+    else
+    {
+      CHECK(stats.directWriteHits == 0);
+      CHECK(stats.fullMergeWrites == 1);
+    }
+
+    CHECK(RegistryEquals(store.reg(), expected));
+    CHECK(RegistryToJson(store.reg()) == RegistryToJson(expected));
+
+    ContentStore reload(base);
+    REQUIRE(reload.Load());
+    CHECK(RegistryEquals(reload.reg(), expected));
+    CHECK(RegistryToJson(reload.reg()) == RegistryToJson(expected));
+  };
+
+  Registry seed;
+  seed.amps = {makeAmp("amp_a", "Amp A"), makeAmp("amp_b", "Amp B")};
+  seed.irs = {{"ir_a", "IR A", "ir/a.wav", 1.0, 0.0, 0.0, true}, {"ir_b", "IR B", "ir/b.wav", 2.0, 0.0, 0.0, true}};
+  seed.pedals = {{"ped_a", "Ped A", "drive", "pedals/a.nam", 64}, {"ped_b", "Ped B", "fuzz", "pedals/b.nam", 65}};
+  seed.nextPedalIndex = 66;
+  seed.presetBanks["amp_a"] = {Preset{"p_a", "Preset A", {}}, Preset{"p_b", "Preset B", {}}};
+
+  // Common single-instance ops (edit, delete, append at end) take the direct fast path.
+  checkDifferential(
+    "append-edit-delete", seed,
+    [&](Registry& r) {
+      r.amps[0].name = "Amp A Edited";
+      r.amps.push_back(makeAmp("amp_c", "Amp C"));
+      r.irs.erase(r.irs.begin());
+      r.irs.push_back({"ir_c", "IR C", "ir/c.wav", 0.0, 0.0, 0.0, true});
+      r.presetBanks["amp_a"].push_back(Preset{"p_c", "Preset C", {}});
+    },
+    /*expectDirectFastPath=*/true);
+
+  // Reordering [A, B] -> [B, A] in amps/IRs/presets must fall back to MergeRegistries
+  // (which keeps [A, B]) without disk reparse.
+  checkDifferential("reorder-amps", seed, [](Registry& r) { std::swap(r.amps[0], r.amps[1]); }, false);
+  checkDifferential("reorder-irs", seed, [](Registry& r) { std::swap(r.irs[0], r.irs[1]); }, false);
+  checkDifferential(
+    "reorder-presets", seed, [](Registry& r) { std::swap(r.presetBanks["amp_a"][0], r.presetBanks["amp_a"][1]); },
+    false);
+
+  // Front/middle insertion [A, B] -> [X, A, B] merges to [A, B, X], so must fall back.
+  checkDifferential(
+    "front-insert-ir", seed,
+    [](Registry& r) { r.irs.insert(r.irs.begin(), IRItem{"ir_x", "IR X", "ir/x.wav", 0.0, 0.0, 0.0, true}); }, false);
+
+  // Duplicate IDs in current must fall back to MergeRegistries.
+  checkDifferential(
+    "dup-current-ir", seed,
+    [](Registry& r) { r.irs.push_back({"ir_a", "IR A Dup", "ir/a2.wav", 3.0, 0.0, 0.0, true}); }, false);
+
+  // Duplicate IDs already present in baseline must also fall back to MergeRegistries.
+  Registry dupSeed = seed;
+  dupSeed.irs.push_back({"ir_a", "IR A Second", "ir/a2.wav", 4.0, 0.0, 0.0, true});
+  checkDifferential("dup-baseline-ir", dupSeed, [](Registry& r) { r.irs[0].name = "IR A Changed"; }, false);
+}
+
+TEST_CASE("RegistryEquals and SerializeRegistryCompact handle NaN, infinity, and signed zero consistently")
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double posInf = std::numeric_limits<double>::infinity();
+  const double negInf = -std::numeric_limits<double>::infinity();
+
+  Registry base;
+  base.irs.push_back({"ir_1", "IR 1", "ir/1.wav", 0.0, 0.0, 0.0, true});
+  base.passthrough = nlohmann::json::object();
+
+  // Signed zero: -0.0 == +0.0 in both RegistryEquals and RegistryToJson.
+  {
+    Registry negZero = base;
+    negZero.irs[0].trimDb = -0.0;
+    CHECK(RegistryEquals(base, negZero));
+    CHECK(RegistryToJson(base) == RegistryToJson(negZero));
+
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(negZero, compact));
+    CHECK(nlohmann::json::parse(compact) == RegistryToJson(negZero));
+  }
+
+  // +inf and -inf: equal to self, unequal to opposite sign, serialized as null.
+  {
+    Registry p1 = base;
+    p1.irs[0].trimDb = posInf;
+    Registry p2 = base;
+    p2.irs[0].trimDb = posInf;
+    Registry n1 = base;
+    n1.irs[0].trimDb = negInf;
+
+    CHECK(RegistryEquals(p1, p2) == (RegistryToJson(p1) == RegistryToJson(p2)));
+    CHECK(RegistryEquals(p1, n1) == (RegistryToJson(p1) == RegistryToJson(n1)));
+    CHECK_FALSE(RegistryEquals(p1, n1));
+
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(p1, compact));
+    CHECK(nlohmann::json::parse(compact) == nlohmann::json::parse(RegistryToJson(p1).dump()));
+  }
+
+  // NaN in regular fields and in passthrough: matches bundled nlohmann DOM equality
+  // and serializes identically to RegistryToJson().dump().
+  {
+    Registry a = base;
+    a.irs[0].trimDb = nan;
+    Registry b = base;
+    b.irs[0].trimDb = nan;
+    CHECK(RegistryEquals(a, b) == (RegistryToJson(a) == RegistryToJson(b)));
+    CHECK_FALSE(RegistryEquals(a, b));
+
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(a, compact));
+    CHECK(nlohmann::json::parse(compact) == nlohmann::json::parse(RegistryToJson(a).dump()));
+  }
+  {
+    Registry a = base;
+    a.passthrough["futureFloat"] = nan;
+    Registry b = base;
+    b.passthrough["futureFloat"] = nan;
+    CHECK(RegistryEquals(a, b) == (RegistryToJson(a) == RegistryToJson(b)));
+    CHECK_FALSE(RegistryEquals(a, b));
+
+    std::string compact;
+    REQUIRE(SerializeRegistryCompact(a, compact));
+    CHECK(nlohmann::json::parse(compact) == nlohmann::json::parse(RegistryToJson(a).dump()));
+  }
+}
+
+TEST_CASE("Embedded raw NUL bytes fail Load and Save validation while escaped \\u0000 stays valid")
+{
+  // 1. Raw NUL after a valid object ("{}\0garbage") MUST fail Load().
+  {
+    const auto base = TestBase("nul-load");
+    const auto regPath = base / "volum-content.json";
+    const std::string payload = std::string("{}") + '\0' + "garbage";
+    {
+      std::ofstream out(regPath, std::ios::binary | std::ios::trunc);
+      out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    }
+    ContentStore store(base);
+    CHECK_FALSE(store.Load());
+    CHECK(std::filesystem::exists(store.BackupPath()));
+  }
+
+  // 2. Raw NUL written externally after Load() MUST fail both clean and dirty Save()
+  //    without overwriting the corrupt file.
+  {
+    const auto base = TestBase("nul-save");
+    ContentStore store(base);
+    store.reg().irs.push_back({"ir_1", "Original", "ir/1.wav", 1.0, 0.0, 0.0, true});
+    REQUIRE(store.Save());
+    REQUIRE(store.Load());
+
+    const auto regPath = store.RegistryPath();
+    const std::string payload = std::string("{}") + '\0' + "garbage";
+    {
+      std::ofstream out(regPath, std::ios::binary | std::ios::trunc);
+      out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    }
+
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+    CHECK(ReadAll(regPath) == payload);
+
+    store.reg().irs[0].name = "Edited";
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+    CHECK(ReadAll(regPath) == payload);
+  }
+
+  // 3. Escaped "\u0000" inside a JSON string contains no raw NUL byte and stays valid.
+  {
+    const auto base = TestBase("escaped-u0000");
+    const auto regPath = base / "volum-content.json";
+    const std::string validJson = R"({"schemaVersion":4,"nextPedalIndex":64,"futureText":"a\u0000b"})";
+    {
+      std::ofstream out(regPath, std::ios::binary | std::ios::trunc);
+      out.write(validJson.data(), static_cast<std::streamsize>(validJson.size()));
+    }
+    ContentStore store(base);
+    REQUIRE(store.Load());
+    REQUIRE(store.reg().passthrough.contains("futureText"));
+    CHECK(store.reg().passthrough["futureText"].get<std::string>() == std::string("a\0b", 3));
+    REQUIRE(store.Save());
+  }
 }
 
 TEST_CASE("Sibling modification with identical file size and mtime is still detected and merged")
@@ -2416,7 +2681,10 @@ TEST_CASE("Sibling modification with identical file size and mtime is still dete
 
   // 1. Clean Save() on writerA must NOT overwrite sibling's edit, and must NOT
   //    adopt sibling's digest into mDiskDigest.
+  writerA.ResetStats();
   REQUIRE(writerA.Save());
+  CHECK(writerA.Stats().cleanFastPathHits == 0);
+  CHECK(writerA.Stats().diskJsonParses == 1);
   {
     ContentStore check(base);
     REQUIRE(check.Load());
@@ -2428,6 +2696,8 @@ TEST_CASE("Sibling modification with identical file size and mtime is still dete
   //    mismatch (despite identical size & mtime) and 3-way merge both edits.
   writerA.reg().presetBanks[FactoryOwnerKey(1)][0].name = "Local02";
   REQUIRE(writerA.Save());
+  CHECK(writerA.Stats().fullMergeWrites == 1);
+  CHECK(writerA.Stats().diskJsonParses == 2);
 
   ContentStore verify(base);
   REQUIRE(verify.Load());
@@ -2437,7 +2707,7 @@ TEST_CASE("Sibling modification with identical file size and mtime is still dete
   CHECK(verify.reg().presetBanks.at(FactoryOwnerKey(1))[0].name == "Local02");
 }
 
-TEST_CASE("Clean and dirty Save fail on read-only or same-size corrupt registry files")
+TEST_CASE("Clean and dirty Save fail on read-only file, non-writable directory, FIFO, or corrupt registry")
 {
   const auto base = TestBase("readonly-and-corrupt-fastpath");
   ContentStore store(base);
@@ -2448,7 +2718,7 @@ TEST_CASE("Clean and dirty Save fail on read-only or same-size corrupt registry 
   const auto regPath = store.RegistryPath();
   const std::string goodBytes = ReadAll(regPath);
 
-  SUBCASE("read-only fails clean Save (Pack commit fence) and dirty Save")
+  SUBCASE("read-only file fails clean Save (Pack commit fence) and dirty Save")
   {
     std::filesystem::permissions(regPath, std::filesystem::perms::owner_read, std::filesystem::perm_options::replace);
 
@@ -2464,6 +2734,52 @@ TEST_CASE("Clean and dirty Save fail on read-only or same-size corrupt registry 
     std::filesystem::permissions(regPath, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
     CHECK(ReadAll(regPath) == goodBytes);
   }
+
+#ifndef _WIN32
+  SUBCASE("non-writable directory containing writable registry and lock file fails clean Save")
+  {
+    if (::geteuid() != 0)
+    {
+      // Ensure both the registry and lock file exist and remain owner-writable,
+      // while the parent directory itself denies creating temp files / renames.
+      REQUIRE(std::filesystem::exists(store.LockPath()));
+      std::filesystem::permissions(regPath, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                                   std::filesystem::perm_options::replace);
+      std::filesystem::permissions(store.LockPath(),
+                                   std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                                   std::filesystem::perm_options::replace);
+      std::filesystem::permissions(base, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec,
+                                   std::filesystem::perm_options::replace);
+
+      const bool ok = store.Save();
+      const bool writeFailed = store.TakeWriteFailure();
+
+      std::filesystem::permissions(base, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+      CHECK_FALSE(ok);
+      CHECK(writeFailed);
+      CHECK(ReadAll(regPath) == goodBytes);
+    }
+  }
+
+  SUBCASE("FIFO at registry path fails Load and Save without blocking")
+  {
+    const auto fifoBase = TestBase("fifo-registry");
+    const auto fifoPath = fifoBase / "volum-content.json";
+    REQUIRE(::mkfifo(fifoPath.c_str(), 0600) == 0);
+
+    ContentStore fifoStore(fifoBase);
+    CHECK_FALSE(fifoStore.Load());
+    CHECK(fifoStore.RegistryUnreadable());
+
+    // Also test clean Save when a live store's registry is swapped for a FIFO.
+    std::error_code ec;
+    std::filesystem::remove(regPath, ec);
+    REQUIRE(::mkfifo(regPath.c_str(), 0600) == 0);
+    CHECK_FALSE(store.Save());
+    CHECK(store.TakeWriteFailure());
+    std::filesystem::remove(regPath, ec);
+  }
+#endif
 
   SUBCASE("same-size same-mtime corruption fails clean Save without overwriting")
   {
@@ -2499,8 +2815,8 @@ TEST_CASE("Clean Save and HasUnflushedChanges fast paths avoid DOM serialization
     store.reg().amps.push_back(amp);
   }
   for (int i = 0; i < 80; ++i)
-    store.reg().irs.push_back({"ir_" + std::to_string(i), "IR " + std::to_string(i), "ir/ir_" + std::to_string(i) + ".wav",
-                               2.5, 0.0, 0.0, true});
+    store.reg().irs.push_back({"ir_" + std::to_string(i), "IR " + std::to_string(i),
+                               "ir/ir_" + std::to_string(i) + ".wav", 2.5, 0.0, 0.0, true});
   for (int p = 0; p < 200; ++p)
   {
     Preset pr;
@@ -2511,44 +2827,61 @@ TEST_CASE("Clean Save and HasUnflushedChanges fast paths avoid DOM serialization
   }
   REQUIRE(store.Save());
   REQUIRE(store.Load());
+  store.ResetStats();
 
   const auto mtimeBefore = std::filesystem::last_write_time(store.RegistryPath());
 
-  // Time a single full RegistryToJson DOM build as the load-independent yardstick.
-  // Before the fix, HasUnflushedChanges() built 2 full DOM trees (~2x yardstick)
-  // and clean Save() built 2 full DOM trees + reparsed the entire file (~3x yardstick).
-  auto elapsedUs = [](auto&& fn) {
-    const auto t0 = std::chrono::steady_clock::now();
-    fn();
-    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+  // 1. Deterministic path assertions (CI-load independent).
+  CHECK_FALSE(store.HasUnflushedChanges());
+  REQUIRE(store.Save());
+  CHECK(std::filesystem::last_write_time(store.RegistryPath()) == mtimeBefore);
+  {
+    const auto st = store.Stats();
+    CHECK(st.cleanFastPathHits == 1);
+    CHECK(st.directWriteHits == 0);
+    CHECK(st.fullMergeWrites == 0);
+    CHECK(st.diskJsonParses == 0);
+  }
+
+  // 2. Median-of-3 timing checks against a single RegistryToJson DOM build.
+  auto medianUs = [](auto&& fn) {
+    double samples[3];
+    for (int i = 0; i < 3; ++i)
+    {
+      const auto t0 = std::chrono::steady_clock::now();
+      fn();
+      samples[i] = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+    }
+    std::sort(samples, samples + 3);
+    return samples[1];
   };
 
-  // Warmup
   volatile std::size_t sink = 0;
   sink += RegistryToJson(store.reg()).size();
-  REQUIRE(store.Save());
-  CHECK_FALSE(store.HasUnflushedChanges());
-
-  const double domUs = elapsedUs([&] { sink += RegistryToJson(store.reg()).size(); });
-  const double dirtyCheckUs = elapsedUs([&] { sink += store.HasUnflushedChanges() ? 1u : 0u; });
-  const double cleanSaveUs = elapsedUs([&] {
+  const double domUs = medianUs([&] { sink += RegistryToJson(store.reg()).size(); });
+  const double dirtyCheckUs = medianUs([&] { sink += store.HasUnflushedChanges() ? 1u : 0u; });
+  const double cleanSaveUs = medianUs([&] {
     REQUIRE(store.Save());
     sink += 1;
   });
   (void)sink;
 
-  // Clean Save must not touch the file timestamp and must be dramatically faster
-  // than even a single RegistryToJson DOM build.
-  CHECK(std::filesystem::last_write_time(store.RegistryPath()) == mtimeBefore);
+  CHECK(store.Stats().cleanFastPathHits == 4);
+  CHECK(store.Stats().diskJsonParses == 0);
   CHECK(dirtyCheckUs * 5.0 < domUs);
   CHECK(cleanSaveUs * 3.0 < domUs);
 
-  // Dirty single-instance Save (1 preset rename) must also persist cleanly and
-  // be faster than a full DOM build (because SerializeRegistryCompact avoids DOM).
+  // 3. Single-instance mutated Save takes direct compact write (zero disk parses).
+  store.ResetStats();
   store.reg().presetBanks["amp_0"][0].name = "Fast Renamed";
   CHECK(store.HasUnflushedChanges());
-  const double dirtySaveUs = elapsedUs([&] { REQUIRE(store.Save()); });
+  const auto t0 = std::chrono::steady_clock::now();
+  REQUIRE(store.Save());
+  const double dirtySaveUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
   CHECK_FALSE(store.HasUnflushedChanges());
+  CHECK(store.Stats().directWriteHits == 1);
+  CHECK(store.Stats().fullMergeWrites == 0);
+  CHECK(store.Stats().diskJsonParses == 0);
   CHECK(dirtySaveUs < domUs * 2.0);
 
   ContentStore verify(base);

@@ -1302,7 +1302,7 @@ inline bool RegistryEquals(const Registry& a, const Registry& b)
         if (IsReservedRegistryKey(it.key(), hasCustomScenes))
           continue;
         ++aCount;
-        if (!bHasPt || !b.passthrough.contains(it.key()) || b.passthrough.at(it.key()) != it.value())
+        if (!bHasPt || !b.passthrough.contains(it.key()) || !(b.passthrough.at(it.key()) == it.value()))
           return false;
       }
     }
@@ -1549,7 +1549,7 @@ inline bool SerializeRegistryCompact(const Registry& r, std::string& out, bool s
   return true;
 }
 
-// 128-bit streaming raw-bytes digest + exact byte count (192-bit fingerprint).
+// 128-bit streaming raw-bytes digest + exact byte count (SipHash-2-4-128).
 // Used to detect any external/sibling modification to volum-content.json even
 // when file size and mtime are unchanged, without relying on filesystem
 // timestamp granularity or allocating heap memory.
@@ -1560,17 +1560,21 @@ struct FileDigest
   uint64_t h1 = 0;
   bool valid = false;
 
-  bool operator==(const FileDigest& o) const
-  {
-    return valid && o.valid && size == o.size && h0 == o.h0 && h1 == o.h1;
-  }
+  bool operator==(const FileDigest& o) const { return valid && o.valid && size == o.size && h0 == o.h0 && h1 == o.h1; }
   bool operator!=(const FileDigest& o) const { return !(*this == o); }
 };
 
-class StreamDigest128
+// Standard SipHash-2-4 with 128-bit output (Aumasson & Bernstein, 2012).
+class SipHash128
 {
 public:
-  StreamDigest128() = default;
+  explicit SipHash128(uint64_t k0 = 0x0706050403020100ULL, uint64_t k1 = 0x0F0E0D0C0B0A0908ULL)
+  : mV0(0x736F6D6570736575ULL ^ k0)
+  , mV1(0x646F72616E646F6DULL ^ k1 ^ 0xEEULL)
+  , mV2(0x6C7967656E657261ULL ^ k0)
+  , mV3(0x7465646279746573ULL ^ k1)
+  {
+  }
 
   void Update(const void* data, std::size_t len)
   {
@@ -1581,26 +1585,23 @@ public:
 
     if (mTailLen > 0)
     {
-      const std::size_t need = 32 - mTailLen;
-      const std::size_t take = std::min(need, len);
+      const std::size_t take = std::min(8 - mTailLen, len);
       std::memcpy(mTail + mTailLen, p, take);
       mTailLen += take;
       p += take;
       len -= take;
-      if (mTailLen == 32)
+      if (mTailLen == 8)
       {
-        ConsumeBlock(mTail);
+        Absorb(LoadLE64(mTail));
         mTailLen = 0;
       }
     }
-
-    while (len >= 32)
+    while (len >= 8)
     {
-      ConsumeBlock(p);
-      p += 32;
-      len -= 32;
+      Absorb(LoadLE64(p));
+      p += 8;
+      len -= 8;
     }
-
     if (len > 0)
     {
       std::memcpy(mTail, p, len);
@@ -1610,88 +1611,77 @@ public:
 
   FileDigest Finish() const
   {
-    uint64_t a = Mix64(mV0 ^ RotL64(mV2, 17) ^ mSize);
-    uint64_t b = Mix64(mV1 ^ RotL64(mV3, 29) ^ (mSize * kP2));
+    uint64_t v0 = mV0, v1 = mV1, v2 = mV2, v3 = mV3;
+    uint64_t b = mSize << 56;
+    for (std::size_t i = 0; i < mTailLen; ++i)
+      b |= static_cast<uint64_t>(mTail[i]) << (i * 8);
+    v3 ^= b;
+    SipRound(v0, v1, v2, v3);
+    SipRound(v0, v1, v2, v3);
+    v0 ^= b;
 
-    const uint8_t* p = mTail;
-    std::size_t rem = mTailLen;
-    while (rem >= 8)
-    {
-      const uint64_t w = LoadLE64(p);
-      a = Mix64(a ^ (w * kP1));
-      b = Mix64(b ^ RotL64(w * kP3, 23));
-      p += 8;
-      rem -= 8;
-    }
-    if (rem > 0)
-    {
-      uint64_t tailWord = 0;
-      for (std::size_t i = 0; i < rem; ++i)
-        tailWord |= static_cast<uint64_t>(p[i]) << (i * 8);
-      a = Mix64(a ^ (tailWord * kP4) ^ static_cast<uint64_t>(rem));
-      b = Mix64(b ^ RotL64(tailWord * kP5, 19) ^ (static_cast<uint64_t>(rem) * kP1));
-    }
+    v2 ^= 0xEEULL;
+    for (int i = 0; i < 4; ++i)
+      SipRound(v0, v1, v2, v3);
+    const uint64_t h0 = v0 ^ v1 ^ v2 ^ v3;
 
-    a ^= b;
-    b = Mix64(b ^ RotL64(a, 31));
-    a = Mix64(a ^ RotL64(b, 27));
-    return FileDigest{mSize, a, b, true};
+    v1 ^= 0xDDULL;
+    for (int i = 0; i < 4; ++i)
+      SipRound(v0, v1, v2, v3);
+    const uint64_t h1 = v0 ^ v1 ^ v2 ^ v3;
+
+    return FileDigest{mSize, h0, h1, true};
   }
 
 private:
-  static constexpr uint64_t kP1 = 0x9E3779B185EBCA87ULL;
-  static constexpr uint64_t kP2 = 0xC2B2AE3D27D4EB4FULL;
-  static constexpr uint64_t kP3 = 0x165667B19E3779F9ULL;
-  static constexpr uint64_t kP4 = 0x85EBCA77C2B2AE63ULL;
-  static constexpr uint64_t kP5 = 0x27D4EB2F165667C5ULL;
-
-  static uint64_t RotL64(uint64_t x, unsigned r) { return (x << r) | (x >> (64 - r)); }
+  static uint64_t RotL(uint64_t x, unsigned r) { return (x << r) | (x >> (64 - r)); }
 
   static uint64_t LoadLE64(const uint8_t* p)
   {
-    uint64_t v = 0;
-    std::memcpy(&v, p, sizeof(v));
-    return v;
+    return static_cast<uint64_t>(p[0]) | (static_cast<uint64_t>(p[1]) << 8) | (static_cast<uint64_t>(p[2]) << 16)
+           | (static_cast<uint64_t>(p[3]) << 24) | (static_cast<uint64_t>(p[4]) << 32)
+           | (static_cast<uint64_t>(p[5]) << 40) | (static_cast<uint64_t>(p[6]) << 48)
+           | (static_cast<uint64_t>(p[7]) << 56);
   }
 
-  static uint64_t Round(uint64_t acc, uint64_t input)
+  static void SipRound(uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3)
   {
-    acc += input * kP2;
-    acc = RotL64(acc, 31);
-    acc *= kP1;
-    return acc;
+    v0 += v1;
+    v1 = RotL(v1, 13);
+    v1 ^= v0;
+    v0 = RotL(v0, 32);
+    v2 += v3;
+    v3 = RotL(v3, 16);
+    v3 ^= v2;
+    v0 += v3;
+    v3 = RotL(v3, 21);
+    v3 ^= v0;
+    v2 += v1;
+    v1 = RotL(v1, 17);
+    v1 ^= v2;
+    v2 = RotL(v2, 32);
   }
 
-  static uint64_t Mix64(uint64_t x)
+  void Absorb(uint64_t m)
   {
-    x ^= x >> 33;
-    x *= 0xFF51AFD7ED558CCDULL;
-    x ^= x >> 33;
-    x *= 0xC4CEB9FE1A85EC53ULL;
-    x ^= x >> 33;
-    return x;
+    mV3 ^= m;
+    SipRound(mV0, mV1, mV2, mV3);
+    SipRound(mV0, mV1, mV2, mV3);
+    mV0 ^= m;
   }
 
-  void ConsumeBlock(const uint8_t* p)
-  {
-    mV0 = Round(mV0, LoadLE64(p + 0));
-    mV1 = Round(mV1, LoadLE64(p + 8));
-    mV2 = Round(mV2, LoadLE64(p + 16));
-    mV3 = Round(mV3, LoadLE64(p + 24));
-  }
-
-  uint64_t mV0 = kP1 + kP2;
-  uint64_t mV1 = kP2;
+  uint64_t mV0 = 0;
+  uint64_t mV1 = 0;
   uint64_t mV2 = 0;
-  uint64_t mV3 = 0ULL - kP1;
+  uint64_t mV3 = 0;
   uint64_t mSize = 0;
-  uint8_t mTail[32] = {};
+  uint8_t mTail[8] = {};
   std::size_t mTailLen = 0;
 };
 
 inline FileDigest HashBytes(const void* data, std::size_t len)
 {
-  StreamDigest128 h;
+  SipHash128 h;
   h.Update(data, len);
   return h.Finish();
 }
@@ -1704,22 +1694,76 @@ enum class FileProbeStatus
   Unreadable
 };
 
-// Single-pass stack-buffered probe + raw-bytes digest. Verifies regular-file
-// status and (when requireWritable is true) write permission without modifying
-// the file or allocating heap memory.
-inline FileProbeStatus ProbeAndHashFile(const std::filesystem::path& path, bool requireWritable, FileDigest& outDigest)
+namespace detail
 {
-  outDigest = FileDigest{};
+
+struct ScopedNativeFile
+{
+#ifdef _WIN32
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  explicit ScopedNativeFile(HANDLE h = INVALID_HANDLE_VALUE)
+  : handle(h)
+  {
+  }
+  ~ScopedNativeFile()
+  {
+    if (handle != INVALID_HANDLE_VALUE)
+      CloseHandle(handle);
+  }
+  bool Valid() const { return handle != INVALID_HANDLE_VALUE; }
+#else
+  int fd = -1;
+  explicit ScopedNativeFile(int f = -1)
+  : fd(f)
+  {
+  }
+  ~ScopedNativeFile()
+  {
+    if (fd >= 0)
+      ::close(fd);
+  }
+  bool Valid() const { return fd >= 0; }
+#endif
+  ScopedNativeFile(const ScopedNativeFile&) = delete;
+  ScopedNativeFile& operator=(const ScopedNativeFile&) = delete;
+};
+
+// Verify that `dir` permits creating temp files / atomic rename without writing
+// a probe file on every clean save.
+inline bool IsDirectoryWritable(const std::filesystem::path& dir)
+{
+  if (dir.empty())
+    return false;
+#ifdef _WIN32
+  ScopedNativeFile h(CreateFileW(dir.c_str(), FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!h.Valid())
+    return false;
+  BY_HANDLE_FILE_INFORMATION info{};
+  return GetFileInformationByHandle(h.handle, &info) != 0 && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+  return ::access(dir.c_str(), W_OK | X_OK) == 0;
+#endif
+}
+
+// Single-pass stack-buffered regular-file reader shared by ProbeAndHashFile and
+// ReadWholeRegularFile. Follows symlinks to regular files (matching
+// std::filesystem::is_regular_file) while rejecting directories, FIFOs,
+// sockets, and devices without blocking (POSIX opens with O_NONBLOCK before
+// fstat). Wrapped in ScopedNativeFile so callback allocations cannot leak fds.
+template <typename SizeHintFn, typename ChunkFn>
+inline FileProbeStatus StreamRegularFile(const std::filesystem::path& path, bool requireWritable,
+                                         SizeHintFn&& onSizeHint, ChunkFn&& onChunk)
+{
   if (path.empty())
     return FileProbeStatus::NotFound;
 
-  StreamDigest128 hasher;
   char buf[65536];
 #ifdef _WIN32
   const DWORD access = requireWritable ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ;
-  HANDLE h = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-  if (h == INVALID_HANDLE_VALUE)
+  ScopedNativeFile file(CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+  if (!file.Valid())
   {
     const DWORD err = GetLastError();
     if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
@@ -1729,31 +1773,26 @@ inline FileProbeStatus ProbeAndHashFile(const std::filesystem::path& path, bool 
     return FileProbeStatus::Unreadable;
   }
   BY_HANDLE_FILE_INFORMATION info{};
-  if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
-      || GetFileType(h) != FILE_TYPE_DISK)
-  {
-    CloseHandle(h);
+  if (!GetFileInformationByHandle(file.handle, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+      || GetFileType(file.handle) != FILE_TYPE_DISK)
     return FileProbeStatus::Unreadable;
-  }
+  LARGE_INTEGER fileSize{};
+  if (GetFileSizeEx(file.handle, &fileSize) && fileSize.QuadPart > 0)
+    onSizeHint(static_cast<std::size_t>(fileSize.QuadPart));
   for (;;)
   {
     DWORD got = 0;
-    if (!ReadFile(h, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr))
-    {
-      CloseHandle(h);
+    if (!ReadFile(file.handle, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr))
       return FileProbeStatus::Unreadable;
-    }
     if (got == 0)
       break;
-    hasher.Update(buf, static_cast<std::size_t>(got));
+    onChunk(buf, static_cast<std::size_t>(got));
   }
-  CloseHandle(h);
-  outDigest = hasher.Finish();
   return FileProbeStatus::Ok;
 #else
-  const int flags = requireWritable ? O_RDWR : O_RDONLY;
-  const int fd = ::open(path.c_str(), flags);
-  if (fd < 0)
+  const int flags = (requireWritable ? O_RDWR : O_RDONLY) | O_NONBLOCK;
+  ScopedNativeFile file(::open(path.c_str(), flags));
+  if (!file.Valid())
   {
     const int err = errno;
     if (err == ENOENT)
@@ -1762,35 +1801,67 @@ inline FileProbeStatus ProbeAndHashFile(const std::filesystem::path& path, bool 
       return FileProbeStatus::NotWritable;
     return FileProbeStatus::Unreadable;
   }
-  struct stat st{};
-  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+  struct stat st
   {
-    ::close(fd);
+  };
+  if (::fstat(file.fd, &st) != 0 || !S_ISREG(st.st_mode))
     return FileProbeStatus::Unreadable;
-  }
   if (requireWritable && (st.st_mode & S_IWUSR) == 0)
-  {
-    ::close(fd);
     return FileProbeStatus::NotWritable;
-  }
+  if (st.st_size > 0)
+    onSizeHint(static_cast<std::size_t>(st.st_size));
   for (;;)
   {
-    const ssize_t n = ::read(fd, buf, sizeof(buf));
+    const ssize_t n = ::read(file.fd, buf, sizeof(buf));
     if (n == 0)
       break;
     if (n < 0)
     {
       if (errno == EINTR)
         continue;
-      ::close(fd);
       return FileProbeStatus::Unreadable;
     }
-    hasher.Update(buf, static_cast<std::size_t>(n));
+    onChunk(buf, static_cast<std::size_t>(n));
   }
-  ::close(fd);
-  outDigest = hasher.Finish();
   return FileProbeStatus::Ok;
 #endif
+}
+
+inline std::filesystem::path NormalizeBaseDir(const std::filesystem::path& p)
+{
+  if (p.empty())
+    return {};
+  std::filesystem::path n = p.lexically_normal();
+  while (!n.empty() && n.filename().empty() && n != n.root_path())
+    n = n.parent_path();
+  return n;
+}
+
+} // namespace detail
+
+inline FileProbeStatus ProbeAndHashFile(const std::filesystem::path& path, bool requireWritable, FileDigest& outDigest)
+{
+  outDigest = FileDigest{};
+  SipHash128 hasher;
+  const FileProbeStatus st = detail::StreamRegularFile(
+    path, requireWritable, [](std::size_t) {}, [&](const char* p, std::size_t n) { hasher.Update(p, n); });
+  if (st == FileProbeStatus::Ok)
+    outDigest = hasher.Finish();
+  return st;
+}
+
+inline bool ReadWholeRegularFile(const std::filesystem::path& path, std::string& out)
+{
+  out.clear();
+  const FileProbeStatus st = detail::StreamRegularFile(
+    path, /*requireWritable=*/false, [&](std::size_t hint) { out.reserve(hint); },
+    [&](const char* p, std::size_t n) { out.append(p, n); });
+  if (st != FileProbeStatus::Ok)
+  {
+    out.clear();
+    return false;
+  }
+  return true;
 }
 
 // Replay this writer's id-level changes to one library collection onto `target`.
@@ -2150,10 +2221,40 @@ public:
   {
   }
 
+  struct IoStats
+  {
+    uint64_t cleanFastPathHits = 0;
+    uint64_t directWriteHits = 0;
+    uint64_t fullMergeWrites = 0;
+    uint64_t diskJsonParses = 0;
+  };
+
+  IoStats Stats() const
+  {
+    std::lock_guard<std::recursive_mutex> guard(ContentStoreMutex());
+    return mStats;
+  }
+
+  void ResetStats()
+  {
+    std::lock_guard<std::recursive_mutex> guard(ContentStoreMutex());
+    mStats = IoStats{};
+  }
+
   void SetBaseDir(std::filesystem::path baseDir)
   {
+    std::lock_guard<std::recursive_mutex> guard(ContentStoreMutex());
+    const auto newNorm = detail::NormalizeBaseDir(baseDir);
+    const auto oldNorm = detail::NormalizeBaseDir(mBase);
+    bool sameDir = (newNorm == oldNorm);
+    if (!sameDir && !baseDir.empty() && !mBase.empty())
+    {
+      std::error_code ec;
+      sameDir = std::filesystem::equivalent(baseDir, mBase, ec) && !ec;
+    }
     mBase = std::move(baseDir);
-    mDiskDigest = FileDigest{};
+    if (!sameDir)
+      mDiskDigest = FileDigest{};
   }
   const std::filesystem::path& BaseDir() const { return mBase; }
 
@@ -2270,18 +2371,7 @@ public:
     }
 
     nlohmann::json j;
-    try
-    {
-      j = nlohmann::json::parse(raw);
-    }
-    catch (...)
-    {
-      BackupCorrupt();
-      mReg = Registry{};
-      return false;
-    }
-
-    if (!j.is_object())
+    if (!ParseRegistryJsonBytes(raw, j))
     {
       BackupCorrupt();
       mReg = Registry{};
@@ -2355,12 +2445,20 @@ public:
           mLastWriteFailed = true;
           return false;
         }
+        if (!detail::IsDirectoryWritable(mBase))
+        {
+          mLastWriteFailed = true;
+          return false;
+        }
         FileDigest diskDigest;
         const FileProbeStatus probe = ProbeAndHashFile(RegistryPath(), /*requireWritable=*/true, diskDigest);
         if (probe == FileProbeStatus::Ok)
         {
           if (mDiskDigest.valid && diskDigest == mDiskDigest)
+          {
+            ++mStats.cleanFastPathHits;
             return true;
+          }
           // On-disk bytes changed (sibling write or corrupt/truncated file) or
           // no cached digest yet: verify the file is still valid JSON, without
           // updating mDiskDigest so a future local edit still triggers a 3-way merge.
@@ -2732,83 +2830,13 @@ private:
     return DiskRegistry{RegistryFromJson(j), true};
   }
 
-  // Read a regular file into `out` in a single pass. Returns false if the file
-  // cannot be opened, is not a regular file, or encounters a read error.
-  static bool ReadWholeRegularFile(const std::filesystem::path& path, std::string& out)
+  // Parse raw registry bytes into a JSON object, rejecting embedded raw NUL
+  // bytes (bundled nlohmann::json::parse treats raw '\0' as EOF, so
+  // "{}\0garbage" would otherwise silently parse as "{}"). Escaped "\u0000"
+  // inside JSON strings contains no raw NUL byte and remains valid.
+  static bool ParseRegistryJsonBytes(const std::string& raw, nlohmann::json& out)
   {
-    out.clear();
-#ifdef _WIN32
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-      return false;
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
-        || GetFileType(h) != FILE_TYPE_DISK)
-    {
-      CloseHandle(h);
-      return false;
-    }
-    LARGE_INTEGER fileSize{};
-    if (GetFileSizeEx(h, &fileSize) && fileSize.QuadPart > 0)
-      out.reserve(static_cast<std::size_t>(fileSize.QuadPart));
-    char buf[65536];
-    for (;;)
-    {
-      DWORD got = 0;
-      if (!ReadFile(h, buf, static_cast<DWORD>(sizeof(buf)), &got, nullptr))
-      {
-        CloseHandle(h);
-        out.clear();
-        return false;
-      }
-      if (got == 0)
-        break;
-      out.append(buf, static_cast<std::size_t>(got));
-    }
-    CloseHandle(h);
-    return true;
-#else
-    const int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0)
-      return false;
-    struct stat st{};
-    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
-    {
-      ::close(fd);
-      return false;
-    }
-    if (st.st_size > 0)
-      out.reserve(static_cast<std::size_t>(st.st_size));
-    char buf[65536];
-    for (;;)
-    {
-      const ssize_t n = ::read(fd, buf, sizeof(buf));
-      if (n == 0)
-        break;
-      if (n < 0)
-      {
-        if (errno == EINTR)
-          continue;
-        ::close(fd);
-        out.clear();
-        return false;
-      }
-      out.append(buf, static_cast<std::size_t>(n));
-    }
-    ::close(fd);
-    return true;
-#endif
-  }
-
-  // The existing registry file as parsed JSON; false when it is missing, not a
-  // regular file, unparseable or not an object.
-  bool ReadRegistryJson(nlohmann::json& out) const
-  {
-    if (mBase.empty())
-      return false;
-    std::string raw;
-    if (!ReadWholeRegularFile(RegistryPath(), raw))
+    if (raw.find('\0') != std::string::npos)
       return false;
     try
     {
@@ -2821,11 +2849,100 @@ private:
     return out.is_object();
   }
 
+  // The existing registry file as parsed JSON; false when it is missing, not a
+  // regular file, unparseable, contains embedded NUL, or is not an object.
+  bool ReadRegistryJson(nlohmann::json& out) const
+  {
+    if (mBase.empty())
+      return false;
+    std::string raw;
+    if (!ReadWholeRegularFile(RegistryPath(), raw))
+      return false;
+    ++mStats.diskJsonParses;
+    return ParseRegistryJsonBytes(raw, out);
+  }
+
+  // True iff MergeContentVector(baseline, baseline, current) produces a vector
+  // with the exact same item ordering and cardinality as `current`: neither
+  // vector contains duplicate IDs, and surviving baseline IDs form a prefix of
+  // `current` in baseline order (so additions appear at the end in `current`
+  // order, matching MergeContentVector).
+  template <typename T>
+  static bool VectorMergeMatchesCurrent(const std::vector<T>& baseline, const std::vector<T>& current)
+  {
+    if (baseline.size() + current.size() <= 32)
+    {
+      for (std::size_t i = 0; i < baseline.size(); ++i)
+        for (std::size_t j = i + 1; j < baseline.size(); ++j)
+          if (baseline[i].id == baseline[j].id)
+            return false;
+      for (std::size_t i = 0; i < current.size(); ++i)
+        for (std::size_t j = i + 1; j < current.size(); ++j)
+          if (current[i].id == current[j].id)
+            return false;
+      std::size_t curIdx = 0;
+      for (const auto& b : baseline)
+      {
+        bool inCur = false;
+        for (const auto& c : current)
+        {
+          if (c.id == b.id)
+          {
+            inCur = true;
+            break;
+          }
+        }
+        if (!inCur)
+          continue;
+        if (curIdx >= current.size() || current[curIdx].id != b.id)
+          return false;
+        ++curIdx;
+      }
+      return true;
+    }
+
+    std::unordered_set<std::string_view> baseIds;
+    baseIds.reserve(baseline.size() * 2 + 1);
+    for (const auto& b : baseline)
+      if (!baseIds.insert(b.id).second)
+        return false;
+
+    std::unordered_set<std::string_view> curIds;
+    curIds.reserve(current.size() * 2 + 1);
+    for (const auto& c : current)
+      if (!curIds.insert(c.id).second)
+        return false;
+
+    std::size_t curIdx = 0;
+    for (const auto& b : baseline)
+    {
+      if (curIds.find(b.id) == curIds.end())
+        continue;
+      if (curIdx >= current.size() || current[curIdx].id != b.id)
+        return false;
+      ++curIdx;
+    }
+    return true;
+  }
+
   // True when MergeRegistries(baseline, baseline, current) matches `current`
   // (modulo nextPedalIndex/passthroughSchema high-water marks and empty-bank
   // pruning, which WriteMatchedDiskLocked applies directly).
   static bool CanWriteDirectlyWithoutMerge(const Registry& baseline, const Registry& current)
   {
+    if (!VectorMergeMatchesCurrent(baseline.amps, current.amps) || !VectorMergeMatchesCurrent(baseline.irs, current.irs)
+        || !VectorMergeMatchesCurrent(baseline.pedals, current.pedals))
+      return false;
+
+    static const std::vector<Preset> kEmptyBank;
+    for (const auto& bank : current.presetBanks)
+    {
+      const auto bit = baseline.presetBanks.find(bank.first);
+      const auto& baseBank = bit == baseline.presetBanks.end() ? kEmptyBank : bit->second;
+      if (!VectorMergeMatchesCurrent(baseBank, bank.second))
+        return false;
+    }
+
     if (baseline.passthrough.is_object() && !baseline.passthrough.empty())
     {
       if (!current.passthrough.is_object())
@@ -2846,9 +2963,8 @@ private:
         }
         else
         {
-          const bool ampSurvives = std::any_of(
-            current.amps.begin(), current.amps.end(),
-            [&entry](const custom::CustomAmp& a) { return a.id == entry.first; });
+          const bool ampSurvives = std::any_of(current.amps.begin(), current.amps.end(),
+                                               [&entry](const custom::CustomAmp& a) { return a.id == entry.first; });
           if (!ampSurvives)
             return false;
         }
@@ -2915,6 +3031,7 @@ private:
     mDiskDigest = HashBytes(serialized.data(), serialized.size());
     mLastWriteFailed = false;
     mLoaded = true;
+    ++mStats.directWriteHits;
     FlushPendingFileDeletes();
     return true;
   }
@@ -2956,6 +3073,7 @@ private:
     // A merged write read the file as part of doing it, so memory now matches
     // disk and a later EnsureLoaded() has nothing to fetch.
     mLoaded = true;
+    ++mStats.fullMergeWrites;
 
     // Payload files are destroyed only once the registry that no longer mentions
     // them is durable. Doing it the other way round meant a failed registry write
@@ -3103,6 +3221,7 @@ private:
   // Raw-bytes digest of volum-content.json as last loaded or written by this
   // store, matching mBaseline.
   FileDigest mDiskDigest;
+  mutable IoStats mStats;
   bool mLoaded = false;
   bool mRegistryUnreadable = false;
   bool mLastWriteFailed = false;

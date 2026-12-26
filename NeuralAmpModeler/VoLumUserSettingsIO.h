@@ -127,30 +127,59 @@ inline double VoLumEffectChorusActiveParam(const VoLumEffectSettings& fx)
   return fx.chorusActive ? 1.0 : 0.0;
 }
 
-inline void WriteDualAmpUserSettings(nlohmann::json& a, const VoLumAmpSettings& s)
+namespace detail
 {
-  a["dualAmpActive"] = s.dualAmpActive;
-  a["dualAmpRoute"] = s.dualAmpRoute;
-  a["mainAmpPan"] = s.mainAmpPan;
-  a["supportAmp"] = s.supportAmpIdx;
-  a["supportSpeaker"] = s.supportSpeakerIdx;
-  a["supportChannel"] = s.supportChannelIdx;
-  a["supportInput"] = s.supportInputLevel;
-  a["supportGate"] = s.supportGateThreshold;
-  a["supportBass"] = s.supportToneBass;
-  a["supportMid"] = s.supportToneMid;
-  a["supportTreble"] = s.supportToneTreble;
-  a["supportOutput"] = s.supportOutputLevel;
-  a["supportNoiseGate"] = s.supportNoiseGateActive;
-  a["supportEq"] = s.supportEqActive;
-  a["supportPan"] = s.supportAmpPan;
-  a["supportPolarityInvert"] = s.supportPolarityInvert;
+struct JsonObjectEmitter
+{
+  nlohmann::json& obj;
+
+  template <std::size_t N, typename T>
+  bool Field(const char (&key)[N], const T& value)
+  {
+    obj[key] = value;
+    return true;
+  }
+
+  template <std::size_t N, typename ElemFn>
+  bool ObjectArray(const char (&key)[N], int count, ElemFn&& emitElem)
+  {
+    nlohmann::json arr = nlohmann::json::array();
+    for (int i = 0; i < count; ++i)
+    {
+      nlohmann::json elem = nlohmann::json::object();
+      JsonObjectEmitter sub{elem};
+      if (!emitElem(i, sub))
+        return false;
+      arr.push_back(std::move(elem));
+    }
+    obj[key] = std::move(arr);
+    return true;
+  }
+};
+} // namespace detail
+
+template <typename Emit>
+inline bool VisitDualAmpFields(const VoLumAmpSettings& s, Emit& e)
+{
   // 1.2.0: custom SUPPORT partner binding + its own cab/channel (additive; older
   // readers ignore). Lets a custom support amp's cab + gain stage round-trip
   // through presets, the dual-amp settings sidecar, and DAW scenes.
-  a["supportCustomId"] = s.supportCustomId;
-  a["supportCustomSlot"] = s.supportCustomSlot;
-  a["supportCustomChannel"] = s.supportCustomChannel;
+  return e.Field("dualAmpActive", s.dualAmpActive) && e.Field("dualAmpRoute", s.dualAmpRoute)
+         && e.Field("mainAmpPan", s.mainAmpPan) && e.Field("supportAmp", s.supportAmpIdx)
+         && e.Field("supportSpeaker", s.supportSpeakerIdx) && e.Field("supportChannel", s.supportChannelIdx)
+         && e.Field("supportInput", s.supportInputLevel) && e.Field("supportGate", s.supportGateThreshold)
+         && e.Field("supportBass", s.supportToneBass) && e.Field("supportMid", s.supportToneMid)
+         && e.Field("supportTreble", s.supportToneTreble) && e.Field("supportOutput", s.supportOutputLevel)
+         && e.Field("supportNoiseGate", s.supportNoiseGateActive) && e.Field("supportEq", s.supportEqActive)
+         && e.Field("supportPan", s.supportAmpPan) && e.Field("supportPolarityInvert", s.supportPolarityInvert)
+         && e.Field("supportCustomId", s.supportCustomId) && e.Field("supportCustomSlot", s.supportCustomSlot)
+         && e.Field("supportCustomChannel", s.supportCustomChannel);
+}
+
+inline void WriteDualAmpUserSettings(nlohmann::json& a, const VoLumAmpSettings& s)
+{
+  detail::JsonObjectEmitter e{a};
+  VisitDualAmpFields(s, e);
 }
 
 inline bool HasDualAmpUserSettings(const nlohmann::json& j)
@@ -532,107 +561,125 @@ inline bool PostBlockFromJson(const nlohmann::json& o, VoLumAmpSettings& out)
   return any;
 }
 
+template <typename Emit>
+inline bool VisitPreFields(const VoLumAmpSettings& s, Emit& e)
+{
+  return e.Field("preCompActive", s.preCompActive) && e.Field("preCompAmount", s.preCompAmount)
+         && e.Field("preCompRatio", s.preCompRatio) && e.Field("preCompAttack", s.preCompAttack)
+         && e.Field("preCompRelease", s.preCompRelease) && e.Field("preCompMix", s.preCompMix)
+         && e.Field("preCompLevel", s.preCompLevel) && e.Field("preNam1Active", s.preNam1Active)
+         && e.Field("preNam1Capture", s.preNam1Capture) && e.Field("preNam1Gain", s.preNam1Gain)
+         && e.Field("preNam1Bass", s.preNam1Bass) && e.Field("preNam1Mid", s.preNam1Mid)
+         && e.Field("preNam1MidFreq", s.preNam1MidFreq) && e.Field("preNam1Treble", s.preNam1Treble)
+         && e.Field("preNam1Level", s.preNam1Level) && e.Field("preNam2Active", s.preNam2Active)
+         && e.Field("preNam2Capture", s.preNam2Capture) && e.Field("preNam2Gain", s.preNam2Gain)
+         && e.Field("preNam2Bass", s.preNam2Bass) && e.Field("preNam2Mid", s.preNam2Mid)
+         && e.Field("preNam2MidFreq", s.preNam2MidFreq) && e.Field("preNam2Treble", s.preNam2Treble)
+         && e.Field("preNam2Level", s.preNam2Level) && e.Field("prePitchActive", s.prePitchActive)
+         && e.Field("prePitchMode", s.prePitchMode) && e.Field("prePitchSemitones", s.prePitchSemitones)
+         && e.Field("prePitchMix", s.prePitchMix) && e.Field("prePitchOctDown", s.prePitchOctDown)
+         && e.Field("prePitchOctUp", s.prePitchOctUp) && e.Field("prePitchDry", s.prePitchDry)
+         && e.Field("prePitchVoicing", s.prePitchVoicing) && e.Field("prePitchLevel", s.prePitchLevel)
+         && e.Field("prePitchTransChar", s.prePitchTransChar)
+         && e.ObjectArray("prePitchModes", kVoLumPitchModeCount, [&](int i, auto& sub) {
+              return sub.Field("mix", s.prePitchModes[i].mix) && sub.Field("dry", s.prePitchModes[i].dry)
+                     && sub.Field("level", s.prePitchModes[i].level)
+                     && sub.Field("voicing", s.prePitchModes[i].voicing);
+            });
+}
+
 inline nlohmann::json PreBlockToJson(const VoLumAmpSettings& s)
 {
-  nlohmann::json o;
-  o["preCompActive"] = s.preCompActive;
-  o["preCompAmount"] = s.preCompAmount;
-  o["preCompRatio"] = s.preCompRatio;
-  o["preCompAttack"] = s.preCompAttack;
-  o["preCompRelease"] = s.preCompRelease;
-  o["preCompMix"] = s.preCompMix;
-  o["preCompLevel"] = s.preCompLevel;
-  o["preNam1Active"] = s.preNam1Active;
-  o["preNam1Capture"] = s.preNam1Capture;
-  o["preNam1Gain"] = s.preNam1Gain;
-  o["preNam1Bass"] = s.preNam1Bass;
-  o["preNam1Mid"] = s.preNam1Mid;
-  o["preNam1MidFreq"] = s.preNam1MidFreq;
-  o["preNam1Treble"] = s.preNam1Treble;
-  o["preNam1Level"] = s.preNam1Level;
-  o["preNam2Active"] = s.preNam2Active;
-  o["preNam2Capture"] = s.preNam2Capture;
-  o["preNam2Gain"] = s.preNam2Gain;
-  o["preNam2Bass"] = s.preNam2Bass;
-  o["preNam2Mid"] = s.preNam2Mid;
-  o["preNam2MidFreq"] = s.preNam2MidFreq;
-  o["preNam2Treble"] = s.preNam2Treble;
-  o["preNam2Level"] = s.preNam2Level;
-  o["prePitchActive"] = s.prePitchActive;
-  o["prePitchMode"] = s.prePitchMode;
-  o["prePitchSemitones"] = s.prePitchSemitones;
-  o["prePitchMix"] = s.prePitchMix;
-  o["prePitchOctDown"] = s.prePitchOctDown;
-  o["prePitchOctUp"] = s.prePitchOctUp;
-  o["prePitchDry"] = s.prePitchDry;
-  o["prePitchVoicing"] = s.prePitchVoicing;
-  o["prePitchLevel"] = s.prePitchLevel;
-  o["prePitchTransChar"] = s.prePitchTransChar;
-  o["prePitchModes"] = PitchModeSnapshotsToJson(s.prePitchModes, kVoLumPitchModeCount);
+  nlohmann::json o = nlohmann::json::object();
+  detail::JsonObjectEmitter e{o};
+  VisitPreFields(s, e);
   return o;
+}
+
+template <typename Emit>
+inline bool VisitPostFields(const VoLumAmpSettings& s, Emit& e)
+{
+  return e.Field("postValid", s.postValid) && e.Field("postDelayActive", s.postDelayActive)
+         && e.Field("postDelayTime", s.postDelayTime) && e.Field("postDelayFeedback", s.postDelayFeedback)
+         && e.Field("postDelayMix", s.postDelayMix) && e.Field("postDelayMode", s.postDelayMode)
+         && e.Field("postDelayTone", s.postDelayTone) && e.Field("postDelayAge", s.postDelayAge)
+         && e.Field("postDelayPingPong", s.postDelayPingPong) && e.Field("postDelaySync", s.postDelaySync)
+         && e.Field("postDelayDivision", s.postDelayDivision) && e.Field("postReverbActive", s.postReverbActive)
+         && e.Field("postReverbMix", s.postReverbMix) && e.Field("postReverbDecay", s.postReverbDecay)
+         && e.Field("postReverbTone", s.postReverbTone) && e.Field("postReverbPreDelay", s.postReverbPreDelay)
+         && e.Field("postReverbShimmer", s.postReverbShimmer) && e.Field("postReverbMode", s.postReverbMode)
+         && e.Field("postReverbSubMode", s.postReverbSubMode) && e.Field("postTremoloActive", s.postTremoloActive)
+         && e.Field("postTremoloMode", s.postTremoloMode) && e.Field("postTremoloRate", s.postTremoloRate)
+         && e.Field("postTremoloDepth", s.postTremoloDepth) && e.Field("postTremoloShape", s.postTremoloShape)
+         && e.Field("postTremoloMix", s.postTremoloMix) && e.Field("postTremoloCrossover", s.postTremoloCrossover)
+         && e.Field("postTremoloSync", s.postTremoloSync) && e.Field("postTremoloDivision", s.postTremoloDivision)
+         && e.Field("postChorusActive", s.postChorusActive) && e.Field("postChorusMode", s.postChorusMode)
+         && e.Field("postChorusRate", s.postChorusRate) && e.Field("postChorusDepth", s.postChorusDepth)
+         && e.Field("postChorusTone", s.postChorusTone) && e.Field("postChorusWidth", s.postChorusWidth)
+         && e.Field("postChorusMix", s.postChorusMix)
+         && e.ObjectArray(
+           "postDelayModes", kVoLumDelayModeCount,
+           [&](int i, auto& sub) {
+             return sub.Field("time", s.postDelayModes[i].time) && sub.Field("feedback", s.postDelayModes[i].feedback)
+                    && sub.Field("mix", s.postDelayModes[i].mix) && sub.Field("tone", s.postDelayModes[i].tone)
+                    && sub.Field("age", s.postDelayModes[i].age) && sub.Field("pingPong", s.postDelayModes[i].pingPong);
+           })
+         && e.ObjectArray("postReverbModes", kVoLumReverbModeCount,
+                          [&](int i, auto& sub) {
+                            return sub.Field("mix", s.postReverbModes[i].mix)
+                                   && sub.Field("decay", s.postReverbModes[i].decay)
+                                   && sub.Field("tone", s.postReverbModes[i].tone)
+                                   && sub.Field("preDelay", s.postReverbModes[i].preDelay)
+                                   && sub.Field("shimmer", s.postReverbModes[i].shimmer)
+                                   && sub.Field("subMode", s.postReverbModes[i].subMode);
+                          })
+         && e.ObjectArray("postOktaverbSubModes", 3,
+                          [&](int i, auto& sub) {
+                            return sub.Field("mix", s.postOktaverbSubModes[i].mix)
+                                   && sub.Field("decay", s.postOktaverbSubModes[i].decay)
+                                   && sub.Field("tone", s.postOktaverbSubModes[i].tone)
+                                   && sub.Field("preDelay", s.postOktaverbSubModes[i].preDelay)
+                                   && sub.Field("shimmer", s.postOktaverbSubModes[i].shimmer);
+                          })
+         && e.ObjectArray("postTremoloModes", kVoLumTremoloModeCount,
+                          [&](int i, auto& sub) {
+                            return sub.Field("rate", s.postTremoloModes[i].rate)
+                                   && sub.Field("depth", s.postTremoloModes[i].depth)
+                                   && sub.Field("shape", s.postTremoloModes[i].shape)
+                                   && sub.Field("mix", s.postTremoloModes[i].mix)
+                                   && sub.Field("crossover", s.postTremoloModes[i].crossover);
+                          })
+         && e.ObjectArray("postChorusModes", kVoLumChorusModeCount, [&](int i, auto& sub) {
+              return sub.Field("rate", s.postChorusModes[i].rate) && sub.Field("depth", s.postChorusModes[i].depth)
+                     && sub.Field("tone", s.postChorusModes[i].tone) && sub.Field("width", s.postChorusModes[i].width)
+                     && sub.Field("mix", s.postChorusModes[i].mix);
+            });
 }
 
 inline nlohmann::json PostBlockToJson(const VoLumAmpSettings& s)
 {
-  nlohmann::json o;
-  o["postValid"] = s.postValid;
-  o["postDelayActive"] = s.postDelayActive;
-  o["postDelayTime"] = s.postDelayTime;
-  o["postDelayFeedback"] = s.postDelayFeedback;
-  o["postDelayMix"] = s.postDelayMix;
-  o["postDelayMode"] = s.postDelayMode;
-  o["postDelayTone"] = s.postDelayTone;
-  o["postDelayAge"] = s.postDelayAge;
-  o["postDelayPingPong"] = s.postDelayPingPong;
-  o["postDelaySync"] = s.postDelaySync;
-  o["postDelayDivision"] = s.postDelayDivision;
-  o["postReverbActive"] = s.postReverbActive;
-  o["postReverbMix"] = s.postReverbMix;
-  o["postReverbDecay"] = s.postReverbDecay;
-  o["postReverbTone"] = s.postReverbTone;
-  o["postReverbPreDelay"] = s.postReverbPreDelay;
-  o["postReverbShimmer"] = s.postReverbShimmer;
-  o["postReverbMode"] = s.postReverbMode;
-  o["postReverbSubMode"] = s.postReverbSubMode;
-  o["postTremoloActive"] = s.postTremoloActive;
-  o["postTremoloMode"] = s.postTremoloMode;
-  o["postTremoloRate"] = s.postTremoloRate;
-  o["postTremoloDepth"] = s.postTremoloDepth;
-  o["postTremoloShape"] = s.postTremoloShape;
-  o["postTremoloMix"] = s.postTremoloMix;
-  o["postTremoloCrossover"] = s.postTremoloCrossover;
-  o["postTremoloSync"] = s.postTremoloSync;
-  o["postTremoloDivision"] = s.postTremoloDivision;
-  o["postChorusActive"] = s.postChorusActive;
-  o["postChorusMode"] = s.postChorusMode;
-  o["postChorusRate"] = s.postChorusRate;
-  o["postChorusDepth"] = s.postChorusDepth;
-  o["postChorusTone"] = s.postChorusTone;
-  o["postChorusWidth"] = s.postChorusWidth;
-  o["postChorusMix"] = s.postChorusMix;
-  o["postDelayModes"] = DelayModeSnapshotsToJson(s.postDelayModes, kVoLumDelayModeCount);
-  o["postReverbModes"] = ReverbModeSnapshotsToJson(s.postReverbModes, kVoLumReverbModeCount);
-  o["postOktaverbSubModes"] = OktaverbSubModeSnapshotsToJson(s.postOktaverbSubModes, 3);
-  o["postTremoloModes"] = TremoloModeSnapshotsToJson(s.postTremoloModes, kVoLumTremoloModeCount);
-  o["postChorusModes"] = ChorusModeSnapshotsToJson(s.postChorusModes, kVoLumChorusModeCount);
+  nlohmann::json o = nlohmann::json::object();
+  detail::JsonObjectEmitter e{o};
+  VisitPostFields(s, e);
   return o;
 }
 
 // Main-amp core block (cab/channel + tone + gates). Lives here with the other
 // block writers/readers so the whole VoLumAmpSettings field list has a single
 // source of truth; VoLumAmpSettingsJson.h composes these for presets/content.
+template <typename Emit>
+inline bool VisitAmpCoreFields(const VoLumAmpSettings& s, Emit& e)
+{
+  return e.Field("speaker", s.speakerIdx) && e.Field("channel", s.channelIdx) && e.Field("input", s.inputLevel)
+         && e.Field("gate", s.gateThreshold) && e.Field("bass", s.toneBass) && e.Field("mid", s.toneMid)
+         && e.Field("treble", s.toneTreble) && e.Field("output", s.outputLevel)
+         && e.Field("noiseGate", s.noiseGateActive) && e.Field("eq", s.eqActive);
+}
+
 inline void WriteAmpCoreBlock(nlohmann::json& a, const VoLumAmpSettings& s)
 {
-  a["speaker"] = s.speakerIdx;
-  a["channel"] = s.channelIdx;
-  a["input"] = s.inputLevel;
-  a["gate"] = s.gateThreshold;
-  a["bass"] = s.toneBass;
-  a["mid"] = s.toneMid;
-  a["treble"] = s.toneTreble;
-  a["output"] = s.outputLevel;
-  a["noiseGate"] = s.noiseGateActive;
-  a["eq"] = s.eqActive;
+  detail::JsonObjectEmitter e{a};
+  VisitAmpCoreFields(s, e);
 }
 
 // Returns true if any field was clamped/reset (i.e. the source was malformed).
