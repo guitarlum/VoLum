@@ -930,25 +930,69 @@ TEST_CASE("Entry B Rig Sheet direct-edit hit-testing and SheetParamDragState acr
   CHECK(u.focusUnit);
   CHECK(u.focusTarget == RackUnit::Delay);
 
-  // Horizontal right (+dx) and vertical up (-dy) both increase value; Shift scales by 0.22.
+  // Horizontal drag (+dx), Shift fine scaling (0.22x), and zero vertical wobble bleed.
   d = sd.OnCellDown(RackUnit::Comp, 2, 17, 100.f, 200.f, 150.f);
   CHECK(d.beginEdit);
   auto m0 = sd.OnCellDrag(201.f, 150.f, false); // inside 2px deadzone
   CHECK_FALSE(m0.applyDelta);
-  auto mRight = sd.OnCellDrag(211.f, 150.f, false); // +10px right -> +0.10 norm
+  auto mRight = sd.OnCellDrag(211.f, 150.f, false); // +10px right -> +0.10 norm (locks Horizontal)
   CHECK(mRight.applyDelta);
   CHECK(mRight.deltaParam == 17);
   CHECK(mRight.deltaNorm == doctest::Approx(0.10f));
-  auto mUp = sd.OnCellDrag(211.f, 140.f, false); // 10px up (-dy) -> +0.10 norm
-  CHECK(mUp.applyDelta);
-  CHECK(mUp.deltaNorm == doctest::Approx(0.10f));
-  auto mFine = sd.OnCellDrag(221.f, 140.f, true); // +10px fine -> +0.022 norm
+  auto mFine = sd.OnCellDrag(221.f, 155.f, true); // +10px right with vertical drift +5px, fine -> +0.022 norm
   CHECK(mFine.applyDelta);
   CHECK(mFine.deltaNorm == doctest::Approx(0.022f));
   u = sd.OnMouseUp();
   CHECK_FALSE(sd.Active());
   CHECK(u.endEdit);
   CHECK_FALSE(u.focusUnit);
+
+  // Diagonal down-and-right drag NEVER cancels (dx and dy do not subtract).
+  {
+    d = sd.OnCellDown(RackUnit::Delay, 0, 42, 100.f, 100.f, 200.f);
+    CHECK(d.beginEdit);
+    // Exact 45-degree down-right drag: (+30, +30) must increase by +0.30, never ~0.
+    auto mDiag = sd.OnCellDrag(130.f, 230.f, false);
+    CHECK(mDiag.applyDelta);
+    CHECK(mDiag.deltaNorm == doctest::Approx(0.30f));
+    // Multi-step jittery down-right drag alternating (2,1) and (1,2) stays monotonically positive.
+    float accum = mDiag.deltaNorm;
+    float cx = 130.f;
+    float cy = 230.f;
+    for (int step = 0; step < 10; ++step)
+    {
+      cx += (step % 2 == 0) ? 2.f : 1.f;
+      cy += (step % 2 == 0) ? 1.f : 2.f;
+      const auto ms = sd.OnCellDrag(cx, cy, false);
+      CHECK(ms.applyDelta);
+      CHECK(ms.deltaNorm > 0.f);
+      accum += ms.deltaNorm;
+    }
+    CHECK(accum == doctest::Approx(0.45f));
+    u = sd.OnMouseUp();
+    CHECK(u.endEdit);
+  }
+
+  // Slightly steeper down-right diagonal (+20, +25) also increases cleanly instead of reversing.
+  {
+    d = sd.OnCellDown(RackUnit::Delay, 1, 43, 100.f, 100.f, 200.f);
+    auto mSloppy = sd.OnCellDrag(120.f, 225.f, false);
+    CHECK(mSloppy.applyDelta);
+    CHECK(mSloppy.deltaNorm == doctest::Approx(0.20f));
+    (void)sd.OnMouseUp();
+  }
+
+  // Pure vertical up drag (knob-style instinct) still increases smoothly.
+  {
+    d = sd.OnCellDown(RackUnit::Comp, 1, 18, 100.f, 200.f, 150.f);
+    auto mUp = sd.OnCellDrag(200.f, 130.f, false); // 20px straight up -> +0.20 norm
+    CHECK(mUp.applyDelta);
+    CHECK(mUp.deltaNorm == doctest::Approx(0.20f));
+    auto mDown = sd.OnCellDrag(200.f, 140.f, false); // 10px down -> -0.10 norm
+    CHECK(mDown.applyDelta);
+    CHECK(mDown.deltaNorm == doctest::Approx(-0.10f));
+    (void)sd.OnMouseUp();
+  }
 
   // Double-click cancels any open drag, closes host edit, resets parameter, and leaves !Active().
   d = sd.OnCellDown(RackUnit::Reverb, 1, 55, 88.f, 300.f, 220.f);
@@ -1228,4 +1272,172 @@ TEST_CASE("Entry B Master Fader Bay preserves drag taper, 0 dB unity detent, and
   CHECK(offCap.T - parts.slot.T >= 65.f);
   CHECK(parts.mute.W() >= 56.f);
   CHECK(parts.mute.H() >= 14.f);
+}
+
+TEST_CASE("Entry B QuantizeSteppedNormalized quantizes Pitch SEMI edits on tile fader & Rig Sheet")
+{
+  using namespace volum::build_b;
+  constexpr double kMinSt = -12.0;
+  constexpr double kMaxSt = 7.0;
+  constexpr double kRangeSt = kMaxSt - kMinSt; // 19.0
+
+  auto normToSt = [&](double norm) { return kMinSt + norm * kRangeSt; };
+  auto stToNorm = [&](double st) { return (st - kMinSt) / kRangeSt; };
+
+  // 1. Every integer semitone -12..+7 produces exact integer QuantizeSteppedValue and matching normalized wire value.
+  for (int st = -12; st <= 7; ++st)
+  {
+    const double rawN = stToNorm(static_cast<double>(st));
+    CHECK(QuantizeSteppedValue(rawN, kMinSt, kMaxSt, 1.0) == static_cast<double>(st));
+    const double qNorm = QuantizeSteppedNormalized(rawN, kMinSt, kMaxSt, 1.0);
+    CHECK(normToSt(qNorm) == doctest::Approx(static_cast<double>(st)).epsilon(1e-12));
+  }
+
+  // 2. Exact peer-review regressions: fractional 1.368 st -> 1.0 exact; 1.965517 st -> 2.0 exact.
+  CHECK(QuantizeSteppedValue(stToNorm(1.368), kMinSt, kMaxSt, 1.0) == 1.0);
+  CHECK(QuantizeSteppedValue(stToNorm(1.965517), kMinSt, kMaxSt, 1.0) == 2.0);
+  CHECK(QuantizeSteppedValue(stToNorm(-0.4), kMinSt, kMaxSt, 1.0) == 0.0);
+  CHECK(QuantizeSteppedValue(stToNorm(-0.6), kMinSt, kMaxSt, 1.0) == -1.0);
+  CHECK(QuantizeSteppedValue(-0.2, kMinSt, kMaxSt, 1.0) == -12.0);
+  CHECK(QuantizeSteppedValue(1.3, kMinSt, kMaxSt, 1.0) == 7.0);
+  CHECK(normToSt(QuantizeSteppedNormalized(stToNorm(1.368), kMinSt, kMaxSt, 1.0))
+        == doctest::Approx(1.0).epsilon(1e-12));
+  CHECK(normToSt(QuantizeSteppedNormalized(stToNorm(1.965517), kMinSt, kMaxSt, 1.0))
+        == doctest::Approx(2.0).epsilon(1e-12));
+
+  // 3. Simulated tile micro-fader drag from 0 st across +11 px (38 -> 49):
+  //    smooth accumulator advances continuously, outgoing persisted value is exact integer +1.0.
+  {
+    TileFaderDragState td;
+    double accumNorm = stToNorm(0.0);
+    double persistedSt = 0.0;
+    (void)td.OnFaderDown(RackUnit::Pitch, 38.f);
+    for (float x = 39.f; x <= 49.f; x += 1.f)
+    {
+      const auto a = td.OnFaderDrag(x, false);
+      if (a.applyDelta)
+      {
+        accumNorm = std::clamp(accumNorm + static_cast<double>(a.deltaNorm), 0.0, 1.0);
+        persistedSt = QuantizeSteppedValue(accumNorm, kMinSt, kMaxSt, 1.0);
+        // Every single intermediate emitted value must be an exact whole semitone!
+        CHECK(persistedSt == std::round(persistedSt));
+      }
+    }
+    (void)td.OnMouseUp();
+    CHECK(persistedSt == 1.0);
+  }
+
+  // 4. Simulated Rig Sheet SEMI cell drag (including diagonal down-right) stays exact integer.
+  {
+    SheetParamDragState sd;
+    double accumNorm = stToNorm(0.0);
+    double persistedSt = 0.0;
+    (void)sd.OnCellDown(RackUnit::Pitch, 0, 108, 87.f, 40.f, 100.f);
+    for (int step = 1; step <= 9; ++step)
+    {
+      const auto a = sd.OnCellDrag(40.f + static_cast<float>(step), 100.f + static_cast<float>(step), false);
+      if (a.applyDelta)
+      {
+        accumNorm = std::clamp(accumNorm + static_cast<double>(a.deltaNorm), 0.0, 1.0);
+        persistedSt = QuantizeSteppedValue(accumNorm, kMinSt, kMaxSt, 1.0);
+        CHECK(persistedSt == std::round(persistedSt));
+      }
+    }
+    (void)sd.OnMouseUp();
+    CHECK(persistedSt == 2.0);
+  }
+}
+
+TEST_CASE("Entry B Dual Amp remembered-partner toggle focuses SUPPORT and preserves per-MAIN A/B")
+{
+  using namespace volum::build_b;
+
+  // 1. Fresh amp with no remembered partner: Dual ON arms Atlas SUPPORT target without focusing empty cab lane.
+  const auto emptyOn = DecideDualToggleFocus(/*nextDualActive=*/true, /*hasSupportAmp=*/false);
+  CHECK_FALSE(emptyOn.focusSupport);
+  CHECK(emptyOn.atlasPickingSupport);
+  CHECK(emptyOn.closeRigSheet);
+  CHECK(emptyOn.AtlasClickTargetsSupport());
+
+  // 2. Remembered partner (e.g. Brunetti XL 2 remembering Bad Cat): Dual ON focuses SUPPORT immediately
+  //    so the next Atlas click (Lichtlaerm) replaces SUPPORT while keeping MAIN and Dual Amp ON!
+  const auto rememberedOn = DecideDualToggleFocus(/*nextDualActive=*/true, /*hasSupportAmp=*/true);
+  CHECK(rememberedOn.focusSupport);
+  CHECK_FALSE(rememberedOn.atlasPickingSupport);
+  CHECK(rememberedOn.closeRigSheet);
+  CHECK(rememberedOn.AtlasClickTargetsSupport());
+
+  // 3. Turning Dual OFF always returns focus cleanly to MAIN.
+  const auto dualOff = DecideDualToggleFocus(/*nextDualActive=*/false, /*hasSupportAmp=*/true);
+  CHECK_FALSE(dualOff.focusSupport);
+  CHECK_FALSE(dualOff.atlasPickingSupport);
+  CHECK_FALSE(dualOff.AtlasClickTargetsSupport());
+
+  // 4. Full behavioral sequence: Brunetti (2) w/ remembered Bad Cat (1) -> Dual ON -> pick Lichtlaerm (6)
+  //    -> SUPPORT A/B swaps Lichtlaerm <-> Bad Cat -> MAIN A/B away to THC Sunset (14) and back to Brunetti (2)
+  //    preserves Brunetti's SUPPORT compare history & pins intact!
+  const AmpRef thc = AmpRef::Factory(14);
+  const AmpRef brunetti = AmpRef::Factory(2);
+  const AmpRef badCat = AmpRef::Factory(1);
+  const AmpRef lichtlaerm = AmpRef::Factory(6);
+
+  DualCompareHistory dh;
+  dh.OnMainInitialized(thc);
+  dh.RestoreOrInitSupportForMain(false, AmpRef::Factory(0));
+
+  // Select Brunetti (remembered partner Bad Cat).
+  dh.OnMainSelected(brunetti);
+  dh.RestoreOrInitSupportForMain(true, badCat);
+  CHECK(dh.ToggleTarget(false, brunetti) == thc);
+  CHECK_FALSE(dh.CanCompare(true, badCat));
+
+  // Turn Dual ON -> Atlas click Lichtlaerm routes to SUPPORT (because rememberedOn.AtlasClickTargetsSupport() is true).
+  REQUIRE(rememberedOn.AtlasClickTargetsSupport());
+  dh.OnSupportSelected(lichtlaerm);
+  CHECK(dh.CanCompare(true, lichtlaerm));
+  CHECK(dh.ToggleTarget(true, lichtlaerm) == badCat);
+  // Pin SUPPORT A = Lichtlaerm, B = Bad Cat.
+  dh.PinSlot(true, true, lichtlaerm);
+  dh.PinSlot(true, false, badCat);
+
+  // Switch MAIN via A/B to THC Sunset (no support partner), then switch MAIN right back to Brunetti!
+  // Simulate _VolumRestoreFromSettings triggering _VolumSyncBuildBControls (RestoreOrInitSupportForMain)
+  // BEFORE _VolumInitSupportCompareFromLiveState calls RestoreOrInitSupportForMain a second time:
+  // both calls must be idempotent and preserve Brunetti's SUPPORT history & pins.
+  dh.OnMainSelected(thc);
+  CHECK_FALSE(dh.support.hasCurrent); // outgoing SUPPORT never bleeds into incoming MAIN
+  dh.RestoreOrInitSupportForMain(false, AmpRef::Factory(0));
+  CHECK_FALSE(dh.CanCompare(true, badCat));
+
+  dh.OnMainSelected(brunetti);
+  CHECK_FALSE(dh.support.hasCurrent);
+  dh.RestoreOrInitSupportForMain(true, lichtlaerm); // mimics _VolumSyncBuildBControls during restore
+  dh.RestoreOrInitSupportForMain(true, lichtlaerm); // mimics _VolumInitSupportCompareFromLiveState
+  CHECK(dh.CanCompare(true, lichtlaerm));
+  CHECK(dh.IsPinnedA(true, lichtlaerm));
+  CHECK(dh.IsPinnedB(true, badCat));
+  CHECK(dh.ToggleTarget(true, lichtlaerm) == badCat);
+
+  // Also test unpinned previous-history preservation across MAIN A/B round-trip!
+  dh.PinSlot(true, true, lichtlaerm); // unpin A
+  dh.PinSlot(true, false, badCat); // unpin B
+  CHECK_FALSE(dh.AnyPinned(true));
+  CHECK(dh.ToggleTarget(true, lichtlaerm) == badCat);
+  dh.OnMainSelected(thc);
+  dh.RestoreOrInitSupportForMain(false, AmpRef::Factory(0));
+  dh.OnMainSelected(brunetti);
+  dh.RestoreOrInitSupportForMain(true, lichtlaerm);
+  dh.RestoreOrInitSupportForMain(true, lichtlaerm);
+  CHECK(dh.CanCompare(true, lichtlaerm));
+  CHECK(dh.ToggleTarget(true, lichtlaerm) == badCat);
+
+  // Deleting a custom amp purges cached per-MAIN support histories too.
+  const AmpRef customSup = AmpRef::Custom("custom_sup_99");
+  dh.PinSlot(true, false, customSup);
+  dh.OnMainSelected(thc);
+  dh.RestoreOrInitSupportForMain(false, AmpRef::Factory(0));
+  dh.OnCustomDeleted("custom_sup_99");
+  dh.OnMainSelected(brunetti);
+  dh.RestoreOrInitSupportForMain(true, lichtlaerm);
+  CHECK_FALSE(dh.IsPinnedB(true, customSup));
 }

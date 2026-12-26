@@ -75,6 +75,27 @@ inline int HeadlineParamForRackUnit(const NeuralAmpModeler& self, volum::build_b
   }
 }
 
+bool SendManualParamEdit(NeuralAmpModeler& self, int paramIdx, double rawNorm, bool skipIfUnchanged)
+{
+  const double clamped = std::clamp(rawNorm, 0.0, 1.0);
+  if (paramIdx == kPrePitchSemitones)
+  {
+    auto* p = self.GetParam(paramIdx);
+    const double snappedVal = volum::build_b::QuantizeSteppedValue(clamped, p->GetMin(), p->GetMax(), 1.0);
+    if (skipIfUnchanged && std::fabs(snappedVal - p->Value()) < 1e-9)
+      return false;
+    const double sendNorm = volum::build_b::QuantizeSteppedNormalized(clamped, p->GetMin(), p->GetMax(), 1.0);
+    self.SendParameterValueFromUI(paramIdx, sendNorm);
+    // Pin exact integer double so DSP & JSON persistence never drift by 1 ULP from FMA(k/19, 19, -12).
+    p->Set(snappedVal);
+    self.SendParameterValueFromDelegate(paramIdx, sendNorm, true);
+    return true;
+  }
+  self.SendParameterValueFromUI(paramIdx, clamped);
+  self.SendParameterValueFromDelegate(paramIdx, clamped, true);
+  return true;
+}
+
 } // namespace
 
 volum::build_b::AmpRef NeuralAmpModeler::_VolumCurrentAmpRef() const
@@ -105,10 +126,9 @@ bool NeuralAmpModeler::_VolumIsSupportCompareActive() const
 
 void NeuralAmpModeler::_VolumInitSupportCompareFromLiveState()
 {
-  if (_VolumHasSupportAmp())
-    mVolumCompareHistory.OnSupportInitialized(_VolumCurrentSupportAmpRef());
-  else
-    mVolumCompareHistory.OnSupportCleared();
+  const bool hasSupport = _VolumHasSupportAmp();
+  const auto liveRef = hasSupport ? _VolumCurrentSupportAmpRef() : volum::build_b::AmpRef::Factory(0);
+  mVolumCompareHistory.RestoreOrInitSupportForMain(hasSupport, liveRef);
 }
 
 std::string NeuralAmpModeler::_VolumDisplayNameForAmpRef(const volum::build_b::AmpRef& ref) const
@@ -321,8 +341,7 @@ void NeuralAmpModeler::_VolumAdjustRackHeadlineParam(volum::build_b::RackUnit un
     if (mVolumRackDragParam < 0)
       return;
     mVolumRackDragNorm = std::clamp(mVolumRackDragNorm + static_cast<double>(deltaNorm), 0.0, 1.0);
-    SendParameterValueFromUI(mVolumRackDragParam, mVolumRackDragNorm);
-    SendParameterValueFromDelegate(mVolumRackDragParam, mVolumRackDragNorm, true);
+    SendManualParamEdit(*this, mVolumRackDragParam, mVolumRackDragNorm, /*skipIfUnchanged=*/true);
     return;
   }
   if (phase == 2 && mVolumRackDragParam >= 0)
@@ -344,8 +363,7 @@ void NeuralAmpModeler::_VolumResetRackHeadlineParam(volum::build_b::RackUnit uni
     return;
   const double defNorm = GetParam(pIdx)->GetDefault(true);
   BeginInformHostOfParamChangeFromUI(pIdx);
-  SendParameterValueFromUI(pIdx, defNorm);
-  SendParameterValueFromDelegate(pIdx, defNorm, true);
+  SendManualParamEdit(*this, pIdx, defNorm, /*skipIfUnchanged=*/false);
   EndInformHostOfParamChangeFromUI(pIdx);
 }
 
@@ -378,8 +396,7 @@ void NeuralAmpModeler::_VolumAdjustSheetParam(int paramIdx, float deltaNorm, int
     if (mVolumSheetDragParam < 0)
       return;
     mVolumSheetDragNorm = std::clamp(mVolumSheetDragNorm + static_cast<double>(deltaNorm), 0.0, 1.0);
-    SendParameterValueFromUI(mVolumSheetDragParam, mVolumSheetDragNorm);
-    SendParameterValueFromDelegate(mVolumSheetDragParam, mVolumSheetDragNorm, true);
+    SendManualParamEdit(*this, mVolumSheetDragParam, mVolumSheetDragNorm, /*skipIfUnchanged=*/true);
     return;
   }
   if (phase == 2 && mVolumSheetDragParam >= 0)
@@ -412,8 +429,7 @@ void NeuralAmpModeler::_VolumResetSheetParam(int paramIdx, bool isDelayRouting)
     return;
   const double defNorm = GetParam(paramIdx)->GetDefault(true);
   BeginInformHostOfParamChangeFromUI(paramIdx);
-  SendParameterValueFromUI(paramIdx, defNorm);
-  SendParameterValueFromDelegate(paramIdx, defNorm, true);
+  SendManualParamEdit(*this, paramIdx, defNorm, /*skipIfUnchanged=*/false);
   EndInformHostOfParamChangeFromUI(paramIdx);
 }
 
@@ -518,11 +534,11 @@ void NeuralAmpModeler::_VolumWheelSheetParam(int paramIdx, bool isDelayRouting, 
   const double step = (paramIdx == kDelayDivision || paramIdx == kTremoloDivision || paramIdx == kPrePitchSemitones)
                         ? 1.0
                         : volum::keyboard::StepForParam(paramIdx, fine);
-  const double nextVal = std::clamp(p->Value() + static_cast<double>(steps) * step, p->GetMin(), p->GetMax());
+  const double baseVal = (paramIdx == kPrePitchSemitones) ? std::round(p->Value()) : p->Value();
+  const double nextVal = std::clamp(baseVal + static_cast<double>(steps) * step, p->GetMin(), p->GetMax());
   const double nextNorm = p->ToNormalized(nextVal);
   BeginInformHostOfParamChangeFromUI(paramIdx);
-  SendParameterValueFromUI(paramIdx, nextNorm);
-  SendParameterValueFromDelegate(paramIdx, nextNorm, true);
+  SendManualParamEdit(*this, paramIdx, nextNorm, /*skipIfUnchanged=*/false);
   EndInformHostOfParamChangeFromUI(paramIdx);
 }
 
@@ -687,13 +703,14 @@ void NeuralAmpModeler::_VolumPositionExpandedRackDrawer(IGraphics* pGfx, const v
     MoveBuildBControl(lbl, s.labelRects[static_cast<size_t>(slotIdx)].As<IRECT>());
     if (step)
     {
-      const Rect& kr = s.knobRects[static_cast<size_t>(slotIdx)];
+      const volum::build_b::Rect& kr = s.knobRects[static_cast<size_t>(slotIdx)];
       const float stepH = 28.f;
       const IRECT sr(kr.MW() - 36.f, kr.MH() - stepH * 0.5f, kr.MW() + 36.f, kr.MH() + stepH * 0.5f);
       MoveBuildBControl(step, sr);
     }
   };
-  auto placeToggle = [&](const VoLumBuildBTogglePair& p, const Rect& swR, const Rect& lblR) {
+  auto placeToggle = [&](const VoLumBuildBTogglePair& p, const volum::build_b::Rect& swR,
+                         const volum::build_b::Rect& lblR) {
     MoveBuildBControl(p.sw, swR.As<IRECT>());
     MoveBuildBControl(p.label, lblR.As<IRECT>());
   };
@@ -805,7 +822,7 @@ void NeuralAmpModeler::_VolumSyncBuildBControls(IGraphics* pGfx)
   const bool supportFocus = _VolumIsSupportCompareActive();
   const bool hasSupportAmp = _VolumHasSupportAmp();
   if (dualActive && hasSupportAmp && !mVolumCompareHistory.support.hasCurrent)
-    mVolumCompareHistory.OnSupportInitialized(_VolumCurrentSupportAmpRef());
+    mVolumCompareHistory.RestoreOrInitSupportForMain(true, _VolumCurrentSupportAmpRef());
 
   const auto& customNames = volum::custom::MockCustomAmps();
   const auto& customArts = volum::custom::MockCustomAmpArts();

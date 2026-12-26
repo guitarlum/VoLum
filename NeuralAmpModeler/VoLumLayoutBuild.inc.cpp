@@ -164,15 +164,19 @@ void NeuralAmpModeler::_BuildVoLumLayout(IGraphics* pGraphics)
     },
     [this]() {
       const bool next = _VolumUserToggleParam(kDualAmpActive);
-      if (next && !_VolumHasSupportAmp())
+      const bool hasSupport = _VolumHasSupportAmp();
+      const auto outcome = volum::build_b::DecideDualToggleFocus(next, hasSupport);
+      const auto commit = volum::dualamp::CommitFocus(mVolumDualAmpFocusedSupport, outcome.focusSupport, hasSupport);
+      volum::dualamp::ApplyFocusCommit(
+        commit, [this](bool f) { mVolumDualAmpFocusedSupport = f; }, [this] { _VolumApplyFocusedLaneCabs(); });
+      mVolumAtlasPickingSupport = outcome.atlasPickingSupport;
+      if (next)
       {
-        mVolumAtlasPickingSupport = true;
-        if (mVolumBuildStageMode == volum::build_b::StageMode::RigSheet)
+        mVolumExpandedRackFx = volum::build_b::RackUnit::None;
+        mVolumExpandedSection = EVoLumSection::AMP;
+        mVolumFocusedEffect = EVoLumEffectFocus::AMP;
+        if (outcome.closeRigSheet && mVolumBuildStageMode == volum::build_b::StageMode::RigSheet)
           mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
-      }
-      else if (!next)
-      {
-        mVolumAtlasPickingSupport = false;
       }
       _UpdateVoLumLayout();
       _UpdateVoLumKeyboardFocusHint();

@@ -16,6 +16,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace volum::build_b
 {
@@ -873,11 +874,44 @@ struct TileFaderDragState
 };
 
 // ===========================================================================
+// Stepped Manual Edit Quantization (e.g. kPrePitchSemitones [-12..+7 st])
+// Callers keep a smooth continuous drag accumulator in [0, 1] while quantizing
+// the outgoing manual parameter edit so DSP, display, and persisted JSON agree
+// on exact integer steps.
+// ===========================================================================
+inline double QuantizeSteppedValue(double rawNorm, double minVal, double maxVal, double step)
+{
+  const double clamped = std::clamp(rawNorm, 0.0, 1.0);
+  if (maxVal <= minVal)
+    return minVal;
+  const double rawVal = minVal + clamped * (maxVal - minVal);
+  if (step <= 0.0)
+    return std::clamp(rawVal, minVal, maxVal);
+  return std::clamp(std::round((rawVal - minVal) / step) * step + minVal, minVal, maxVal);
+}
+
+inline double QuantizeSteppedNormalized(double rawNorm, double minVal, double maxVal, double step)
+{
+  const double clamped = std::clamp(rawNorm, 0.0, 1.0);
+  if (maxVal <= minVal || step <= 0.0)
+    return clamped;
+  const double snappedVal = QuantizeSteppedValue(clamped, minVal, maxVal, step);
+  return std::clamp((snappedVal - minVal) / (maxVal - minVal), 0.0, 1.0);
+}
+
+// ===========================================================================
 // Pure Rig Sheet Parameter Bar Drag & Double-Click State Machine (used by
 // VoLumSonicAtlasControl and unit-tested directly)
 // ===========================================================================
 struct SheetParamDragState
 {
+  enum class DragAxis : int
+  {
+    Undecided = 0,
+    Horizontal = 1,
+    Vertical = 2
+  };
+
   RackUnit unit = RackUnit::None;
   int cellIdx = -1;
   int paramIdx = -1;
@@ -888,6 +922,7 @@ struct SheetParamDragState
   float lastY = 0.f;
   bool moved = false;
   bool hostEditOpen = false;
+  DragAxis axis = DragAxis::Undecided;
 
   bool Active() const { return IsValidRackUnit(unit) && cellIdx >= 0; }
 
@@ -931,6 +966,7 @@ struct SheetParamDragState
       paramIdx = -1;
       moved = false;
       hostEditOpen = false;
+      axis = DragAxis::Undecided;
     }
     return a;
   }
@@ -950,6 +986,7 @@ struct SheetParamDragState
     lastY = y;
     moved = false;
     hostEditOpen = true;
+    axis = DragAxis::Undecided;
     a.beginEdit = true;
     a.begunUnit = u;
     a.begunCell = cell;
@@ -957,7 +994,10 @@ struct SheetParamDragState
     return a;
   }
 
-  // Horizontal right (+dx) and vertical up (-dy) both increase value.
+  // Gesture-locked axis: horizontal bars default to horizontal (+dx), including
+  // diagonal down-right drags (preventing dx - dy cancellation and packet jitter).
+  // Purely vertical knob-style drags (|dy| > 1.5 * |dx| at gesture start) lock
+  // to vertical (-dy increases value).
   Actions OnCellDrag(float x, float y, bool fine)
   {
     Actions a;
@@ -965,11 +1005,16 @@ struct SheetParamDragState
       return a;
     const float dx = x - lastX;
     const float dy = y - lastY;
-    if (std::hypot(x - startX, y - startY) > 2.f)
+    if (!moved && std::hypot(x - startX, y - startY) > 2.f)
+    {
       moved = true;
+      const float totalX = std::fabs(x - startX);
+      const float totalY = std::fabs(y - startY);
+      axis = (totalY > totalX * 1.5f) ? DragAxis::Vertical : DragAxis::Horizontal;
+    }
     lastX = x;
     lastY = y;
-    const float deltaPx = dx - dy;
+    const float deltaPx = (axis == DragAxis::Vertical) ? -dy : dx;
     if (moved && std::fabs(deltaPx) > 0.f)
     {
       const float scale = (fine ? 0.22f : 1.0f) / cellW;
@@ -1003,6 +1048,7 @@ struct SheetParamDragState
     paramIdx = -1;
     moved = false;
     hostEditOpen = false;
+    axis = DragAxis::Undecided;
     if (!didMove)
     {
       a.focusUnit = true;
@@ -1352,25 +1398,126 @@ struct CompareHistory
 };
 
 // ===========================================================================
+// Dual Amp Toggle Focus & Atlas Routing Policy
+// Turning Dual Amp ON always targets SUPPORT (focusing SUPPORT immediately
+// when a remembered partner exists, or arming Atlas SUPPORT picking when empty)
+// so the next Atlas click never replaces MAIN or disables Dual Amp.
+// ===========================================================================
+struct DualToggleOutcome
+{
+  bool focusSupport = false;
+  bool atlasPickingSupport = false;
+  bool closeRigSheet = false;
+
+  bool AtlasClickTargetsSupport() const { return focusSupport || atlasPickingSupport; }
+};
+
+inline DualToggleOutcome DecideDualToggleFocus(bool nextDualActive, bool hasSupportAmp)
+{
+  if (!nextDualActive)
+    return {false, false, false};
+  if (hasSupportAmp)
+    return {true, false, true};
+  return {false, true, true};
+}
+
+// ===========================================================================
 // Dual Amp Independent Compare History (MAIN and SUPPORT lanes tracked
-// separately so pressing A/B with SUPPORT focused swaps SUPPORT while
-// preserving MAIN and keeping Dual Amp ON)
+// separately, with per-MAIN SUPPORT history preserved across MAIN A/B switches
+// so pressing A/B with SUPPORT focused swaps SUPPORT while preserving MAIN and
+// keeping Dual Amp ON)
 // ===========================================================================
 struct DualCompareHistory
 {
   CompareHistory main{};
   CompareHistory support{};
+  std::unordered_map<std::string, CompareHistory> supportByMain{};
+
+  static std::string MainKey(const AmpRef& ref)
+  {
+    return ref.isCustom ? ("c:" + ref.customId) : ("f:" + std::to_string(ref.factoryIdx));
+  }
 
   CompareHistory& Lane(bool supportLane) { return supportLane ? support : main; }
   const CompareHistory& Lane(bool supportLane) const { return supportLane ? support : main; }
 
-  void OnMainInitialized(const AmpRef& initial) { main.OnAmpInitialized(initial); }
-  void OnMainSelected(const AmpRef& active) { main.OnAmpSelected(active); }
-  void OnSupportInitialized(const AmpRef& initial) { support.OnAmpInitialized(initial); }
-  void OnSupportSelected(const AmpRef& active) { support.OnAmpSelected(active); }
-  void OnSupportCleared() { support.Reset(); }
+  void OnMainInitialized(const AmpRef& initial)
+  {
+    supportByMain.clear();
+    main.OnAmpInitialized(initial);
+  }
 
-  void PinSlot(bool supportLane, bool isSlotA, const AmpRef& target) { Lane(supportLane).PinSlot(isSlotA, target); }
+  void OnMainSelected(const AmpRef& active)
+  {
+    if (main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+    const bool changed = !main.hasCurrent || (active != main.current);
+    main.OnAmpSelected(active);
+    if (changed)
+      support.Reset();
+  }
+
+  void RestoreOrInitSupportForMain(bool hasSupportAmp, const AmpRef& liveSupport)
+  {
+    if (main.hasCurrent)
+    {
+      const std::string key = MainKey(main.current);
+      const auto it = supportByMain.find(key);
+      if (it != supportByMain.end())
+      {
+        support = it->second;
+        if (hasSupportAmp)
+        {
+          if (!support.hasCurrent)
+            support.OnAmpInitialized(liveSupport);
+          else if (support.current != liveSupport)
+            support.OnAmpSelected(liveSupport);
+        }
+        else
+        {
+          support.hasCurrent = false;
+          support.current = {};
+        }
+        supportByMain[key] = support;
+        return;
+      }
+    }
+    if (hasSupportAmp)
+      support.OnAmpInitialized(liveSupport);
+    else
+      support.Reset();
+    if (main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+  }
+
+  void OnSupportInitialized(const AmpRef& initial)
+  {
+    support.OnAmpInitialized(initial);
+    if (main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+  }
+
+  void OnSupportSelected(const AmpRef& active)
+  {
+    support.OnAmpSelected(active);
+    if (main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+  }
+
+  void OnSupportCleared()
+  {
+    support.Reset();
+    if (main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+  }
+
+  void PinSlot(bool supportLane, bool isSlotA, const AmpRef& target)
+  {
+    Lane(supportLane).PinSlot(isSlotA, target);
+    if (supportLane && main.hasCurrent)
+      supportByMain[MainKey(main.current)] = support;
+  }
+
   bool IsPinnedA(bool supportLane, const AmpRef& ref) const { return Lane(supportLane).IsPinnedA(ref); }
   bool IsPinnedB(bool supportLane, const AmpRef& ref) const { return Lane(supportLane).IsPinnedB(ref); }
   bool AnyPinned(bool supportLane) const { return Lane(supportLane).AnyPinned(); }
@@ -1381,6 +1528,9 @@ struct DualCompareHistory
   {
     main.OnCustomDeleted(deletedId);
     support.OnCustomDeleted(deletedId);
+    supportByMain.erase("c:" + deletedId);
+    for (auto& kv : supportByMain)
+      kv.second.OnCustomDeleted(deletedId);
   }
 };
 

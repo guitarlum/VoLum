@@ -215,10 +215,17 @@ bool NeuralAmpModeler::_ToggleVoLumKeyboardTarget()
     // Only follow Dual Amp into the SUPPORT lane when that lane has an amp. The
     // default partner is "(none)", so pressing 2 then the toggle key focused an
     // empty lane: the cab row jumped to a phantom cab, the channel stepper read
-    // "---", and S edited a parameter nothing was listening to.
-    const auto commit = volum::dualamp::CommitFocus(mVolumDualAmpFocusedSupport, next, _VolumHasSupportAmp());
+    // "---", and S edited a parameter nothing was listening to. When empty, arm
+    // Atlas SUPPORT picking so the next Atlas click picks SUPPORT without
+    // replacing MAIN.
+    const bool hasSupport = _VolumHasSupportAmp();
+    const auto outcome = volum::build_b::DecideDualToggleFocus(next, hasSupport);
+    const auto commit = volum::dualamp::CommitFocus(mVolumDualAmpFocusedSupport, outcome.focusSupport, hasSupport);
     volum::dualamp::ApplyFocusCommit(
       commit, [this](bool f) { mVolumDualAmpFocusedSupport = f; }, [this] { _VolumApplyFocusedLaneCabs(); });
+    mVolumAtlasPickingSupport = outcome.atlasPickingSupport;
+    if (outcome.closeRigSheet && mVolumBuildStageMode == volum::build_b::StageMode::RigSheet)
+      mVolumBuildStageMode = volum::build_b::StageMode::Atlas;
   }
 
   _UpdateVoLumLayout();
