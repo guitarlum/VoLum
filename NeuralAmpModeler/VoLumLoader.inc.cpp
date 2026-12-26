@@ -276,13 +276,18 @@ void NeuralAmpModeler::_VolumLoaderThreadMain()
   // other instance's loader (VoLumSharedDspCache.h).
   auto& dspCache = volum::nam_cache::GlobalDspCache();
 
-  auto makeModel = [&](const std::string& path) {
+  auto makeRawModel = [&](const std::string& path) {
     // Parse without the double build in get_dsp(path, conf), or reuse another
     // load's parse. Core may consume/move fields during construction, so build
     // from a copy; the shared entry stays immutable and no lock is held here.
     const auto shared = volum::nam_cache::AcquireDspData(dspCache, path);
     nam::dspData cachedConfig = *shared;
     return nam::get_dsp(cachedConfig);
+  };
+  auto makeModel = [&](const std::string& path) {
+    auto model = makeRawModel(path);
+    volum::nam_cache::FinishLegacyLstmPrewarm(model.get());
+    return model;
   };
 
   for (;;)

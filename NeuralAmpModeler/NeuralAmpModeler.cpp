@@ -36,6 +36,7 @@
 #include "VoLumLevelMute.h"
 #include "VoLumMachineSettingsFile.h"
 #include "VoLumMasterSafety.h"
+#include "VoLumNamDspData.h"
 #include "VoLumNanGuard.h"
 #include "VoLumPaths.h"
 #include "VoLumPrePedalCaptures.h"
@@ -2529,6 +2530,7 @@ std::string NeuralAmpModeler::_StageModel(const WDL_String& modelPath)
   {
     auto dspPath = std::filesystem::u8path(modelPath.Get());
     std::unique_ptr<nam::DSP> model = nam::get_dsp(dspPath);
+    volum::nam_cache::FinishLegacyLstmPrewarm(model.get());
     std::unique_ptr<ResamplingNAM> temp = std::make_unique<ResamplingNAM>(std::move(model), GetSampleRate());
     // VoLum: honor the machine-global A2 Lite/Full choice on the legacy sync
     // load path too (no-op on non-slimmable models). Selected before Reset so

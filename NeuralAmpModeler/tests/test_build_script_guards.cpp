@@ -612,27 +612,152 @@ TEST_CASE("release publish steps stay closed unless the dry run is off")
 
 TEST_CASE("Every build config that defines NAM_ENABLE_A2_FAST also sets NAM_DEFAULT_MAX_BUFFER_SIZE=128")
 {
-  const auto count = [](const std::string& src, const std::string& needle) {
+  const auto splitTokens = [](const std::string& text, const char* delims) {
+    std::vector<std::string> tokens;
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+      pos = text.find_first_not_of(delims, pos);
+      if (pos == std::string::npos)
+        break;
+      const size_t end = text.find_first_of(delims, pos);
+      tokens.push_back(text.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+      if (end == std::string::npos)
+        break;
+      pos = end;
+    }
+    return tokens;
+  };
+  const auto hasExactToken = [&](const std::string& group, const std::string& token, const char* delims) {
+    const auto tokens = splitTokens(group, delims);
+    return std::find(tokens.begin(), tokens.end(), token) != tokens.end();
+  };
+  const auto countExactTokens = [&](const std::string& text, const std::string& token, const char* delims) {
     size_t n = 0;
-    for (size_t at = src.find(needle); at != std::string::npos; at = src.find(needle, at + 1))
-      ++n;
+    for (const auto& t : splitTokens(text, delims))
+      if (t == token)
+        ++n;
     return n;
   };
-  const char* configs[] = {
-    "NeuralAmpModeler/config/NeuralAmpModeler-win.props",
-    "NeuralAmpModeler/config/NeuralAmpModeler-mac.xcconfig",
-    "NeuralAmpModeler/config/NeuralAmpModeler-ios.xcconfig",
-    "NeuralAmpModeler/projects/NeuralAmpModeler-Tests.vcxproj",
-    "NeuralAmpModeler/tests/CMakeLists.txt",
-    "NeuralAmpModeler/projects/linux/CMakeLists.txt",
+  const auto extractXmlTagBodies = [](const std::string& text, const std::string& tag) {
+    std::vector<std::string> groups;
+    const std::string open = "<" + tag + ">";
+    const std::string close = "</" + tag + ">";
+    for (size_t at = text.find(open); at != std::string::npos; at = text.find(open, at + open.size()))
+    {
+      const size_t bodyStart = at + open.size();
+      const size_t end = text.find(close, bodyStart);
+      REQUIRE(end != std::string::npos);
+      groups.push_back(text.substr(bodyStart, end - bodyStart));
+    }
+    return groups;
   };
-  for (const char* rel : configs)
+  const auto extractXcconfigGroups = [](const std::string& text) {
+    std::vector<std::string> groups;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line))
+    {
+      const auto comment = line.find("//");
+      if (comment != std::string::npos)
+        line.erase(comment);
+      const auto eq = line.find('=');
+      if (eq != std::string::npos)
+        groups.push_back(line.substr(eq + 1));
+    }
+    return groups;
+  };
+  const auto extractCmakeDefGroups = [](const std::string& text) {
+    std::vector<std::string> groups;
+    const std::string key = "target_compile_definitions(";
+    for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + key.size()))
+    {
+      const size_t bodyStart = at + key.size();
+      const size_t end = text.find(')', bodyStart);
+      REQUIRE(end != std::string::npos);
+      std::istringstream in(text.substr(bodyStart, end - bodyStart));
+      std::string cleaned;
+      std::string line;
+      while (std::getline(in, line))
+      {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos)
+          line.erase(hash);
+        cleaned += line;
+        cleaned.push_back('\n');
+      }
+      groups.push_back(std::move(cleaned));
+    }
+    return groups;
+  };
+
+  // Sanity-check exact token matching rejects prefix false positives like =1280.
+  CHECK_FALSE(hasExactToken(
+    "NAM_ENABLE_A2_FAST;NAM_DEFAULT_MAX_BUFFER_SIZE=1280", "NAM_DEFAULT_MAX_BUFFER_SIZE=128", "; \t\r\n"));
+  CHECK(
+    hasExactToken("NAM_ENABLE_A2_FAST;NAM_DEFAULT_MAX_BUFFER_SIZE=128", "NAM_DEFAULT_MAX_BUFFER_SIZE=128", "; \t\r\n"));
+
+  enum class Format
   {
-    INFO(std::string(rel));
-    const std::string text = ReadRepoFile(rel);
-    const size_t a2Count = count(text, "NAM_ENABLE_A2_FAST");
-    const size_t bufCount = count(text, "NAM_DEFAULT_MAX_BUFFER_SIZE=128");
-    CHECK(a2Count >= 1);
-    CHECK(bufCount == a2Count);
+    Props,
+    Vcxproj,
+    Xcconfig,
+    Cmake,
+  };
+  struct ConfigSpec
+  {
+    const char* rel;
+    Format format;
+    size_t minGroups;
+  };
+  const ConfigSpec configs[] = {
+    {"NeuralAmpModeler/config/NeuralAmpModeler-win.props", Format::Props, 1},
+    {"NeuralAmpModeler/config/NeuralAmpModeler-mac.xcconfig", Format::Xcconfig, 1},
+    {"NeuralAmpModeler/config/NeuralAmpModeler-ios.xcconfig", Format::Xcconfig, 1},
+    {"NeuralAmpModeler/projects/NeuralAmpModeler-Tests.vcxproj", Format::Vcxproj, 6},
+    {"NeuralAmpModeler/tests/CMakeLists.txt", Format::Cmake, 1},
+    {"NeuralAmpModeler/projects/linux/CMakeLists.txt", Format::Cmake, 2},
+  };
+
+  for (const auto& spec : configs)
+  {
+    INFO(std::string(spec.rel));
+    const std::string text = ReadRepoFile(spec.rel);
+    std::vector<std::string> groups;
+    const char* groupDelims = " \t\r\n\"";
+    const char* fileDelims = ";<>()=\" \t\r\n";
+
+    switch (spec.format)
+    {
+      case Format::Props:
+        groups = extractXmlTagBodies(text, "EXTRA_ALL_DEFS");
+        groupDelims = "; \t\r\n";
+        break;
+      case Format::Vcxproj:
+        groups = extractXmlTagBodies(text, "PreprocessorDefinitions");
+        groupDelims = "; \t\r\n";
+        break;
+      case Format::Xcconfig:
+        groups = extractXcconfigGroups(text);
+        groupDelims = " \t\r\n";
+        break;
+      case Format::Cmake:
+        groups = extractCmakeDefGroups(text);
+        groupDelims = " \t\r\n\"";
+        break;
+    }
+
+    size_t matchedGroups = 0;
+    for (const auto& group : groups)
+    {
+      if (hasExactToken(group, "NAM_ENABLE_A2_FAST", groupDelims))
+      {
+        ++matchedGroups;
+        CHECK(hasExactToken(group, "NAM_DEFAULT_MAX_BUFFER_SIZE=128", groupDelims));
+      }
+    }
+    CHECK(matchedGroups >= spec.minGroups);
+    // Ensure no NAM_ENABLE_A2_FAST definition lives outside the checked groups.
+    CHECK(countExactTokens(text, "NAM_ENABLE_A2_FAST", fileDelims) == matchedGroups);
   }
 }

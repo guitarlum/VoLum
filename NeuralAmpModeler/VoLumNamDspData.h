@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "../NeuralAmpModelerCore/NAM/get_dsp.h"
+#include "../NeuralAmpModelerCore/NAM/lstm.h"
 #include "VoLumCustomModel.h"
 
 namespace volum
@@ -50,6 +52,62 @@ inline void FillDspDataFromNamFile(const std::filesystem::path& configFilename, 
   out.metadata = j.value("metadata", nlohmann::json());
   out.weights = weightsIt->get<std::vector<float>>();
   out.expected_sample_rate = nam::get_sample_rate_from_nam_file(j);
+}
+
+// NAMCore's upstream default before VoLum lowered NAM_DEFAULT_MAX_BUFFER_SIZE
+// to 128 to avoid retaining 13 MiB of prewarm buffers per A2 WaveNet model.
+inline constexpr int kLegacyNamDefaultMaxBufferSize = 4096;
+
+// nam::DSP::prewarm() rounds PrewarmSamples() up to whole mMaxBufferSize blocks,
+// and nam::lstm::LSTM retains recurrent state across Reset(). Return how many
+// additional zero samples an LSTM needs after nam::get_dsp() so its startup
+// prewarm count matches the legacy 4096-frame default.
+inline int LegacyLstmPrewarmRemainder(double expectedSampleRate,
+                                      int currentDefaultMaxBufferSize = NAM_DEFAULT_MAX_BUFFER_SIZE)
+{
+  const int rawPrewarm = std::isfinite(expectedSampleRate) ? static_cast<int>(0.5 * expectedSampleRate) : 0;
+  const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
+  const int64_t legacyBlock = kLegacyNamDefaultMaxBufferSize;
+  const int64_t actualBlock = std::max(currentDefaultMaxBufferSize, 1);
+  const int64_t legacyTotal = ((static_cast<int64_t>(prewarmSamples) + legacyBlock - 1) / legacyBlock) * legacyBlock;
+  const int64_t actualTotal = ((static_cast<int64_t>(prewarmSamples) + actualBlock - 1) / actualBlock) * actualBlock;
+  return legacyTotal > actualTotal ? static_cast<int>(legacyTotal - actualTotal) : 0;
+}
+
+// Feed any missing legacy prewarm zeros to a freshly constructed LSTM model in
+// NAM_DEFAULT_MAX_BUFFER_SIZE chunks right after nam::get_dsp(). No-op for all
+// other architectures.
+inline void FinishLegacyLstmPrewarm(nam::DSP* dsp)
+{
+  auto* lstm = dynamic_cast<nam::lstm::LSTM*>(dsp);
+  if (!lstm)
+    return;
+  const int extraSamples = LegacyLstmPrewarmRemainder(lstm->GetExpectedSampleRate());
+  if (extraSamples <= 0)
+    return;
+
+  const int inChannels = lstm->NumInputChannels();
+  const int outChannels = lstm->NumOutputChannels();
+  const int chunkSize = std::max(NAM_DEFAULT_MAX_BUFFER_SIZE, 1);
+
+  std::vector<std::vector<NAM_SAMPLE>> inputBuffers(
+    static_cast<size_t>(inChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(chunkSize), 0));
+  std::vector<std::vector<NAM_SAMPLE>> outputBuffers(
+    static_cast<size_t>(outChannels), std::vector<NAM_SAMPLE>(static_cast<size_t>(chunkSize), 0));
+  std::vector<NAM_SAMPLE*> inputPtrs(static_cast<size_t>(inChannels));
+  std::vector<NAM_SAMPLE*> outputPtrs(static_cast<size_t>(outChannels));
+  for (int ch = 0; ch < inChannels; ++ch)
+    inputPtrs[static_cast<size_t>(ch)] = inputBuffers[static_cast<size_t>(ch)].data();
+  for (int ch = 0; ch < outChannels; ++ch)
+    outputPtrs[static_cast<size_t>(ch)] = outputBuffers[static_cast<size_t>(ch)].data();
+
+  int remaining = extraSamples;
+  while (remaining > 0)
+  {
+    const int n = std::min(remaining, chunkSize);
+    lstm->process(inputPtrs.data(), outputPtrs.data(), n);
+    remaining -= n;
+  }
 }
 
 struct PrefetchCandidate

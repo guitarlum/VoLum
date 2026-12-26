@@ -38,7 +38,10 @@ namespace
 namespace fs = std::filesystem;
 using volum::nam_cache::AcquireDspData;
 using volum::nam_cache::DspCacheKey;
+using volum::nam_cache::FinishLegacyLstmPrewarm;
 using volum::nam_cache::GlobalDspCache;
+using volum::nam_cache::kLegacyNamDefaultMaxBufferSize;
+using volum::nam_cache::LegacyLstmPrewarmRemainder;
 using volum::nam_cache::PrefetchDspData;
 using volum::nam_cache::SharedDspCache;
 
@@ -400,7 +403,6 @@ TEST_CASE("NAM default max buffer size keeps retained A2 model memory low and gr
 
   std::unique_ptr<nam::DSP> model;
   int64_t retainedBytes = 0;
-  int64_t peakBytes = 0;
   {
     volum_test::ScopedNewBytesTracker tracker;
     {
@@ -412,11 +414,8 @@ TEST_CASE("NAM default max buffer size keeps retained A2 model memory low and gr
       slim->SetSlimmableSize(1.0);
     model->Reset(48000.0, 128);
     retainedBytes = tracker.RetainedBytes();
-    peakBytes = tracker.PeakBytes();
   }
-  MESSAGE("INFO: bundled A2 model @48k/128 retained=" << (static_cast<double>(retainedBytes) / 1048576.0)
-                                                      << " MiB, peak=" << (static_cast<double>(peakBytes) / 1048576.0)
-                                                      << " MiB");
+  MESSAGE("INFO: bundled A2 model @48k/128 retained=" << (static_cast<double>(retainedBytes) / 1048576.0) << " MiB");
   // Sanity lower bound proves the tracker measured real model heap, not 0;
   // upper bound guards against regressing back toward the 13.01 MB 4096-frame default.
   constexpr int64_t kMinExpectedBytes = 100 * 1024;
@@ -468,4 +467,85 @@ TEST_CASE("NAM default max buffer size keeps retained A2 model memory low and gr
     CHECK(std::any_of(grownOut.begin(), grownOut.end(), [](NAM_SAMPLE v) { return v != 0; }));
     CHECK(SameBits(grownOut, refOut));
   }
+}
+
+TEST_CASE("FinishLegacyLstmPrewarm matches legacy 4096-block warmup for slow-decay LSTMs with and without SR metadata")
+{
+  CHECK(LegacyLstmPrewarmRemainder(-1.0) == 3968);
+  CHECK(LegacyLstmPrewarmRemainder(44100.0) == 2432);
+  CHECK(LegacyLstmPrewarmRemainder(48000.0) == 512);
+  CHECK(LegacyLstmPrewarmRemainder(96000.0) == 1152);
+  CHECK(LegacyLstmPrewarmRemainder(16384.0) == 0);
+
+  // Slow-decay 1-cell LSTM (forget bias 9.5 -> sigmoid ~0.999925, time constant
+  // ~13.4k samples) so the difference between 128-frame and 4096-frame prewarm
+  // rounding is clearly visible in output unless FinishLegacyLstmPrewarm runs.
+  // Layout: _w (4x2 row-major i/f/g/o x [x, h]), _b (i/f/g/o), h0, c0, head_w, head_b.
+  const std::vector<float> kWeights = {
+    0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -2.0f, 9.5f, 0.0f, 2.0f, 0.5f, 1.0f, 1.0f, 0.0f};
+
+  constexpr int kBlockSize = 128;
+  constexpr size_t kFrames = 1024;
+  std::vector<NAM_SAMPLE> input(kFrames);
+  for (size_t i = 0; i < kFrames; ++i)
+    input[i] = static_cast<NAM_SAMPLE>(0.2 * std::sin(2.0 * 3.14159265358979323846 * 220.0 * i / 48000.0));
+
+  auto render = [&](nam::DSP& dsp) {
+    dsp.ResetAndPrewarm(48000.0, kBlockSize);
+    std::vector<NAM_SAMPLE> out(kFrames, 0);
+    for (size_t off = 0; off < kFrames; off += kBlockSize)
+    {
+      NAM_SAMPLE* ip = input.data() + off;
+      NAM_SAMPLE* op = out.data() + off;
+      dsp.process(&ip, &op, kBlockSize);
+    }
+    return out;
+  };
+
+  for (const double expectedSr : {48000.0, -1.0})
+  {
+    CAPTURE(expectedSr);
+
+    // Exact legacy NAM_DEFAULT_MAX_BUFFER_SIZE=4096 construction warmup:
+    // construct LSTM directly (no prewarm in ctor), then process ceil(prewarm/4096)*4096 zeros.
+    std::vector<float> refWeights = kWeights;
+    nam::lstm::LSTM legacyRef(1, 1, 1, 1, 1, refWeights, expectedSr);
+    const int rawPrewarm = static_cast<int>(0.5 * expectedSr);
+    const int prewarmSamples = rawPrewarm <= 0 ? 1 : rawPrewarm;
+    std::vector<NAM_SAMPLE> zeros(kLegacyNamDefaultMaxBufferSize, 0);
+    std::vector<NAM_SAMPLE> scratch(kLegacyNamDefaultMaxBufferSize, 0);
+    NAM_SAMPLE* zp = zeros.data();
+    NAM_SAMPLE* sp = scratch.data();
+    for (int processed = 0; processed < prewarmSamples; processed += kLegacyNamDefaultMaxBufferSize)
+      legacyRef.process(&zp, &sp, kLegacyNamDefaultMaxBufferSize);
+    const std::vector<NAM_SAMPLE> legacyOut = render(legacyRef);
+
+    nlohmann::json j = {
+      {"version", "0.5.4"},
+      {"architecture", "LSTM"},
+      {"config", {{"num_layers", 1}, {"input_size", 1}, {"hidden_size", 1}}},
+      {"weights", kWeights},
+    };
+    if (expectedSr > 0.0)
+      j["sample_rate"] = expectedSr;
+
+    // Without FinishLegacyLstmPrewarm, the 128-frame default produces a real audio diff.
+    auto unfixed = nam::get_dsp(j);
+    REQUIRE(unfixed != nullptr);
+    const std::vector<NAM_SAMPLE> unfixedOut = render(*unfixed);
+    CHECK_FALSE(SameBits(unfixedOut, legacyOut));
+
+    // With FinishLegacyLstmPrewarm, output is 100% bit-identical to legacy 4096.
+    auto fixed = nam::get_dsp(j);
+    REQUIRE(fixed != nullptr);
+    FinishLegacyLstmPrewarm(fixed.get());
+    const std::vector<NAM_SAMPLE> fixedOut = render(*fixed);
+    CHECK(SameBits(fixedOut, legacyOut));
+  }
+
+  // Both VoLum runtime model-creation paths must invoke FinishLegacyLstmPrewarm.
+  const std::string loader = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumLoader.inc.cpp");
+  const std::string plugin = ReadText(RepoRoot() / "NeuralAmpModeler" / "NeuralAmpModeler.cpp");
+  CHECK(loader.find("FinishLegacyLstmPrewarm(") != std::string::npos);
+  CHECK(plugin.find("FinishLegacyLstmPrewarm(") != std::string::npos);
 }
