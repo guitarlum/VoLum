@@ -21,6 +21,8 @@ namespace volum::line
 using geom::Box;
 using geom::Lerp;
 
+// Apple's headers declare a function named Delay, so code outside this namespace has to
+// write Section::Delay.
 enum Section : int
 {
   Pitch,

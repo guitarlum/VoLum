@@ -20,7 +20,7 @@ const char* LensGroup(volum::line::Section section, int idx, bool support)
     case Nam1: return "PRE_NAM1_KNOBS";
     case Nam2: return "PRE_NAM2_KNOBS";
     case Chorus: return "CHORUS_KNOBS";
-    case Delay: return idx == kDlyTime ? "DELAY_TIME" : "DELAY_KNOBS";
+    case Section::Delay: return idx == kDlyTime ? "DELAY_TIME" : "DELAY_KNOBS";
     case Reverb:
       return idx == kRevPreDelay ? "REVERB_PREDELAY" : (idx == kRevIntensity ? "REVERB_SHIMMER" : "REVERB_KNOBS");
     case Trem: return idx == kTrmRate ? "TREMOLO_RATE" : (idx == kTrmCrossover ? "TREMOLO_XOVER" : "TREMOLO_KNOBS");
@@ -42,7 +42,7 @@ const char* PowerGroup(volum::line::Section section)
     case Nam1: return "PRE_NAM1_POWER";
     case Nam2: return "PRE_NAM2_POWER";
     case Chorus: return "CHORUS_POWER";
-    case Delay: return "DELAY_POWER";
+    case Section::Delay: return "DELAY_POWER";
     case Reverb: return "REVERB_POWER";
     case Trem: return "TREMOLO_POWER";
     case Amp:
@@ -58,7 +58,7 @@ const char* ModeGroup(volum::line::Section section)
   {
     case Pitch: return "PITCH_MODE_PICKER";
     case Chorus: return "CHORUS_KNOBS";
-    case Delay: return "DELAY_KNOBS";
+    case Section::Delay: return "DELAY_KNOBS";
     case Reverb: return "REVERB_KNOBS";
     default: return "TREMOLO_KNOBS";
   }
@@ -172,10 +172,10 @@ void NeuralAmpModeler::_AttachLens(IGraphics* pGraphics, std::array<class VoLumL
         pGraphics->AttachControl(flavour, kNoTag, "REVERB_SUBTOGGLE");
         break;
       }
-      case Delay:
+      case Section::Delay:
       case Trem:
       {
-        const bool delay = section == Delay;
+        const bool delay = section == Section::Delay;
         const int division = delay ? kDelayDivision : kTremoloDivision;
         const auto pill = [](const Box& row) { return IRECT(row.L, row.MH() - 6.f, row.L + 24.f, row.MH() + 6.f); };
         pGraphics->AttachControl(new VoLumLensSwitchControl(

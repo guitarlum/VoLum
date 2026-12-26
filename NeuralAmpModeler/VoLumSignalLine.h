@@ -174,12 +174,12 @@ public:
     const ParamTable table = TableFor(mShown);
     for (const int idx : ShownParams(mShown, mState))
     {
-      const char* label = mShown == Delay && idx == kDlyAge ? DelayAgeLabel(mState.mode) : table[idx].label;
+      const char* label = mShown == Section::Delay && idx == kDlyAge ? DelayAgeLabel(mState.mode) : table[idx].label;
       row(label, VoLumFormatSetting(GetDelegate()->GetParam(table[idx].param), table[idx].suffix));
     }
-    if (mShown == Delay || mShown == Trem)
+    if (mShown == Section::Delay || mShown == Trem)
       row("TEMPO SYNC", mState.sync ? "on" : "off");
-    if (mShown == Delay && mState.mode != volum::kVoLumDelayModeReverse)
+    if (mShown == Section::Delay && mState.mode != volum::kVoLumDelayModeReverse)
       row("PING-PONG", mState.pingPong ? "on" : "off");
   }
 
@@ -193,8 +193,8 @@ private:
     using namespace volum::line;
     if (e.empty)
       return 0;
-    return static_cast<int>(ShownParams(mShown, e).size()) + (mShown == Delay || mShown == Trem ? 1 : 0)
-           + (mShown == Delay && e.mode != volum::kVoLumDelayModeReverse ? 1 : 0);
+    return static_cast<int>(ShownParams(mShown, e).size()) + (mShown == Section::Delay || mShown == Trem ? 1 : 0)
+           + (mShown == Section::Delay && e.mode != volum::kVoLumDelayModeReverse ? 1 : 0);
   }
 
   void Show()

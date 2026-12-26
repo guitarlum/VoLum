@@ -123,7 +123,7 @@ void NeuralAmpModeler::_AttachSignalLine(IGraphics* pGraphics)
       e.subMode = GetParam(e.mode == volum::kVoLumPitchModeTranspose ? kPrePitchTransChar : kPrePitchVoicing)->Int();
     else if (section == Reverb)
       e.subMode = GetParam(kReverbSubMode)->Int();
-    else if (section == Delay)
+    else if (section == Section::Delay)
     {
       e.sync = GetParam(kDelaySync)->Bool();
       e.pingPong = GetParam(kDelayPingPong)->Bool();
@@ -185,7 +185,7 @@ void NeuralAmpModeler::_AttachSignalLine(IGraphics* pGraphics)
     _VolumShowPreCaptureMenu(section == Nam1 ? 0 : 1, anchor);
   };
   hooks.setDivision = [this](Section section, int division) {
-    _VolumSetDivision(section == Delay ? kDelayDivision : kTremoloDivision, division);
+    _VolumSetDivision(section == Section::Delay ? kDelayDivision : kTremoloDivision, division);
     _UpdateVoLumLayout(); // the stepper beside the dot shows the new note length
   };
   hooks.knob = [knobs](int param) {
@@ -208,7 +208,7 @@ void NeuralAmpModeler::_AttachSignalLine(IGraphics* pGraphics)
   };
   hooks.placeAmp = [this](const AmpLens& l) { _VolumPlaceAmpLens(l); };
   hooks.placeDivision = [this](Section section, const IRECT& row) {
-    if (auto* step = section == Delay ? mVolumDelayDivStep : mVolumTremoloDivStep)
+    if (auto* step = section == Section::Delay ? mVolumDelayDivStep : mVolumTremoloDivStep)
       step->As<VoLumDivisionRowControl>()->Place(row);
   };
   hooks.lock = [this](bool post) {

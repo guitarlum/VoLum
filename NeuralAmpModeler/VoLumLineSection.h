@@ -461,7 +461,7 @@ private:
   int DivisionParam(int idx) const
   {
     using namespace volum::line;
-    if ((mSection == Delay && idx == kDlyDivision) || (mSection == Trem && idx == kTrmDivision))
+    if ((mSection == Section::Delay && idx == kDlyDivision) || (mSection == Trem && idx == kTrmDivision))
       return Table()[idx].param;
     return -1;
   }

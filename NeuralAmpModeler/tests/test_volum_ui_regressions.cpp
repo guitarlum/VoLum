@@ -8,6 +8,7 @@
 #include "../VoLumSignalLineLayout.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -83,6 +84,35 @@ std::string ReadPluginSource()
   blob += "\n";
   blob += ReadText(root / "Unserialization.cpp");
   return blob;
+}
+
+// Comments and literals blanked out, so only names the compiler sees are left.
+std::string CodeOnly(const std::string& src)
+{
+  std::string out;
+  out.reserve(src.size());
+  for (size_t i = 0; i < src.size(); ++i)
+  {
+    // 1'000 is a digit separator, not the start of a character.
+    const bool charStart = src[i] == '\'' && (i == 0 || !std::isalnum(static_cast<unsigned char>(src[i - 1])));
+    if (src.compare(i, 2, "//") == 0)
+      i = std::min(src.find('\n', i), src.size());
+    else if (src.compare(i, 2, "/*") == 0)
+      i = std::min(src.find("*/", i + 2), src.size() - 1) + 1;
+    else if (src[i] == '"' || charStart)
+    {
+      const char quote = src[i++];
+      while (i < src.size() && src[i] != quote && src[i] != '\n')
+        i += src[i] == '\\' ? 2 : 1;
+    }
+    else
+    {
+      out += src[i];
+      continue;
+    }
+    out += ' ';
+  }
+  return out;
 }
 
 void RequireContains(const std::string& haystack, const char* needle)
@@ -1980,6 +2010,42 @@ TEST_CASE("The card of a closed section cuts its summary line instead of running
   CHECK(line.find("FitTextToWidth(g, line, kind.c_str(), right - l)") != std::string::npos);
   CHECK(line.find("FitTextToWidth(g, title, name.c_str(), right - l - 34.f)") != std::string::npos);
 }
+TEST_CASE("Plugin code keeps clear of names the Windows and macOS headers own")
+{
+  // <rpcndr.h> has `#define small char`, <windef.h> empties near and far, and Apple's
+  // OSUtils.h declares Delay(). GCC on Linux sees none of them, so a clash compiles there
+  // and breaks both other builds.
+  const std::regex windowsMacro("\\b(small|hyper|near|far|interface|cdecl|pascal)\\b");
+  const std::regex bareDelay("(^|[^:\\w])Delay\\b");
+
+  CHECK(std::regex_search(CodeOnly("const IText small = Label();"), windowsMacro));
+  CHECK_FALSE(std::regex_search(CodeOnly("a; // small\nb(\"near\"); /* far */ smaller"), windowsMacro));
+  CHECK(std::regex_search(CodeOnly("section == Delay"), bareDelay));
+  CHECK_FALSE(std::regex_search(CodeOnly("section == Section::Delay"), bareDelay));
+
+  int scanned = 0;
+  int usesSections = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(RepoRoot() / "NeuralAmpModeler"))
+  {
+    const auto ext = entry.path().extension();
+    if (ext != ".h" && ext != ".cpp")
+      continue;
+    ++scanned;
+    const std::string code = CodeOnly(ReadText(entry.path()));
+    INFO(entry.path().filename().string());
+    std::smatch hit;
+    const bool clash = std::regex_search(code, hit, windowsMacro);
+    INFO((clash ? hit.str() : std::string()));
+    CHECK_FALSE(clash);
+    if (code.find("using namespace volum::line;") == std::string::npos)
+      continue;
+    ++usesSections;
+    CHECK_FALSE(std::regex_search(code, bareDelay));
+  }
+  CHECK(scanned > 50);
+  CHECK(usesSections >= 4);
+}
+
 TEST_CASE("Every way of choosing an amp in BUILD ends in one rule, and KEEP PEDALS completes both locks")
 {
   const std::string map = ReadText(RepoRoot() / "NeuralAmpModeler" / "VoLumNightAtlasMap.inc.cpp");

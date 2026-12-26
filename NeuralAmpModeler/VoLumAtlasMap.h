@@ -800,9 +800,9 @@ private:
     const IText title = VoLumType::Display(font, VoLumColors::TEXT_BRIGHT.WithOpacity(z));
     const std::string fitted = FitTextToWidth(g, title, name, 190.f);
     const char* tagline = custom ? "" : volum::atlas::kCharacters[id].tagline;
-    const IText small = VoLumType::Label(11.f, VoLumColors::TEAL.WithOpacity(z));
+    const IText taglineText = VoLumType::Label(11.f, VoLumColors::TEAL.WithOpacity(z));
     const float inkW = std::max({MeasureTextWidth(g, title, fitted.c_str()), custom ? 60.f : 0.f,
-                                 custom ? 0.f : MeasureTextWidth(g, small, tagline)});
+                                 custom ? 0.f : MeasureTextWidth(g, taglineText, tagline)});
     // Kept on screen: a chosen amp at the edge shifts its plate inward, not its star.
     const float half = std::min(inkW * 0.5f + 8.f, 140.f);
     const float cx = std::clamp(x, mRECT.L + half + 4.f, mRECT.R - half - 12.f);
@@ -811,7 +811,7 @@ private:
     g.DrawText(title, fitted.c_str(), IRECT(plate.L, y + 46.f, plate.R, y + 68.f));
     if (!custom)
     {
-      g.DrawText(small, tagline, IRECT(plate.L, y + 66.f, plate.R, y + 82.f));
+      g.DrawText(taglineText, tagline, IRECT(plate.L, y + 66.f, plate.R, y + 82.f));
       return;
     }
     if (z < 0.9f)
