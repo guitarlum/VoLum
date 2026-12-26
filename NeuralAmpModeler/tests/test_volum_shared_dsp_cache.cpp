@@ -581,10 +581,18 @@ TEST_CASE("BuildDspFromData matches nam::get_dsp bit-for-bit on legacy and examp
 
     nam::dspData refCopy = linData;
     auto refCore = nam::get_dsp(refCopy);
-    bool singlePrewarm = false;
+    bool singlePrewarm = true;
     auto newCore = volum::nam_cache::BuildDspFromData(linData, 0.0, &singlePrewarm);
-    CHECK(singlePrewarm);
+    // Linear retains input history across resets with 0 prewarm samples -> keep legacy warmup.
+    CHECK_FALSE(singlePrewarm);
     CheckMetadataMatches(*newCore, *refCore);
+
+    // Conditioned WaveNet (even with a Linear condition_dsp) conservatively keeps legacy warmup.
+    const nlohmann::json conditionedWaveNetCfg = {
+      {"condition_dsp", {{"architecture", "Linear"}, {"config", {{"receptive_field", 8}, {"bias", false}}}}}};
+    CHECK_FALSE(volum::nam_cache::IsSinglePrewarmSafeConfig("WaveNet", conditionedWaveNetCfg));
+    CHECK_FALSE(volum::nam_cache::IsSinglePrewarmSafeConfig("SlimmableWavenet", {{"model", conditionedWaveNetCfg}}));
+    CHECK(volum::nam_cache::IsSinglePrewarmSafeConfig("WaveNet", nlohmann::json::object()));
 
     auto refWrap = std::make_unique<ResamplingNAM>(std::move(refCore), 48000.0);
     refWrap->Reset(48000.0, 64);
@@ -772,9 +780,18 @@ TEST_CASE("BuildDspFromData selects only the outer SlimmableContainer slice and 
     CHECK(SameBits(RenderResampled(*newWrap, 64, 1024), RenderResampled(*refWrap, 64, 1024)));
   }
 
-  // 3. Outer container with unknown sample_rate (-1) wrapping a child with an
-  // explicit sample_rate (48000): child receives its declared sample rate.
+  // 3. Outer container with unknown sample_rate (-1) wrapping a single-prewarm-safe
+  // child with an explicit sample_rate (48000): unwrapped child receives its declared rate.
   {
+    const fs::path slimPath = RepoRoot() / "NeuralAmpModelerCore" / "example_models" / "slimmable_wavenet.nam";
+    REQUIRE(fs::exists(slimPath));
+    nlohmann::json slimJson;
+    {
+      std::ifstream in(slimPath);
+      in >> slimJson;
+    }
+    slimJson["sample_rate"] = 48000.0;
+
     nam::dspData outer;
     outer.version = "0.7.0";
     outer.architecture = "SlimmableContainer";
@@ -782,7 +799,7 @@ TEST_CASE("BuildDspFromData selects only the outer SlimmableContainer slice and 
     outer.config = {
       {"submodels",
        {
-         {{"max_value", 0.5}, {"model", makeLinearJson(0.5f, 48000.0)}},
+         {{"max_value", 0.5}, {"model", slimJson}},
          {{"max_value", 1.0}, {"model", makeLinearJson(0.9f, 48000.0)}},
        }},
     };
@@ -791,6 +808,28 @@ TEST_CASE("BuildDspFromData selects only the outer SlimmableContainer slice and 
     auto dsp = volum::nam_cache::BuildDspFromData(outer, 0.0, &singlePrewarm);
     REQUIRE(dsp != nullptr);
     CHECK(singlePrewarm);
+    CHECK(dsp->GetExpectedSampleRate() == 48000.0);
+  }
+
+  // 4. Outer container selecting a Linear child conservatively keeps legacy warmup
+  // (Core ContainerModel keeps the outer expected_sample_rate).
+  {
+    nam::dspData outer;
+    outer.version = "0.7.0";
+    outer.architecture = "SlimmableContainer";
+    outer.expected_sample_rate = 48000.0;
+    outer.config = {
+      {"submodels",
+       {
+         {{"max_value", 0.5}, {"model", makeLinearJson(0.5f, 48000.0)}},
+         {{"max_value", 1.0}, {"model", makeLinearJson(0.9f, 48000.0)}},
+       }},
+    };
+
+    bool singlePrewarm = true;
+    auto dsp = volum::nam_cache::BuildDspFromData(outer, 0.0, &singlePrewarm);
+    REQUIRE(dsp != nullptr);
+    CHECK_FALSE(singlePrewarm);
     CHECK(dsp->GetExpectedSampleRate() == 48000.0);
   }
 }
@@ -811,9 +850,11 @@ TEST_CASE("FillDspDataFromNamFile and PrefetchDspData handle malformed files wit
     {"non_object.nam", "[1, 2, 3]"},
     {"missing_version.nam", "{\"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
     {"wrong_type_version.nam", "{\"version\": 123, \"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
-    {"invalid_semver.nam", "{\"version\": \"not-a-semver\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
+    {"invalid_semver.nam",
+     "{\"version\": \"not-a-semver\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": []}"},
     {"missing_arch.nam", "{\"version\": \"0.5.4\", \"config\": {}, \"weights\": []}"},
-    {"wrong_type_weights.nam", "{\"version\": \"0.5.4\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": \"oops\"}"},
+    {"wrong_type_weights.nam",
+     "{\"version\": \"0.5.4\", \"architecture\": \"Linear\", \"config\": {}, \"weights\": \"oops\"}"},
   };
 
   for (const auto& c : cases)

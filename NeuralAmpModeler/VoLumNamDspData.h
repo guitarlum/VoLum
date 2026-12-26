@@ -75,36 +75,26 @@ inline void FillDspDataFromNamFile(const std::filesystem::path& configFilename, 
 
 // Feed-forward architectures whose delay lines are zero-initialized on Reset()
 // and whose finite receptive field is flushed completely by a single Reset()
-// prewarm. Recurrent architectures (LSTM, or WaveNet/SlimmableWavenet with a
-// recurrent condition_dsp) and unknown/container types return false so they
-// retain legacy construction-time + ResetAndPrewarm warmup behavior.
-inline bool IsSinglePrewarmSafeConfig(const std::string& arch, const nlohmann::json& cfg, const int depth = 0)
+// prewarm. Recurrent models (LSTM), Linear (retains history across Reset with
+// zero prewarm samples), conditioned WaveNets (condition_dsp may retain state),
+// and unknown/container types return false so they retain legacy warmup behavior.
+inline bool IsSinglePrewarmSafeConfig(const std::string& arch, const nlohmann::json& cfg)
 {
-  if (depth > 8)
-    return false;
-  if (arch == "ConvNet" || arch == "Linear")
+  if (arch == "ConvNet")
     return true;
   if (arch == "WaveNet")
   {
     if (!cfg.is_object())
       return false;
     const auto condIt = cfg.find("condition_dsp");
-    if (condIt == cfg.end() || condIt->is_null())
-      return true;
-    if (!condIt->is_object())
-      return false;
-    const auto condArchIt = condIt->find("architecture");
-    const auto condCfgIt = condIt->find("config");
-    if (condArchIt == condIt->end() || !condArchIt->is_string() || condCfgIt == condIt->end())
-      return false;
-    return IsSinglePrewarmSafeConfig(condArchIt->get<std::string>(), *condCfgIt, depth + 1);
+    return condIt == cfg.end() || condIt->is_null();
   }
   if (arch == "SlimmableWavenet")
   {
     if (!cfg.is_object())
       return false;
     const auto& modelJson = cfg.contains("model") ? cfg["model"] : cfg;
-    return IsSinglePrewarmSafeConfig("WaveNet", modelJson, depth + 1);
+    return IsSinglePrewarmSafeConfig("WaveNet", modelJson);
   }
   return false;
 }
@@ -182,8 +172,7 @@ inline std::unique_ptr<nam::DSP> BuildDspFromData(const nam::dspData& conf, cons
           throw std::runtime_error("Corrupted model file is missing weights.");
 
         const double subSr = nam::get_sample_rate_from_nam_file(subModel);
-        const double childExpectedSr =
-          (subSr != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE) ? subSr : expectedSampleRate;
+        const double childExpectedSr = (subSr != NAM_UNKNOWN_EXPECTED_SAMPLE_RATE) ? subSr : expectedSampleRate;
 
         auto modelConfig = nam::parse_model_config_json(subArch, subCfg, childExpectedSr);
         auto weights = weightsIt->get<std::vector<float>>();
